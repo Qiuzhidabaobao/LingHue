@@ -1,0 +1,60 @@
+// Whitelisted IPC channel names. Both main and preload import this map so a
+// renderer can never reach an unlisted handler.
+
+export const IPC = {
+  appInfo: 'app:info',
+  appOpenPath: 'app:open-path',
+
+  dialogOpenProject: 'dialog:open-project',
+  dialogChooseDirectory: 'dialog:choose-directory',
+  dialogOpenPack: 'dialog:open-pack',
+  dialogOpenLegacy: 'dialog:open-legacy',
+  dialogOpenAsset: 'dialog:open-asset',
+  dialogSaveFile: 'dialog:save-file',
+
+  projectCreate: 'project:create',
+  projectOpen: 'project:open',
+  projectImport: 'project:import',
+  projectHotInstall: 'project:hot-install',
+  projectClose: 'project:close',
+  projectSave: 'project:save',
+  projectSaveAs: 'project:save-as',
+  projectInfo: 'project:info',
+  projectListFiles: 'project:list-files',
+  projectReadFile: 'project:read-file',
+  projectWriteFile: 'project:write-file',
+  projectDeleteFile: 'project:delete-file',
+  projectRenameFile: 'project:rename-file',
+  projectUpdateConfig: 'project:update-config',
+  projectUpdatePackMeta: 'project:update-packmeta',
+  projectSetProgress: 'project:set-progress',
+  projectSetProgressBulk: 'project:set-progress-bulk',
+
+  snapshotCreate: 'snapshot:create',
+  snapshotList: 'snapshot:list',
+  snapshotDiff: 'snapshot:diff',
+  snapshotRestoreAll: 'snapshot:restore-all',
+  snapshotRestoreFile: 'snapshot:restore-file',
+  snapshotReadFile: 'snapshot:read-file',
+  snapshotDelete: 'snapshot:delete',
+  snapshotExportReport: 'snapshot:export-report',
+
+  exportValidate: 'export:validate',
+  exportRun: 'export:run',
+
+  referenceImport: 'reference:import',
+  referenceClear: 'reference:clear',
+  referenceReadFile: 'reference:read-file',
+  referenceListFiles: 'reference:list-files',
+
+  versionsGet: 'versions:get',
+  versionsUpdate: 'versions:update',
+
+  shellOpenPath: 'shell:open-path',
+  shellOpenExternal: 'shell:open-external',
+  shellShowItem: 'shell:show-item',
+
+  event: 'app:event',
+} as const;
+
+export type IpcChannel = (typeof IPC)[keyof typeof IPC];

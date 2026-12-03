@@ -1,0 +1,446 @@
+import { app, BrowserWindow, Menu, dialog } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs';
+import { registerIpc, closeStoreOnQuit, initServices } from './ipc';
+import { createMainWindow } from './window';
+import { IPC } from '@shared/ipcChannels';
+import type { AppEvent } from '@shared/types';
+
+const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+
+let mainWindow: BrowserWindow | null = null;
+const smokeIndex = process.argv.indexOf('--smoke-shot');
+const smokeShotPath = smokeIndex >= 0 ? process.argv[smokeIndex + 1] : null;
+const smokeDemo = process.argv.includes('--smoke-demo');
+const smokeMulti = process.argv.includes('--smoke-multi');
+
+/** CLI target: a `.mcproj`, or a resource-pack/project folder. */
+function findOpenTarget(): string | null {
+  for (const arg of process.argv.slice(1)) {
+    if (!arg || arg.startsWith('-')) continue;
+    try {
+      const stat = fs.statSync(arg);
+      if (stat.isFile() && /\.mcproj$/i.test(arg)) return path.resolve(arg);
+      if (stat.isDirectory()) {
+        const isPack =
+          fs.existsSync(path.join(arg, 'pack.mcmeta')) || fs.existsSync(path.join(arg, 'assets'));
+        if (isPack || fs.existsSync(path.join(arg, '.linghue'))) return path.resolve(arg);
+      }
+    } catch {
+      /* not a path */
+    }
+  }
+  return null;
+}
+
+const openTarget = findOpenTarget();
+
+function sendMenu(command: Extract<AppEvent, { type: 'menu' }>['command']): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.event, { type: 'menu', command } satisfies AppEvent);
+  }
+}
+
+function buildMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '文件',
+      submenu: [
+        { label: '新建材质包项目…', accelerator: 'CmdOrCtrl+N', click: () => sendMenu('new-project') },
+        { label: '打开材质包文件夹…', accelerator: 'CmdOrCtrl+O', click: () => sendMenu('open-project') },
+        { label: '导入材质包（zip / jar）…', accelerator: 'CmdOrCtrl+I', click: () => sendMenu('import-pack') },
+        { type: 'separator' },
+        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => sendMenu('save') },
+        { label: '另存为…', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendMenu('save-as') },
+        { type: 'separator' },
+        { label: '关闭项目', click: () => sendMenu('close-project') },
+        { type: 'separator' },
+        { role: 'quit', label: '退出' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+      ],
+    },
+    {
+      label: '项目',
+      submenu: [
+        { label: '打快照…', accelerator: 'CmdOrCtrl+Shift+K', click: () => sendMenu('snapshot') },
+        { label: '热测试（链接到 resourcepacks）…', accelerator: 'CmdOrCtrl+H', click: () => sendMenu('hot-reload') },
+        { label: '导出材质包…', accelerator: 'CmdOrCtrl+E', click: () => sendMenu('export') },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新载入' },
+        { role: 'forceReload', label: '强制重新载入' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '重置缩放' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ],
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '关于 灵织绘梦 · 材质工坊',
+          click: () => {
+            void dialog.showMessageBox({
+              type: 'info',
+              title: '关于',
+              message: '灵织绘梦 · 材质工坊 (LingHue)',
+              detail: `版本 ${app.getVersion()}\nGPL-3.0 开源 · 不收费\nMinecraft 材质包制作工具`,
+              buttons: ['好的'],
+            });
+          },
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/** Renderer-side script that seeds a demo project through the public IPC API. */
+function demoScript(projectPath: string): string {
+  return `(async () => {
+    const api = window.api;
+    const canvas = document.createElement('canvas');
+    canvas.width = 16; canvas.height = 16;
+    const ctx = canvas.getContext('2d');
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const edge = x === 0 || y === 0 || x === 15 || y === 15;
+        const shade = ((x * 7 + y * 11) % 5) * 6;
+        ctx.fillStyle = edge ? '#3f8f6b' : 'rgb(' + (74 + shade) + ',' + (140 + shade) + ',' + (86 + shade) + ')';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const enc = (value) => new TextEncoder().encode(JSON.stringify(value, null, 2));
+    await api.project.create(${JSON.stringify(projectPath)}, '示例材质包');
+    await api.project.writeFile('assets/minecraft/textures/block/demo_block.png', bytes);
+    await api.project.writeFile('assets/minecraft/textures/block/demo_block_top.png', bytes);
+    await api.project.writeFile('assets/minecraft/models/block/demo_block.json', enc({ parent: 'block/cube_all', textures: { all: 'block/demo_block' } }));
+    await api.project.writeFile('assets/minecraft/blockstates/demo_block.json', enc({ variants: { '': { model: 'block/demo_block' } } }));
+    await api.project.writeFile('assets/minecraft/lang/zh_cn.json', enc({ 'block.linghue.demo_block': '示例方块' }));
+    await api.project.writeFile('assets/minecraft/textures/block/demo_block.png.mcmeta', enc({ animation: { frametime: 4, frames: [0, 0] } }));
+    // Version overlay + supported_formats, mirroring real multi-version packs.
+    await api.project.writeFile('1.21.2/assets/minecraft/textures/block/demo_overlay.png', bytes);
+    await api.project.writeFile('pack.mcmeta', enc({
+      pack: { pack_format: 46, supported_formats: [16, 1024], description: '示例材质包 — LingHue' },
+      overlays: { entries: [{ directory: '1.21.2', formats: [37, 1024] }] },
+    }));
+    await api.project.setProgressBulk([
+      { path: 'assets/minecraft/textures/block/demo_block.png', state: 'modified' },
+      { path: 'assets/minecraft/textures/block/demo_block_top.png', state: 'vanilla' },
+    ]);
+    await api.snapshot.create('示例快照');
+    return true;
+  })()`;
+}
+
+/** Diagnostic mode: exercises the welcome-screen IPC calls and prints renderer logs. */
+async function runUiProbe(win: BrowserWindow): Promise<void> {
+  win.webContents.on('console-message' as never, (...args: unknown[]) => {
+    const detail = args.find((arg) => typeof arg === 'object' && arg !== null && 'message' in (arg as object));
+    const message =
+      detail && typeof detail === 'object' && 'message' in detail
+        ? String((detail as { message: unknown }).message)
+        : args.filter((arg) => typeof arg === 'string').join(' ');
+    console.log('[renderer]', message);
+  });
+  await new Promise<void>((resolve) => {
+    if (!win.webContents.isLoading()) resolve();
+    else win.webContents.once('did-finish-load', () => resolve());
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  try {
+    const result = await win.webContents.executeJavaScript(
+      `(async () => {
+        const out = { info: null, documentsPath: null, dialog: null, error: null, version: null };
+        try {
+          const info = await window.api.app.info();
+          out.info = info.appName;
+          out.version = info.appVersion;
+        } catch (error) { out.error = 'app.info: ' + error.message; }
+        try {
+          const probe = await Promise.race([
+            window.api.dialog.newProject('探测项目'),
+            new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 2500)),
+          ]);
+          out.dialog = probe;
+        } catch (error) { out.error = 'dialog.newProject: ' + error.message; }
+        return out;
+      })()`,
+      true,
+    );
+    console.log('[probe]', JSON.stringify(result));
+  } catch (error) {
+    console.error('[probe] failed', error);
+  } finally {
+    app.quit();
+  }
+}
+
+async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolean): Promise<void> {
+  try {
+    await new Promise<void>((resolve) => {
+      if (!win.webContents.isLoading()) resolve();
+      else win.webContents.once('did-finish-load', () => resolve());
+    });
+    if (demo) {
+      const projectPath = path.join(app.getPath('temp'), `linghue-demo-${Date.now()}`, '示例材质包');
+      fs.mkdirSync(path.dirname(projectPath), { recursive: true });
+      await win.webContents.executeJavaScript(demoScript(projectPath), true);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      win.webContents.reload();
+      await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => resolve()));
+    } else {
+      // Regression guard: dockview's empty-state overlay used to sit above the
+      // welcome screen and swallow clicks (reported by the user).
+      const clickable = openTarget
+        ? true
+        : await win.webContents.executeJavaScript(
+            `(() => {
+              const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '新建项目');
+              if (!b) return null;
+              const r = b.getBoundingClientRect();
+              const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              return Boolean(el && (el === b || b.contains(el)));
+            })()`,
+            true,
+          );
+      console.log(`[smoke] welcome-clickable=${String(clickable)}`);
+      if (clickable !== true) process.exitCode = 1;
+    }
+    const shoot = async (suffix: string): Promise<void> => {
+      const image = await win.webContents.capturePage();
+      const output = suffix ? target.replace(/\.png$/i, `${suffix}.png`) : target;
+      fs.mkdirSync(path.dirname(output), { recursive: true });
+      fs.writeFileSync(output, image.toPNG());
+      console.log(`[smoke] screenshot saved to ${output}`);
+    };
+
+    if (smokeMulti && demo) {
+      await new Promise((resolve) => setTimeout(resolve, 2400));
+      await shoot('');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '缩略图')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+      await shoot('-gallery');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '列表')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setActivePath('assets/minecraft/blockstates/demo_block.json');
+         window.__linghue?.openPanel('model'); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await shoot('-blockstate');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setActivePath('assets/minecraft/models/block/demo_block.json'); window.__linghue?.openPanel('model'); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      await shoot('-model');
+      await win.webContents.executeJavaScript(`window.__linghue?.openPanel('queue'); true`, true);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await shoot('-queue');
+      await win.webContents.executeJavaScript(`window.__linghue?.openPanel('diff'); true`, true);
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      await shoot('-diff');
+
+      // End-to-end: run the real export pipeline through IPC and open the dialog.
+      const e2eDir = path.join(path.dirname(target), 'e2e');
+      fs.mkdirSync(e2eDir, { recursive: true });
+      const exportScript = `(async () => {
+        const api = window.api;
+        const dir = ${JSON.stringify(e2eDir.replace(/\\/g, '/'))};
+        const results = [];
+        for (const t of [{ edition: 'java', version: '1.21.4' }, { edition: 'bedrock', version: '1.21.0' }]) {
+          results.push(await api.exportPack.run({ target: t, mode: 'full', outputPath: dir + '/' + t.edition + '.zip' }));
+        }
+        return results.map((r) => ({ path: r.outputPath, files: r.fileCount, bytes: r.bytes }));
+      })()`;
+      const exported = await win.webContents.executeJavaScript(exportScript, true);
+      console.log('[smoke] export', JSON.stringify(exported));
+      await win.webContents.executeJavaScript(`window.__linghue?.setDialog('export', true); true`, true);
+      await new Promise((resolve) => setTimeout(resolve, 2600));
+      await shoot('-export');
+
+      // File actions: new-file dialog and the tree context menu.
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('export', false);
+         document.querySelector('.lh-sidebar-header button[title^="新建文件"]')?.click();
+         true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-newfile');
+      await win.webContents.executeJavaScript(
+        `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+         const rows = document.querySelectorAll('.lh-tree-row');
+         rows[rows.length - 1]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 220, clientY: 420 }));
+         true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await shoot('-menu');
+
+      await win.webContents.executeJavaScript(
+        `document.body.click();
+         window.__linghue?.setDialog('hotReload', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-hot');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('hotReload', false);
+         window.__linghue?.setDialog('importPack', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-import');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('importPack', false);
+         window.__linghue?.setDialog('newProject', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-newproject');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('newProject', false);
+         window.__linghue?.setDialog('settings', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '外观')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-appearance');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '版本兼容')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-compat');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '关于')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-about');
+
+      // Colour picker inside the texture palette panel.
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('settings', false);
+         window.__linghue?.setActivePath('assets/minecraft/textures/block/demo_block.png');
+         window.__linghue?.openPanel('texture');
+         true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '色板')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await win.webContents.executeJavaScript(
+        `document.querySelector('.lh-tex-color-button')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await shoot('-picker');
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    await shoot('');
+  } catch (err) {
+    console.error('[smoke] capture failed', err);
+    process.exitCode = 1;
+  } finally {
+    app.quit();
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const candidate = argv.find((arg) => arg.endsWith('.mcproj'));
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+    if (candidate) {
+      mainWindow?.webContents.send(IPC.event, { type: 'menu', command: 'open-project', filePath: candidate });
+    }
+  });
+
+  app.whenReady().then(async () => {
+    await initServices();
+    registerIpc(() => mainWindow);
+    buildMenu();
+    mainWindow = createMainWindow({ devServerUrl });
+    mainWindow.on('closed', () => {
+      mainWindow = null;
+    });
+    // Support opening a .mcproj or a resource-pack folder from the CLI.
+    mainWindow.webContents.once('did-finish-load', () => {
+      if (openTarget && mainWindow) {
+        setTimeout(() => {
+          mainWindow?.webContents.send(IPC.event, {
+            type: 'menu',
+            command: 'open-project',
+            filePath: openTarget,
+          } satisfies AppEvent);
+        }, 350);
+      }
+    });
+    if (process.argv.includes('--probe-ui')) void runUiProbe(mainWindow);
+    if (smokeShotPath) void captureSmokeShot(mainWindow, path.resolve(smokeShotPath), smokeDemo);
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        mainWindow = createMainWindow({ devServerUrl });
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app.on('before-quit', () => {
+    void closeStoreOnQuit();
+  });
+}
+
+process.on('uncaughtException', (err) => {
+  console.error('[main] uncaught exception', err);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('[main] unhandled rejection', err);
+});

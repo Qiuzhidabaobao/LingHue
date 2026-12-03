@@ -1,0 +1,31 @@
+appId: com.linghue.app
+productName: LingHue
+copyright: Copyright © 2026 LingHue contributors (GPL-3.0)
+electronDownload:
+  # 国内网络拉取 Electron 二进制更快；如构建机在海外可删掉此项。
+  mirror: https://npmmirror.com/mirrors/electron/
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+# 只保留中文/英文语言包，减少安装包体积（R6）。
+electronLanguages:
+  - zh-CN
+  - en-US
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+asar: true
+compression: maximum
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: 灵织绘梦-材质工坊

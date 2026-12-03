@@ -1,0 +1,263 @@
+/* Preview panel (M6) — scoped styles; global layout classes stay in global.css. */
+
+.lh-preview-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lh-preview-modes {
+  flex-shrink: 0;
+}
+
+.lh-preview-modes > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.lh-preview-mode {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lh-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+  flex-shrink: 0;
+}
+
+.lh-preview-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-preview-zoom input[type='range'] {
+  width: 128px;
+}
+
+.lh-preview-zoom-value {
+  min-width: 44px;
+  text-align: right;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.lh-preview-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.lh-preview-stage.is-compare {
+  align-items: flex-start;
+}
+
+.lh-preview-checker {
+  background: repeating-conic-gradient(#1c212c 0% 25%, #161a24 0% 50%) 0 0 / 24px 24px;
+}
+
+.lh-preview-stage-tile {
+  background-color: #0f131a;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.lh-preview-single {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.lh-preview-canvas {
+  display: block;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px var(--border-strong), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.lh-preview-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  align-items: start;
+  justify-items: center;
+}
+
+.lh-preview-compare-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Keep side-by-side cells from overlapping on very large textures; the
+   intrinsic aspect ratio preserves the sprite shape when the width is capped. */
+.lh-preview-compare-cell .lh-preview-canvas,
+.lh-preview-compare-cell .lh-preview-tile-canvas {
+  max-width: 100%;
+  height: auto !important;
+}
+
+.lh-preview-cell-label {
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.lh-preview-compare-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.lh-preview-overlay {
+  position: relative;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px var(--border-strong), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.lh-preview-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.lh-preview-layer.is-overlay {
+  opacity: 0.5;
+}
+
+.lh-preview-layer.is-hidden {
+  opacity: 0;
+}
+
+.lh-preview-overlay-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 11px;
+  background: rgba(10, 12, 17, 0.42);
+}
+
+.lh-preview-tile-canvas {
+  display: block;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px var(--border-strong), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.lh-preview-stage-3d {
+  padding: 0;
+  display: block;
+  overflow: hidden;
+  background: #10141c;
+}
+
+.lh-preview-three {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+}
+
+.lh-preview-three canvas {
+  display: block;
+}
+
+.lh-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--text-faint);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.lh-preview-meta .lh-hint {
+  font-size: 11px;
+}
+
+.lh-preview-path {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  color: var(--text-dim);
+}
+
+.lh-preview-warn {
+  color: var(--gold);
+  font-size: 11px;
+}
+
+.lh-preview-frame-count {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.lh-preview-file {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-preview-mode-note {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .lh-preview-zoom input[type='range'] {
+    width: 96px;
+  }
+
+  .lh-preview-path {
+    max-width: 100%;
+  }
+}

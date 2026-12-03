@@ -1,0 +1,421 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { FileEntry, ProgressState } from '@shared/types';
+import { Modal } from './ui/Modal';
+import {
+  createProjectFile,
+  defaultDirectoryFor,
+  renameProjectFile,
+  suggestDefaultPath,
+  type NewFileKind,
+} from '../utils/fileOperations';
+import { api, errorMessage } from '../api';
+import { useProjectStore } from '../store/projectStore';
+import { useUiStore } from '../store/uiStore';
+
+export interface MenuItem {
+  label: string;
+  onClick(): void;
+  danger?: boolean;
+  separator?: boolean;
+  disabled?: boolean;
+}
+
+export function ContextMenu({
+  x,
+  y,
+  items,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  items: MenuItem[];
+  onClose(): void;
+}): React.ReactElement {
+  useEffect(() => {
+    const close = (): void => onClose();
+    window.addEventListener('click', close);
+    window.addEventListener('contextmenu', close);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('contextmenu', close);
+      window.removeEventListener('resize', close);
+    };
+  }, [onClose]);
+
+  const style: React.CSSProperties = {
+    position: 'fixed',
+    left: Math.min(x, window.innerWidth - 200),
+    top: Math.min(y, window.innerHeight - 260),
+    zIndex: 130,
+    minWidth: 176,
+    background: 'var(--bg-2)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: 8,
+    boxShadow: 'var(--shadow)',
+    padding: '4px 0',
+  };
+
+  return createPortal(
+    <div style={style} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((item, index) =>
+        item.separator ? (
+          <div key={`sep-${index}`} style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+        ) : (
+          <button
+            key={item.label}
+            disabled={item.disabled}
+            className="lh-menu-item"
+            style={{
+              display: 'block',
+              width: '100%',
+              textAlign: 'left',
+              padding: '6px 12px',
+              background: 'transparent',
+              border: 'none',
+              color: item.danger ? 'var(--danger)' : 'var(--text-dim)',
+              fontSize: 12.5,
+              cursor: item.disabled ? 'default' : 'pointer',
+              opacity: item.disabled ? 0.4 : 1,
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'var(--bg-hover)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'transparent';
+            }}
+            onClick={() => {
+              onClose();
+              item.onClick();
+            }}
+          >
+            {item.label}
+          </button>
+        ),
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+const KIND_LABEL: Record<NewFileKind, string> = {
+  texture: '贴图 PNG',
+  model: '方块模型',
+  blockstate: 'blockstate',
+  lang: '语言文件',
+};
+
+export function NewFileDialog({
+  dir,
+  onClose,
+}: {
+  dir: string;
+  onClose(): void;
+}): React.ReactElement {
+  const [kind, setKind] = useState<NewFileKind>('texture');
+  const [name, setName] = useState('new_texture');
+  const [path, setPath] = useState(() => suggestDefaultPath(dir, 'texture', 'new_texture'));
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useProjectStore((s) => s.refresh);
+  const setActivePath = useProjectStore((s) => s.setActivePath);
+  const requestPanel = useUiStore((s) => s.requestPanel);
+  const notify = useUiStore((s) => s.notify);
+
+  useEffect(() => {
+    if (!touched) setPath(suggestDefaultPath(dir, kind, name));
+  }, [kind, name, dir, touched]);
+
+  const create = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await createProjectFile(path, kind);
+      await refresh();
+      setActivePath(path);
+      if (kind === 'texture' || kind === 'model') requestPanel(kind === 'texture' ? 'texture' : 'model');
+      notify('success', '文件已创建', path);
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="新建文件"
+      width={540}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="lh-btn ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="lh-btn primary" disabled={busy} onClick={() => void create()}>
+            创建
+          </button>
+        </>
+      }
+    >
+      <div className="lh-chip-row">
+        {(Object.keys(KIND_LABEL) as NewFileKind[]).map((value) => (
+          <span
+            key={value}
+            className={`lh-chip ${kind === value ? 'active' : ''}`}
+            onClick={() => {
+              setKind(value);
+              setTouched(false);
+            }}
+          >
+            {KIND_LABEL[value]}
+          </span>
+        ))}
+      </div>
+      <div className="lh-field">
+        <span>名称</span>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setTouched(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void create();
+          }}
+        />
+      </div>
+      <div className="lh-field">
+        <span>完整路径（相对 source/）</span>
+        <input
+          className="lh-mono"
+          value={path}
+          onChange={(e) => {
+            setPath(e.target.value.replace(/\\/g, '/'));
+            setTouched(true);
+          }}
+        />
+      </div>
+      <div className="lh-hint">
+        贴图默认 16×16 透明画布；模型默认 `parent: block/cube_all`，贴图槽指向 `block/&lt;名称&gt;`；创建后自动标记为已修改。
+      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
+export function RenameDialog({
+  path,
+  files,
+  onClose,
+}: {
+  path: string;
+  files: FileEntry[];
+  onClose(): void;
+}): React.ReactElement {
+  const [value, setValue] = useState(path);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useProjectStore((s) => s.refresh);
+  const setActivePath = useProjectStore((s) => s.setActivePath);
+  const notify = useUiStore((s) => s.notify);
+
+  const doRename = async (): Promise<void> => {
+    const target = value.trim().replace(/\\/g, '/');
+    if (!target || target === path) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await renameProjectFile(files, path, target);
+      await refresh();
+      setActivePath(target);
+      notify(
+        'success',
+        '已重命名',
+        result.updated.length > 0 ? `同时更新了 ${result.updated.length} 处引用` : '没有需要更新的引用',
+      );
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="重命名文件"
+      width={540}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="lh-btn ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="lh-btn primary" disabled={busy} onClick={() => void doRename()}>
+            重命名
+          </button>
+        </>
+      }
+    >
+      <div className="lh-field">
+        <span>新路径（相对 source/）</span>
+        <input
+          autoFocus
+          className="lh-mono"
+          value={value}
+          onChange={(e) => setValue(e.target.value.replace(/\\/g, '/'))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void doRename();
+          }}
+        />
+      </div>
+      <div className="lh-hint">
+        重命名贴图或模型时，会自动改写引用它的模型 `textures` 槽、`parent` 链与 blockstate 的模型引用（§4.7）。
+      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
+export function DeleteFileDialog({
+  path,
+  onClose,
+}: {
+  path: string;
+  onClose(): void;
+}): React.ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useProjectStore((s) => s.refresh);
+  const setActivePath = useProjectStore((s) => s.setActivePath);
+  const activePath = useProjectStore((s) => s.activePath);
+  const notify = useUiStore((s) => s.notify);
+
+  const remove = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.project.deleteFile(path);
+      if (activePath === path) setActivePath(null);
+      await refresh();
+      notify('success', '文件已删除', path);
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="删除文件"
+      width={480}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="lh-btn ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="lh-btn danger" disabled={busy} onClick={() => void remove()}>
+            删除
+          </button>
+        </>
+      }
+    >
+      <div>确定从项目中删除以下文件？此操作会立即写回项目，可用快照回滚。</div>
+      <div className="lh-mono" style={{ color: 'var(--text-dim)', wordBreak: 'break-all' }}>
+        {path}
+      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
+export function useFileMenu(activePath: string | null): {
+  openMenu(event: React.MouseEvent, path: string, isDir: boolean): void;
+  openNew(dir?: string): void;
+  layer: React.ReactNode;
+} {
+  const info = useProjectStore((s) => s.info);
+  const refresh = useProjectStore((s) => s.refresh);
+  const setActivePath = useProjectStore((s) => s.setActivePath);
+  const setProgress = useProjectStore((s) => s.setProgress);
+  const notify = useUiStore((s) => s.notify);
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
+  const [newDir, setNewDir] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+
+  const files = info?.files ?? [];
+  const menuItems = useMemo<MenuItem[]>(() => {
+    if (!menu) return [];
+    const target = menu.path;
+    const dir = menu.isDir ? target : target.split('/').slice(0, -1).join('/');
+    const isFile = !menu.isDir;
+    const mark = (state: ProgressState) => () => {
+      const list = isFile ? [target] : files.filter((f) => f.path.startsWith(`${target}/`)).map((f) => f.path);
+      void (async () => {
+        for (const path of list) await setProgress(path, state);
+        await refresh();
+        notify('success', '已更新进度标记', `${list.length} 个文件`);
+      })();
+    };
+    return [
+      { label: '新建文件…', onClick: () => setNewDir(dir) },
+      ...(isFile
+        ? [
+            { label: '重命名…', onClick: () => setRenameTarget(target) },
+            { label: '删除…', onClick: () => setDeleteTarget(target), danger: true },
+            { label: '', separator: true, onClick: () => undefined },
+            { label: '标记为未开始', onClick: mark('todo') },
+            { label: '标记为已修改', onClick: mark('modified') },
+            { label: '标记为沿用原版', onClick: mark('vanilla') },
+            { label: '', separator: true, onClick: () => undefined },
+            {
+              label: '复制路径',
+              onClick: () => {
+                void navigator.clipboard.writeText(target);
+                notify('info', '路径已复制');
+              },
+            },
+          ]
+        : [
+            { label: '标记此目录为已修改', onClick: mark('modified') },
+            { label: '标记此目录为沿用原版', onClick: mark('vanilla') },
+          ]),
+    ];
+  }, [menu, files, notify, refresh, setProgress]);
+
+  const layer = (
+    <>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
+      {newDir !== null && <NewFileDialog dir={newDir || defaultDirectoryFor(activePath)} onClose={() => setNewDir(null)} />}
+      {renameTarget && (
+        <RenameDialog path={renameTarget} files={files} onClose={() => setRenameTarget(null)} />
+      )}
+      {deleteTarget && <DeleteFileDialog path={deleteTarget} onClose={() => setDeleteTarget(null)} />}
+    </>
+  );
+
+  return {
+    openMenu(event, path, isDir) {
+      event.preventDefault();
+      event.stopPropagation();
+      setActivePath(isDir ? activePath : path);
+      setMenu({ x: event.clientX, y: event.clientY, path, isDir });
+    },
+    openNew(dir) {
+      setNewDir(dir ?? defaultDirectoryFor(activePath));
+    },
+    layer,
+  };
+}

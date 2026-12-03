@@ -1,0 +1,671 @@
+/* Texture editor (§4.3 / §4.5). Reuses the global lh-* primitives. */
+
+.lh-tex-editor {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg-1);
+}
+
+.lh-tex-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- toolbar ---------- */
+
+.lh-tex-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-tex-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 26px;
+}
+
+.lh-tex-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 100px;
+  max-width: 380px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+}
+
+.lh-tex-file .lh-mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-tex-dirty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+
+.lh-tex-dirty-dot.on {
+  background: var(--gold);
+  box-shadow: 0 0 6px rgba(226, 180, 85, 0.7);
+}
+
+.lh-tex-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 6px;
+  border-right: 1px solid var(--border);
+}
+
+.lh-tex-group:last-of-type {
+  border-right: none;
+  padding-right: 0;
+}
+
+.lh-tex-label {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.lh-tex-tool {
+  gap: 4px;
+}
+
+.lh-tex-tool-icon {
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.lh-tex-zoom {
+  min-width: 52px;
+}
+
+.lh-tex-select {
+  height: 24px;
+  font-size: 11.5px;
+  padding: 0 4px;
+}
+
+.lh-tex-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.lh-tex-inline-field input[type='number'] {
+  width: 54px;
+  height: 22px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+}
+
+.lh-tex-inline-field input[type='range'] {
+  width: 90px;
+}
+
+.lh-tex-compare-row {
+  border-top: 1px dashed var(--border);
+  padding-top: 4px;
+}
+
+/* ---------- stage ---------- */
+
+.lh-tex-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 500px at 30% 0%, rgba(108, 192, 125, 0.045), transparent 60%),
+    var(--bg-0);
+  outline: none;
+}
+
+.lh-tex-stage:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(108, 192, 125, 0.5);
+}
+
+.lh-tex-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.lh-tex-stage-badge {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(15, 17, 21, 0.82);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lh-tex-magnifier {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 136px;
+  padding: 6px;
+  background: rgba(21, 24, 33, 0.94);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.lh-tex-magnifier.hidden {
+  display: none;
+}
+
+.lh-tex-magnifier canvas {
+  width: 122px;
+  height: 122px;
+  image-rendering: pixelated;
+  border-radius: 4px;
+  background: #0f1115;
+}
+
+.lh-tex-magnifier span {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+/* ---------- frame strip ---------- */
+
+.lh-tex-frame-strip {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-2);
+}
+
+.lh-tex-frame-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lh-tex-frame-index {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  min-width: 44px;
+}
+
+.lh-tex-frame-list {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.lh-tex-frame {
+  min-width: 27px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--text-faint);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lh-tex-frame:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.lh-tex-frame.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(108, 192, 125, 0.4);
+}
+
+/* ---------- sidebar ---------- */
+
+.lh-tex-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.lh-tex-sidebar-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.lh-tex-progress {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--text-faint);
+}
+
+.lh-tex-progress.modified {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.lh-tex-progress.vanilla {
+  background: rgba(99, 168, 232, 0.14);
+  color: var(--info);
+}
+
+.lh-tex-dirty-label {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.lh-tex-dirty-label.on {
+  color: var(--gold);
+}
+
+.lh-tex-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 5px 8px 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* global.css may load after this file, so keep tab sizing specific. */
+.lh-tex-sidebar .lh-tex-tabs {
+  flex: 0 0 auto;
+}
+
+.lh-tex-sidebar-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-x: hidden;
+}
+
+.lh-tex-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 10px 14px;
+  min-width: 0;
+}
+
+.lh-tex-panel .lh-hint {
+  overflow-wrap: anywhere;
+}
+
+.lh-tex-panel .lh-hint .lh-mono {
+  word-break: break-all;
+}
+
+.lh-tex-panel .lh-tex-stat-row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lh-tex-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lh-tex-panel-actions.wrap {
+  gap: 4px;
+}
+
+.lh-tex-subtitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.lh-tex-stat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.lh-tex-stat-row > span:nth-child(odd) {
+  color: var(--text-faint);
+}
+
+.lh-tex-stat-row .lh-mono {
+  color: var(--text);
+}
+
+.lh-tex-path {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+/* ---------- layers ---------- */
+
+.lh-tex-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 290px;
+  overflow: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-0);
+}
+
+.lh-tex-layer-list .lh-layer-row {
+  padding: 3px 5px;
+  gap: 5px;
+}
+
+.lh-tex-eye {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.lh-tex-eye.on {
+  color: var(--accent);
+}
+
+.lh-tex-layer-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  image-rendering: pixelated;
+  border: 1px solid var(--border);
+  background:
+    conic-gradient(#252b38 0 25%, #1c212c 0 50%, #252b38 0 75%, #1c212c 0) 0 0 / 8px 8px;
+  flex-shrink: 0;
+}
+
+.lh-tex-layer-opacity {
+  font-size: 10px;
+  color: var(--text-faint);
+  width: 34px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.lh-tex-layer-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-1);
+}
+
+.lh-tex-layer-detail input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- palette ---------- */
+
+.lh-tex-current-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-tex-current-color input[type='color'] {
+  width: 40px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.lh-tex-current-color input.lh-mono {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.lh-tex-panel .lh-swatch {
+  padding: 0;
+  border-radius: 3px;
+}
+
+.lh-tex-panel .lh-swatch:hover {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.lh-tex-panel .lh-swatch-grid {
+  grid-template-columns: repeat(auto-fill, 20px);
+  gap: 4px;
+}
+
+.lh-tex-panel .lh-swatch {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---------- animation ---------- */
+
+.lh-tex-order {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-tex-anim-frames {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 230px;
+  overflow: auto;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-0);
+}
+
+.lh-tex-anim-frame-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.lh-tex-anim-frame-row.active {
+  background: var(--accent-soft);
+}
+
+.lh-tex-frame-link {
+  flex: 1;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.lh-tex-anim-frame-row.active .lh-tex-frame-link {
+  color: var(--accent);
+}
+
+.lh-tex-anim-frame-row input[type='number'] {
+  width: 54px;
+  height: 22px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+}
+
+.lh-modal.lh-tex-meta-modal {
+  width: min(680px, 92vw);
+}
+
+.lh-tex-meta-modal textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ---------- misc ---------- */
+
+.lh-tex-empty-mark {
+  font-size: 34px;
+  opacity: 0.35;
+  line-height: 1;
+}
+
+.lh-tex-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-tex-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lh-tex-panel textarea {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+}
+
+.lh-tex-panel .lh-field > input,
+.lh-tex-panel .lh-field > textarea {
+  width: 100%;
+}
+
+/* ---------- palette custom color picker ---------- */
+
+.lh-tex-color-button {
+  position: relative;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  background: conic-gradient(#3a4152 0 25%, #232836 0 50%, #3a4152 0 75%, #232836 0) 0 0 / 8px 8px;
+}
+
+.lh-tex-color-button:hover {
+  border-color: var(--accent);
+}
+
+.lh-tex-color-button.open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lh-tex-color-chip {
+  position: absolute;
+  inset: 2px;
+  border-radius: 2px;
+}
+
+.lh-tex-color-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.lh-tex-color-popover {
+  position: fixed;
+  z-index: 140;
+  width: 244px;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-2);
+  box-shadow: var(--shadow);
+}
+
+.lh-tex-color-popover .lh-colorpicker {
+  width: 100%;
+}
+
+.lh-tex-color-popover-hint {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--text-faint);
+  text-align: center;
+}
