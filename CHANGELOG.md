@@ -29,8 +29,8 @@
 - **关于页面**：设置 → 关于 显示当前版本、运行环境、代码库 / 更新日志 / 问题反馈链接。
 - 软件版本号管理：`CHANGELOG.md` + `docs/版本管理.md` 记录版本策略与发布步骤。
 - **GitHub 自动化发布**：代码库 <https://github.com/Qiuzhidabaobao/LingHue> 已建立并通过 SSH 密钥
-  完成首次推送（175 个文件）；`docs/版本管理.md` 记录发布流程，`scripts/github-push.mjs`（token/API）
-  作为备用方式。
+  推送源码；`v0.1.0` Release 已发布（Windows 安装包 108.1MB + SHA256 校验），
+  `docs/版本管理.md` 记录发布流程，`scripts/github-release.mjs` 负责上传安装包。
 
 ### 变更
 
