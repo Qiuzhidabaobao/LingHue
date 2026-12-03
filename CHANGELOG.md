@@ -28,9 +28,9 @@
 - **软件色调**：设置 → 外观 可切换强调色（默认保持原翡翠绿）并持久化。
 - **关于页面**：设置 → 关于 显示当前版本、运行环境、代码库 / 更新日志 / 问题反馈链接。
 - 软件版本号管理：`CHANGELOG.md` + `docs/版本管理.md` 记录版本策略与发布步骤。
-- **GitHub 自动化发布**：新增 `scripts/github-push.mjs`（GitHub Git Data API，单条提交、无需安装 Git）、
-  `npm run github:dry` / `npm run github:push` / `npm run release:win`，以及
-  `docs/版本管理.md` 中的 token 准备与发版流程。
+- **GitHub 自动化发布**：代码库 <https://github.com/Qiuzhidabaobao/LingHue> 已建立并通过 SSH 密钥
+  完成首次推送（175 个文件）；`docs/版本管理.md` 记录发布流程，`scripts/github-push.mjs`（token/API）
+  作为备用方式。
 
 ### 变更
 
