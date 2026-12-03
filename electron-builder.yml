@@ -1,9 +1,8 @@
 appId: com.linghue.app
 productName: LingHue
 copyright: Copyright © 2026 LingHue contributors (GPL-3.0)
-electronDownload:
-  # 国内网络拉取 Electron 二进制更快；如构建机在海外可删掉此项。
-  mirror: https://npmmirror.com/mirrors/electron/
+# 使用 Electron 官方下载源（GitHub Actions 上最稳）；国内本地构建如需镜像，
+# 可临时设置 ELECTRON_MIRROR 环境变量。
 directories:
   output: release
   buildResources: build
