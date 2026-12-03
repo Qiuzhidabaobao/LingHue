@@ -1,0 +1,949 @@
+/* Model / blockstate editor (M7) — scoped styles, reusing global tokens. */
+
+.lh-mpanel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.lh-mpath {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.lh-mchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.lh-mchip.ok {
+  color: var(--accent);
+  border-color: rgba(108, 192, 125, 0.35);
+  background: var(--accent-soft);
+}
+
+.lh-mchip.warn {
+  color: var(--gold);
+  border-color: rgba(226, 180, 85, 0.35);
+  background: var(--gold-soft);
+}
+
+.lh-mchip.bad {
+  color: var(--danger);
+  border-color: rgba(226, 104, 108, 0.35);
+  background: var(--danger-soft);
+}
+
+/* ---------- tabs + banners ---------- */
+
+.lh-mtabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.lh-mtab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.lh-mtab:hover {
+  background: var(--bg-3);
+  color: var(--text-dim);
+}
+
+.lh-mtab.active {
+  color: var(--accent);
+  border-color: rgba(108, 192, 125, 0.35);
+  background: var(--accent-soft);
+}
+
+.lh-mtab-extra {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.lh-mbanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  color: var(--gold);
+  background: var(--gold-soft);
+  border-bottom: 1px solid rgba(226, 180, 85, 0.25);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.lh-mbanner.error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-bottom-color: rgba(226, 104, 108, 0.3);
+}
+
+.lh-mcontent {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------- workspace ---------- */
+
+.lh-mworkspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.lh-mviewport-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-model-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #12151d;
+}
+
+.lh-model-viewport canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.lh-model-viewport-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(15, 17, 21, 0.7);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 10.5px;
+  pointer-events: none;
+  max-width: calc(100% - 24px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lh-model-viewport-actions {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.lh-model-verror {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(226, 104, 108, 0.4);
+  background: rgba(28, 18, 20, 0.92);
+  color: var(--danger);
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.lh-mpreview-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* ---------- form pane ---------- */
+
+.lh-mformpane {
+  width: 400px;
+  max-width: 48%;
+  min-width: 300px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-1);
+  overflow: auto;
+}
+
+.lh-mpane-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.lh-mform {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lh-mnote {
+  padding: 8px 10px 14px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1.6;
+  border-top: 1px dashed var(--border);
+}
+
+/* ---------- sections / fields ---------- */
+
+.lh-msection {
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-msection-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 3px;
+}
+
+.lh-msection-title {
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  flex: 1;
+}
+
+.lh-msection-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lh-msection-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 10px 10px;
+  min-width: 0;
+}
+
+.lh-mfield {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lh-mfield-label {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lh-mfield-label em {
+  font-style: normal;
+  color: var(--text-faint);
+  opacity: 0.8;
+}
+
+.lh-mfield-wide {
+  width: 100%;
+}
+
+.lh-mfield-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-minput {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  font-size: 12px;
+  height: 25px;
+  padding: 2px 6px;
+}
+
+.lh-minput.lh-mono {
+  font-size: 11px;
+}
+
+.lh-minput.invalid {
+  border-color: var(--danger);
+}
+
+.lh-minput-xs {
+  width: 58px;
+}
+
+.lh-mfield.warn .lh-minput {
+  border-color: rgba(226, 180, 85, 0.65);
+}
+
+.lh-mrange {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+}
+
+.lh-mrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-mrow-between {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lh-mrow-wrap {
+  flex-wrap: wrap;
+}
+
+.lh-mrow > .lh-mfield {
+  flex: 1;
+}
+
+.lh-mbtn-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.lh-mgrid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lh-mvec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lh-mvec-label {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-family: Consolas, monospace;
+}
+
+.lh-mvec-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lh-muv-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.lh-inline-warn {
+  color: var(--gold);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ---------- parent chain ---------- */
+
+.lh-mchain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.lh-mchain.vertical {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.lh-mchain-label {
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.lh-mchain-item {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-dim);
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-mchain-item.current {
+  color: var(--accent);
+  border-color: rgba(108, 192, 125, 0.4);
+  background: var(--accent-soft);
+  cursor: default;
+}
+
+.lh-mchain-item.missing {
+  color: var(--danger);
+  border-color: rgba(226, 104, 108, 0.35);
+  background: var(--danger-soft);
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.lh-mchain-item.reference {
+  color: var(--gold);
+  border-color: rgba(226, 180, 85, 0.35);
+  background: var(--gold-soft);
+  cursor: not-allowed;
+}
+
+.lh-mchain-arrow {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+/* ---------- textures ---------- */
+
+.lh-mtex-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lh-mtex-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lh-mtex-slot {
+  width: 78px;
+  flex-shrink: 0;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+.lh-mtex-ref {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.lh-mthumb {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  image-rendering: pixelated;
+  background: conic-gradient(#252b38 0 25%, #1c212c 0 50%, #252b38 0 75%, #1c212c 0) 0 0 / 10px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  color: var(--text-faint);
+  font-family: Consolas, monospace;
+}
+
+.lh-mthumb.empty {
+  color: var(--text-faint);
+  border-color: var(--border-strong);
+}
+
+.lh-mthumb.missing {
+  color: var(--danger);
+  border-color: rgba(226, 104, 108, 0.4);
+}
+
+/* ---------- element list ---------- */
+
+.lh-mel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.lh-mel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+.lh-mel-row:hover {
+  background: var(--bg-3);
+}
+
+.lh-mel-row.selected {
+  border-color: rgba(108, 192, 125, 0.4);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.lh-mel-index {
+  color: var(--text-faint);
+  font-size: 10.5px;
+  width: 22px;
+  flex-shrink: 0;
+}
+
+.lh-mel-range {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-mel-faces {
+  color: var(--text-faint);
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+/* ---------- faces ---------- */
+
+.lh-mface-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+.lh-mface-title {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.lh-mface-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lh-mface-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-faint);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lh-mface-chip.enabled {
+  color: var(--text-dim);
+  border-color: var(--border-strong);
+}
+
+.lh-mface-chip.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lh-mface-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.lh-mface-dot.on {
+  background: var(--accent);
+}
+
+.lh-mface-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lh-mface-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-mrotation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+/* ---------- display ---------- */
+
+.lh-mdisplay {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 7px;
+  background: var(--bg-2);
+}
+
+.lh-mdisplay > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  list-style: none;
+}
+
+.lh-mdisplay > summary::before {
+  content: '▸ ';
+  color: var(--text-faint);
+}
+
+.lh-mdisplay[open] > summary::before {
+  content: '▾ ';
+}
+
+.lh-mdisplay-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px 0 3px;
+}
+
+/* ---------- JSON panel ---------- */
+
+.lh-mjson {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lh-mjson-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.lh-mjson-path {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.lh-mjson-message {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-mjson-message.ok {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lh-mjson-text {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: none;
+  border-radius: 0;
+  padding: 10px 12px;
+  line-height: 1.55;
+  font-size: 12px;
+  background: var(--bg-0);
+}
+
+.lh-mjson-footer {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* ---------- blockstate table ---------- */
+
+.lh-mbsform {
+  padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lh-mbs-table {
+  font-size: 11.5px;
+}
+
+.lh-mbs-table th,
+.lh-mbs-table td {
+  padding: 4px 5px;
+  vertical-align: top;
+}
+
+.lh-mbs-keycell {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lh-mbs-keycell .lh-minput {
+  min-width: 120px;
+}
+
+.lh-mbs-invalid .lh-minput {
+  border-color: var(--gold);
+}
+
+.lh-mbrowse-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+
+.lh-mbrowse-add .lh-minput {
+  width: 180px;
+  flex: 0 1 auto;
+}
+
+.lh-mvariant-model {
+  min-width: 130px;
+  max-width: 100%;
+}
+
+.lh-mmultipart {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lh-mmultipart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-mmultipart-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lh-mmultipart-title {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.lh-mwhen-row,
+.lh-mapply-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.lh-mwhen-row .lh-minput {
+  width: 140px;
+}
+
+.lh-mapply-row .lh-minput {
+  width: auto;
+}
+
+/* ---------- sidebar ---------- */
+
+.lh-msidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lh-mpath-text {
+  font-size: 10.5px;
+  word-break: break-all;
+  color: var(--text-dim);
+}
+
+.lh-missue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.lh-missue:hover {
+  background: var(--bg-3);
+  border-color: var(--border);
+}
+
+.lh-missue.error {
+  color: #f0a6a9;
+}
+
+.lh-missue.warning {
+  color: #ecd09a;
+}
+
+.lh-missue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 4px;
+  flex-shrink: 0;
+  background: var(--gold);
+}
+
+.lh-missue.error .lh-missue-dot {
+  background: var(--danger);
+}
+
+.lh-missue-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-missue-loc {
+  flex-shrink: 0;
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+/* ---------- new model dialog ---------- */
+
+.lh-mnew {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lh-mnew-preview {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* ---------- narrow layouts ---------- */
+
+@media (max-width: 980px) {
+  .lh-mformpane {
+    width: 340px;
+    min-width: 260px;
+  }
+}

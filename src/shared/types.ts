@@ -1,0 +1,351 @@
+// Shared domain types for the LingHue main/preload/renderer processes.
+// This file must stay free of Node.js and DOM imports so it can be used by all three contexts.
+
+import type { PackMeta } from './packmeta';
+
+export const PROJECT_EXTENSION = '.mcproj';
+export const PROJECT_FORMAT_VERSION = 1;
+export const APP_NAME_ZH = '灵织绘梦-材质工坊';
+export const APP_NAME_EN = 'LingHue';
+
+export type Edition = 'java' | 'bedrock';
+
+export type UUID = string;
+export type ISODate = string;
+
+// ---------------------------------------------------------------------------
+// Project configuration (project.json inside the .mcproj container)
+// ---------------------------------------------------------------------------
+
+export interface JavaPackConfig {
+  /** pack_format written into pack.mcmeta; when unset the export target decides. */
+  packFormat?: number;
+  description: string;
+}
+
+export interface BedrockPackConfig {
+  /** Fixed after first generation (D6 / §4.8). */
+  headerUuid: UUID;
+  moduleUuid: UUID;
+  version: [number, number, number];
+  minEngineVersion: [number, number, number];
+}
+
+export type ProgressState = 'todo' | 'modified' | 'vanilla';
+
+export interface TextureProgressEntry {
+  state: ProgressState;
+  updatedAt: ISODate;
+}
+
+export interface ProjectSettings {
+  autoSnapshotBeforeExport: boolean;
+  autosaveIntervalSeconds: number;
+  /** Default export content selection (§4.8). */
+  exportMode: 'incremental' | 'full';
+  /** Last used export targets. */
+  exportTargets: ExportTarget[];
+  /** Canvas grid overlay. */
+  grid: boolean;
+  /** Reference comparison presentation (§4.5). */
+  compareMode: 'side-by-side' | 'overlay' | 'blink';
+  palette: string[];
+  recentColors: string[];
+}
+
+export interface ProjectConfig {
+  formatVersion: number;
+  name: string;
+  description: string;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+  java: JavaPackConfig;
+  bedrock: BedrockPackConfig;
+  settings: ProjectSettings;
+  /** Drawing progress marks keyed by canonical asset path (§4.5). */
+  progress: Record<string, TextureProgressEntry>;
+}
+
+export interface FileEntry {
+  /** Canonical path relative to the pack asset root, POSIX separators. */
+  path: string;
+  size: number;
+  hash: string;
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots (§4.4)
+// ---------------------------------------------------------------------------
+
+export interface SnapshotMeta {
+  id: string;
+  createdAt: ISODate;
+  note: string;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface SnapshotRecord extends SnapshotMeta {
+  files: FileEntry[];
+}
+
+export interface SnapshotManifest {
+  formatVersion: number;
+  snapshots: SnapshotRecord[];
+}
+
+export type DiffStatus = 'added' | 'modified' | 'deleted' | 'unchanged';
+
+export interface DiffEntry {
+  path: string;
+  status: DiffStatus;
+  beforeHash?: string;
+  afterHash?: string;
+  beforeSize?: number;
+  afterSize?: number;
+}
+
+export interface DiffCounts {
+  added: number;
+  modified: number;
+  deleted: number;
+  unchanged: number;
+}
+
+export interface DiffResult {
+  snapshotId: string;
+  createdAt: ISODate;
+  note: string;
+  entries: DiffEntry[];
+  counts: DiffCounts;
+}
+
+// ---------------------------------------------------------------------------
+// Reference (vanilla) pack (§4.5)
+// ---------------------------------------------------------------------------
+
+export type ReferenceSourceKind = 'jar' | 'zip' | 'folder';
+
+export interface ReferenceManifest {
+  formatVersion: number;
+  sourceKind: ReferenceSourceKind;
+  sourcePath: string;
+  importedAt: ISODate;
+  files: FileEntry[];
+}
+
+export interface ReferenceSummary {
+  available: boolean;
+  sourceKind: ReferenceSourceKind | null;
+  sourcePath: string | null;
+  importedAt: ISODate | null;
+  fileCount: number;
+  /** False when the original jar/zip/folder can no longer be read. */
+  readable: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Version data (§4.2)
+// ---------------------------------------------------------------------------
+
+export interface JavaVersionEntry {
+  id: string;
+  label: string;
+  packFormat: number;
+  langFormat: 'legacy' | 'json';
+  /** Monotonic ordering of release versions. */
+  order: number;
+}
+
+export interface BedrockVersionEntry {
+  id: string;
+  label: string;
+  version: [number, number, number];
+  minEngineVersion: [number, number, number];
+  order: number;
+}
+
+export interface PathReplacement {
+  type: 'prefix' | 'exact' | 'suffix';
+  from: string;
+  to: string;
+}
+
+export interface PathTransform {
+  id: string;
+  description: string;
+  /** Transform applies when exporting to a version whose order <= this version id. */
+  maxVersion: string;
+  replacements: PathReplacement[];
+}
+
+export interface VersionData {
+  formatVersion: number;
+  updatedAt: ISODate;
+  source: string;
+  java: JavaVersionEntry[];
+  bedrock: BedrockVersionEntry[];
+  pathTransforms: PathTransform[];
+}
+
+export interface VersionUpdateResult {
+  updated: boolean;
+  source: string;
+  error?: string;
+  versionCount?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Export (§4.8)
+// ---------------------------------------------------------------------------
+
+export interface ExportTarget {
+  edition: Edition;
+  version: string;
+}
+
+export type ExportMode = 'incremental' | 'full';
+
+export type IssueSeverity = 'error' | 'warning' | 'info';
+
+export interface ValidationIssue {
+  severity: IssueSeverity;
+  code: string;
+  path?: string;
+  message: string;
+}
+
+export interface ExportValidation {
+  issues: ValidationIssue[];
+  /** Files that would be dropped for the target edition. */
+  dropped: string[];
+  /** Resource categories skipped for the first release (sounds, entities…). */
+  skipped: string[];
+  /** Files included because hash comparison found them changed but unmarked. */
+  autoIncluded: string[];
+  canExport: boolean;
+  counts: { included: number; total: number };
+}
+
+export interface ExportRequest {
+  target: ExportTarget;
+  mode: ExportMode;
+  outputPath?: string;
+  /** Export even when validation reports errors. */
+  force?: boolean;
+}
+
+export interface ExportFileReport {
+  path: string;
+  sourcePath: string;
+  size: number;
+}
+
+export interface ExportResult {
+  target: ExportTarget;
+  outputPath: string;
+  fileCount: number;
+  bytes: number;
+  issues: ValidationIssue[];
+  dropped: string[];
+  skipped: string[];
+  autoIncluded: string[];
+  files: ExportFileReport[];
+}
+
+// ---------------------------------------------------------------------------
+// IPC payloads
+// ---------------------------------------------------------------------------
+
+export interface AppInfo {
+  appVersion: string;
+  electron: string;
+  chromius: string;
+  node: string;
+  platform: string;
+  userDataPath: string;
+  appName: string;
+  /** `%USERPROFILE%\Documents`, used as the default new-project location. */
+  documentsPath: string;
+  /** Detected `resourcepacks` folder, used for one-click hot-reload install. */
+  minecraftResourcePacksDir: string | null;
+}
+
+export interface HotInstallResult {
+  ok: boolean;
+  mode: 'junction' | 'copy';
+  targetPath: string;
+  message: string;
+}
+
+export interface ProjectOverlayInfo {
+  directory: string;
+  minFormat: number | null;
+  maxFormat: number | null;
+  description?: string;
+}
+
+export interface ProjectSessionInfo {
+  /** Project root folder — also the Java resource pack root (pack.mcmeta lives here). */
+  filePath: string;
+  /** `pack_format` currently written in the project's pack.mcmeta. */
+  packFormat: number;
+  structure: 'pack-folder';
+  /** Minecraft multi-version support range (`supported_formats`). */
+  supportedFormats: { min: number; max: number } | null;
+  /** Version overlay folders declared in pack.mcmeta (`overlays.entries`). */
+  overlays: ProjectOverlayInfo[];
+  /** Raw pack.mcmeta (keeps unknown author fields when editing). */
+  packMeta: PackMeta;
+  config: ProjectConfig;
+  files: FileEntry[];
+  reference: ReferenceSummary | null;
+  snapshotCount: number;
+  dirty: boolean;
+}
+
+export type PackSourceKind = 'folder' | 'zip' | 'jar';
+
+export interface PackImportRequest {
+  sourcePath: string;
+  kind: PackSourceKind;
+  /** Destination folder for zip/jar imports; ignored for folder imports (in place). */
+  destination?: string;
+  name?: string;
+}
+
+export type MenuCommand =
+  | 'new-project'
+  | 'open-project'
+  | 'import-pack'
+  | 'save'
+  | 'save-as'
+  | 'close-project'
+  | 'snapshot'
+  | 'export'
+  | 'hot-reload';
+
+export type AppEvent =
+  | { type: 'menu'; command: MenuCommand; filePath?: string }
+  | { type: 'project:changed' }
+  | { type: 'project:autosaved'; at: ISODate }
+  | { type: 'project:save-failed'; message: string }
+  | { type: 'export:progress'; target: ExportTarget; done: number; total: number; message: string }
+  | { type: 'reference:progress'; done: number; total: number; message: string }
+  | { type: 'versions:updated'; source: string };
+
+export interface DialogFileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface SaveFileOptions {
+  title?: string;
+  defaultPath?: string;
+  filters?: DialogFileFilter[];
+}
+
+export interface ReportResult {
+  outputPath: string | null;
+  written: boolean;
+}

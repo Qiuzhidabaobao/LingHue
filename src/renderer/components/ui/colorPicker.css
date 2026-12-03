@@ -1,0 +1,216 @@
+/* Self-drawn HSV color picker (reusable across the app). */
+
+.lh-colorpicker {
+  --lh-cp-checker: conic-gradient(#252b38 0 25%, #1c212c 0 50%, #252b38 0 75%, #1c212c 0);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 224px;
+  color: var(--text);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.lh-cp-top {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-cp-sv {
+  position: relative;
+  flex: 1;
+  height: 140px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.lh-cp-sv:focus-visible,
+.lh-cp-hue:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lh-cp-sv-cursor {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75), inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.lh-cp-hue {
+  position: relative;
+  width: 18px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: none;
+  background: linear-gradient(
+    to bottom,
+    #ff0000 0%,
+    #ffff00 16.66%,
+    #00ff00 33.33%,
+    #00ffff 50%,
+    #0000ff 66.66%,
+    #ff00ff 83.33%,
+    #ff0000 100%
+  );
+}
+
+.lh-cp-hue-cursor {
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  height: 5px;
+  border: 1px solid #fff;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.lh-cp-alpha-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-cp-label {
+  flex-shrink: 0;
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  color: var(--text-faint);
+}
+
+.lh-cp-alpha-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--lh-cp-checker) 0 0 / 8px 8px;
+}
+
+.lh-cp-alpha-gradient {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+.lh-cp-alpha-range {
+  position: absolute;
+  inset: -2px 0;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.lh-cp-alpha-range::-webkit-slider-runnable-track {
+  height: 12px;
+  background: transparent;
+}
+
+.lh-cp-alpha-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -1px;
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
+}
+
+.lh-cp-alpha-value {
+  width: 26px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.lh-cp-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-cp-compare {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.lh-cp-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--lh-cp-checker) 0 0 / 8px 8px;
+}
+
+.lh-cp-swatch-fill {
+  position: absolute;
+  inset: 0;
+}
+
+.lh-cp-hex-row {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-cp-hex-input {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  letter-spacing: 0.4px;
+}
+
+.lh-cp-presets {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.lh-cp-preset {
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.lh-cp-preset:hover {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.lh-cp-preset:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}

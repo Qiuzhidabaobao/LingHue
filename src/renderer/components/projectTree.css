@@ -1,0 +1,247 @@
+/* ==========================================================================
+   ProjectTree additions: view switch, texture gallery, overlay badges.
+   Only styles introduced by this component — the list tree continues to use
+   the shared `lh-tree-*` rules from global.css.
+   ========================================================================== */
+
+/* ---------- search + list/gallery switch ---------- */
+
+.lh-tree-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-tree-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-tree-search {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  font-size: 12px;
+}
+
+.lh-view-switch {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-2);
+}
+
+.lh-view-option {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  padding: 1px 6px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.lh-view-option:hover {
+  color: var(--text);
+}
+
+.lh-view-option.active {
+  color: var(--text);
+  background: var(--bg-3);
+  border-color: var(--border-strong);
+}
+
+.lh-view-option:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* ---------- overlay badges (list tree + gallery group headings) ---------- */
+
+.lh-tree-badge.overlay {
+  background: var(--gold-soft);
+  color: var(--gold);
+  border: 1px solid rgba(226, 180, 85, 0.35);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- texture gallery view ---------- */
+
+.lh-sidebar-body.lh-gallery {
+  padding: 6px 8px 14px;
+}
+
+.lh-gallery-group {
+  margin-bottom: 12px;
+}
+
+.lh-gallery-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 4px;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  background: var(--bg-1);
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lh-gallery-group-head:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.lh-gallery-group-head:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.lh-gallery-twisty {
+  width: 10px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 9px;
+  color: var(--gold);
+}
+
+.lh-gallery-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lh-gallery-count {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.lh-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 6px;
+}
+
+.lh-gallery-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.lh-gallery-tile:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.lh-gallery-tile.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.lh-gallery-tile.muted {
+  opacity: 0.55;
+}
+
+.lh-gallery-tile:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lh-gallery-thumb-box {
+  width: 100%;
+  max-width: 64px;
+  margin: 0 auto;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #222834;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.lh-gallery-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.lh-gallery-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--text-dim);
+}
+
+.lh-gallery-tile.selected .lh-gallery-name {
+  color: var(--accent);
+}
+
+.lh-gallery-flag {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 8px;
+  line-height: 12px;
+  pointer-events: none;
+}
+
+.lh-gallery-flag.modified {
+  background: var(--gold-soft);
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px rgba(226, 180, 85, 0.35);
+}
+
+.lh-gallery-flag.vanilla {
+  background: rgba(99, 168, 232, 0.16);
+  color: var(--info);
+  box-shadow: inset 0 0 0 1px rgba(99, 168, 232, 0.32);
+}
+
+.lh-gallery-more {
+  width: 100%;
+  margin-top: 2px;
+}

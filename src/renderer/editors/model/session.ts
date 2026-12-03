@@ -1,0 +1,860 @@
+// Editor session for the M7 model / blockstate editor.
+//
+// The session owns the in-memory document, its undo/redo stack, the selection
+// shared by the form + 3D viewport + right sidebar, and the debounced reference
+// validation. It deliberately lives inside the model editor (the global store is
+// not extended, per the M7 brief).
+
+import { useMemo } from 'react';
+import { create } from 'zustand';
+import {
+  type BlockstateFile,
+  type FaceName,
+  type JavaModel,
+  type ModelDocIssue,
+  type ModelElement,
+  type ModelIssue,
+  type ModelTemplateId,
+  type Vec3,
+  blockstateNameFromPath,
+  builtinPreviewModel,
+  createModelFromTemplate,
+  isBlockstateAssetPath,
+  isModelAssetPath,
+  modelNameFromPath,
+  modelPathFromName,
+  namespaceFromAssetPath,
+  normalizeModelRef,
+  parseBlockstateJson,
+  parseModelJson,
+  sanitizeModelName,
+  serializeBlockstateWithRaw,
+  serializeModel,
+  serializeModelWithRaw,
+  textureRefToPath,
+  validateBlockstateDoc,
+  validateModelDoc,
+} from '@shared/model/modelFormat';
+import type { FileEntry } from '@shared/types';
+import { api, toBytes } from '../../api';
+import { useProjectStore } from '../../store/projectStore';
+import { useUiStore } from '../../store/uiStore';
+
+export type ModelDocKind = 'model' | 'blockstate';
+
+export interface DragPreview {
+  index: number;
+  from: Vec3;
+  to: Vec3;
+}
+
+export interface ParentLink {
+  /** Reference as written in the child model (`block/cube_all`). */
+  ref: string;
+  /** Project-relative path the reference resolves to. */
+  path: string;
+  model: JavaModel | null;
+}
+
+interface Snapshot {
+  model: JavaModel | null;
+  blockstate: BlockstateFile | null;
+  rawJson: unknown;
+  sourceText: string;
+}
+
+export interface CreateModelInput {
+  name: string;
+  template: ModelTemplateId;
+  texture: string;
+  texture2?: string;
+  /** Exact path used when the active path does not exist inside the project. */
+  targetPath?: string | null;
+}
+
+export interface ModelSessionState {
+  path: string | null;
+  kind: ModelDocKind | null;
+  namespace: string;
+  model: JavaModel | null;
+  blockstate: BlockstateFile | null;
+  rawJson: unknown;
+  sourceText: string;
+  loading: boolean;
+  saving: boolean;
+  error: string | null;
+  dirty: boolean;
+  lastSavedAt: number | null;
+
+  issues: ModelDocIssue[];
+  parents: ParentLink[];
+  cycle: boolean;
+  /** Texture map of the whole parent chain (used by the 3D preview). */
+  effectiveTextures: Record<string, string>;
+  /** Own elements, or inherited/synthetic parent geometry for the preview. */
+  previewElements: ModelElement[];
+
+  selectedElement: number;
+  selectedFace: FaceName;
+  focusNonce: number;
+
+  dragPreview: DragPreview | null;
+  dragging: boolean;
+  /** Bumped to force a scene rebuild after a cancelled drag. */
+  rebuildNonce: number;
+  /** Bumped on every successful load so cached textures can be dropped. */
+  loadNonce: number;
+  /** Bumped when a project texture changed on disk, so the 3D view re-decodes. */
+  textureEpoch: number;
+
+  undoDepth: number;
+  redoDepth: number;
+
+  createOpen: boolean;
+  createTargetPath: string | null;
+
+  load(path: string, options?: { force?: boolean }): Promise<void>;
+  reset(): void;
+  refreshValidation(): void;
+  save(): Promise<boolean>;
+  applyJson(text: string): boolean;
+  undo(): void;
+  redo(): void;
+  selectElement(index: number): void;
+  selectFace(face: FaceName): void;
+  focusIssue(issue: ModelIssue & { elementIndex?: number; face?: FaceName }): void;
+  mutateModel(mutator: (draft: JavaModel) => void, historyKey?: string): void;
+  mutateBlockstate(mutator: (draft: BlockstateFile) => void, historyKey?: string): void;
+  beginDrag(index: number): void;
+  updateDrag(index: number, from: Vec3, to: Vec3): void;
+  endDrag(commit: boolean): void;
+  openCreateDialog(targetPath?: string | null): void;
+  closeCreateDialog(): void;
+  createModelFile(input: CreateModelInput): Promise<boolean>;
+}
+
+// -- module level editor plumbing (not part of React state) ------------------
+
+let past: Snapshot[] = [];
+let future: Snapshot[] = [];
+let lastHistoryKey = '';
+let lastHistoryAt = 0;
+let dragSnapshot: Snapshot | null = null;
+let validateTimer: ReturnType<typeof setTimeout> | null = null;
+let validateToken = 0;
+let loadingPath: string | null = null;
+let loadToken = 0;
+
+const parentCache = new Map<string, JavaModel | null>();
+const parentPending = new Map<string, Promise<JavaModel | null>>();
+
+const BUILTIN_MODELS = new Set([
+  'builtin/generated',
+  'builtin/entity',
+  'builtin/generated_item',
+]);
+
+function cloneData<T>(value: T): T {
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function snapshotOf(state: {
+  model: JavaModel | null;
+  blockstate: BlockstateFile | null;
+  rawJson: unknown;
+  sourceText: string;
+}): Snapshot {
+  return {
+    model: state.model ? cloneData(state.model) : null,
+    blockstate: state.blockstate ? cloneData(state.blockstate) : null,
+    rawJson: cloneData(state.rawJson),
+    sourceText: state.sourceText,
+  };
+}
+
+function pushHistory(
+  state: Pick<ModelSessionState, 'model' | 'blockstate' | 'rawJson' | 'sourceText'>,
+  historyKey?: string,
+): void {
+  const now = Date.now();
+  if (historyKey && historyKey === lastHistoryKey && now - lastHistoryAt < 800) {
+    lastHistoryAt = now;
+    return;
+  }
+  past.push(snapshotOf(state));
+  if (past.length > 120) past.shift();
+  future = [];
+  lastHistoryKey = historyKey ?? '';
+  lastHistoryAt = now;
+}
+
+function clearHistory(): void {
+  past = [];
+  future = [];
+  lastHistoryKey = '';
+  lastHistoryAt = 0;
+  dragSnapshot = null;
+}
+
+// -- project index ----------------------------------------------------------
+
+interface ProjectIndex {
+  modelRefs: Set<string>;
+  texturePaths: Set<string>;
+}
+
+function buildProjectIndex(files: FileEntry[], referenceFiles: FileEntry[] = []): ProjectIndex {
+  const modelRefs = new Set<string>();
+  const texturePaths = new Set<string>();
+  for (const file of [...files, ...referenceFiles]) {
+    if (/\.png$/i.test(file.path)) texturePaths.add(file.path);
+    const match = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(file.path);
+    if (!match) continue;
+    const [, ns, name] = match;
+    modelRefs.add(`${ns}:${name}`);
+    if (ns === 'minecraft') modelRefs.add(name);
+  }
+  return { modelRefs, texturePaths };
+}
+
+function modelRefExists(index: ProjectIndex, ref: string): boolean {
+  const normalized = normalizeModelRef(ref);
+  if (BUILTIN_MODELS.has(normalized)) return true;
+  return index.modelRefs.has(normalized) || index.modelRefs.has(ref.trim().replace(/\.json$/i, ''));
+}
+
+function textureRefExists(index: ProjectIndex, ref: string): boolean {
+  const path = textureRefToPath(ref);
+  return !!path && index.texturePaths.has(path);
+}
+
+/** Resolves a model reference to a pack path (bare refs mean `minecraft:`). */
+function modelPathForRef(ref: string): string {
+  const clean = ref.trim().replace(/\.json$/i, '');
+  if (clean.includes(':')) {
+    const [ns, name] = clean.split(':') as [string, string];
+    return `assets/${ns}/models/${name}.json`;
+  }
+  return `assets/minecraft/models/${clean}.json`;
+}
+
+async function readModelRef(ref: string): Promise<JavaModel | null> {
+  if (parentCache.has(ref)) return parentCache.get(ref) ?? null;
+  const pending = parentPending.get(ref);
+  if (pending) return pending;
+  const task = (async () => {
+    try {
+      const path = modelPathForRef(ref);
+      let bytes: Uint8Array;
+      try {
+        bytes = toBytes(await api.project.readFile(path));
+      } catch {
+        // Vanilla parent models may only exist in the imported reference pack.
+        bytes = toBytes(await api.reference.readFile(path));
+      }
+      const model = parseModelJson(JSON.parse(new TextDecoder().decode(bytes)));
+      parentCache.set(ref, model);
+      return model;
+    } catch {
+      parentCache.set(ref, null);
+      return null;
+    } finally {
+      parentPending.delete(ref);
+    }
+  })();
+  parentPending.set(ref, task);
+  return task;
+}
+
+interface ChainResult {
+  parents: ParentLink[];
+  cycle: boolean;
+}
+
+async function resolveChain(model: JavaModel): Promise<ChainResult> {
+  const parents: ParentLink[] = [];
+  const seen = new Set<string>();
+  let ref = model.parent;
+  while (ref && parents.length < 32) {
+    if (seen.has(ref)) return { parents, cycle: true };
+    seen.add(ref);
+    const loaded = await readModelRef(ref);
+    parents.push({ ref, path: modelPathForRef(ref), model: loaded });
+    if (!loaded) break;
+    ref = loaded.parent;
+  }
+  return { parents, cycle: false };
+}
+
+/**
+ * Geometry shown in the 3D viewport when the active file has no elements of its
+ * own: the first parent model that brings geometry, or a built-in stand-in for
+ * well-known vanilla parents (`block/cube_all`, …).
+ */
+function resolvePreviewElements(model: JavaModel, parents: ParentLink[]): ModelElement[] {
+  if (model.elements && model.elements.length > 0) return model.elements;
+  for (const link of parents) {
+    if (link.model?.elements && link.model.elements.length > 0) return link.model.elements;
+    if (!link.model) {
+      const synthetic = builtinPreviewModel(link.ref);
+      if (synthetic?.elements && synthetic.elements.length > 0) return synthetic.elements;
+    }
+  }
+  return model.elements ?? [];
+}
+
+// -- validation -------------------------------------------------------------
+
+async function runValidation(
+  get: () => ModelSessionState,
+  set: (partial: Partial<ModelSessionState>) => void,
+): Promise<void> {
+  const state = get();
+  if (!state.path || (!state.model && !state.blockstate)) return;
+  const token = ++validateToken;
+  const path = state.path;
+  const index = buildProjectIndex(
+    useProjectStore.getState().info?.files ?? [],
+    useProjectStore.getState().referenceFiles ?? [],
+  );
+  const issues: ModelDocIssue[] = [];
+  let parents: ParentLink[] = [];
+  let cycle = false;
+  let effectiveTextures: Record<string, string> = {};
+  let previewElements: ModelElement[] = [];
+
+  if (state.kind === 'model' && state.model) {
+    const chain = await resolveChain(state.model);
+    if (token !== validateToken || get().path !== path) return;
+    parents = chain.parents;
+    cycle = chain.cycle;
+    previewElements = resolvePreviewElements(state.model, parents);
+    const inherited: Record<string, string> = {};
+    for (const link of [...parents].reverse()) {
+      if (link.model?.textures) Object.assign(inherited, link.model.textures);
+    }
+    effectiveTextures = { ...inherited, ...(state.model.textures ?? {}) };
+    issues.push(
+      ...validateModelDoc({
+        model: state.model,
+        inheritedTextures: inherited,
+        modelExists: (ref) => modelRefExists(index, ref),
+        textureExists: (ref) => textureRefExists(index, ref),
+        chainIncomplete: parents.some((link) => !link.model),
+      }),
+    );
+    for (const link of parents) {
+      if (link.model) continue;
+      const custom = link.ref.includes(':') && !link.ref.startsWith('minecraft:');
+      issues.push({
+        code: 'model.chain-missing',
+        severity: custom ? 'error' : 'warning',
+        parent: link.ref,
+        message: custom
+          ? `父模型链中的模型不存在：${link.ref}`
+          : `父模型链中的模型不在项目内（可能由游戏原版提供）：${link.ref}`,
+      });
+    }
+    if (cycle) {
+      issues.push({ code: 'model.parent-cycle', severity: 'error', message: '父模型链出现循环引用，请检查 parent 字段' });
+    }
+  } else if (state.blockstate) {
+    issues.push(...validateBlockstateDoc(state.blockstate, (ref) => modelRefExists(index, ref)));
+  }
+
+  set({ issues, parents, cycle, effectiveTextures, previewElements });
+  useUiStore.getState().setStatus({
+    validation: issues.length === 0 ? '校验通过' : `${issues.length} 个问题`,
+  });
+}
+
+// -- store ------------------------------------------------------------------
+
+const EMPTY_STATE = {
+  path: null,
+  kind: null,
+  namespace: 'minecraft',
+  model: null,
+  blockstate: null,
+  rawJson: null,
+  sourceText: '',
+  loading: false,
+  saving: false,
+  error: null,
+  dirty: false,
+  lastSavedAt: null,
+  issues: [],
+  parents: [],
+  cycle: false,
+  effectiveTextures: {},
+  previewElements: [] as ModelElement[],
+  selectedElement: -1,
+  selectedFace: 'north' as FaceName,
+  focusNonce: 0,
+  dragPreview: null,
+  dragging: false,
+  rebuildNonce: 0,
+  loadNonce: 0,
+  textureEpoch: 0,
+  undoDepth: 0,
+  redoDepth: 0,
+  createOpen: false,
+  createTargetPath: null,
+};
+
+export const useModelSession = create<ModelSessionState>((set, get) => ({
+  ...EMPTY_STATE,
+
+  async load(path, options = {}) {
+    if (!options.force && get().path === path && (get().model || get().blockstate)) return;
+    if (loadingPath === path) return;
+    const token = ++loadToken;
+    const kind: ModelDocKind | null = modelNameFromPath(path)
+      ? 'model'
+      : blockstateNameFromPath(path)
+        ? 'blockstate'
+        : null;
+    if (!kind) {
+      set({
+        ...EMPTY_STATE,
+        path,
+        error: '仅支持编辑 assets/<命名空间>/models 或 blockstates 下的 JSON 文件',
+        loadNonce: get().loadNonce + 1,
+      });
+      return;
+    }
+    loadingPath = path;
+    set({ loading: true, error: null, path, kind, namespace: namespaceFromAssetPath(path) ?? 'minecraft' });
+    try {
+      const bytes = toBytes(await api.project.readFile(path));
+      if (token !== loadToken) return;
+      useUiStore.getState().setStatus({
+        file: path,
+        size: `${bytes.byteLength} B`,
+        zoom: '—',
+        coords: '—',
+      });
+      const text = new TextDecoder('utf-8').decode(bytes);
+      let raw: unknown = null;
+      let model: JavaModel | null = null;
+      let blockstate: BlockstateFile | null = null;
+      let error: string | null = null;
+      try {
+        raw = JSON.parse(text);
+        if (kind === 'model') model = parseModelJson(raw);
+        else blockstate = parseBlockstateJson(raw);
+      } catch (err) {
+        error = (err as Error).message;
+      }
+      clearHistory();
+      parentCache.clear();
+      parentPending.clear();
+      const selectedElement = model?.elements && model.elements.length > 0 ? 0 : -1;
+      set({
+        loading: false,
+        saving: false,
+        model,
+        blockstate,
+        rawJson: model || blockstate ? raw : null,
+        sourceText: text,
+        error,
+        dirty: false,
+        lastSavedAt: null,
+        selectedElement,
+        selectedFace: 'north',
+        dragPreview: null,
+        dragging: false,
+        issues: [],
+        parents: [],
+        cycle: false,
+        effectiveTextures: model?.textures ?? {},
+        previewElements: model?.elements ?? [],
+        undoDepth: 0,
+        redoDepth: 0,
+        rebuildNonce: get().rebuildNonce + 1,
+        loadNonce: get().loadNonce + 1,
+        textureEpoch: get().textureEpoch + 1,
+      });
+      if (model || blockstate) get().refreshValidation();
+      else useUiStore.getState().setStatus({ validation: error ? 'JSON 解析失败' : '就绪' });
+    } catch (err) {
+      if (token !== loadToken) return;
+      const message = (err as Error).message;
+      clearHistory();
+      set({
+        loading: false,
+        saving: false,
+        error: message,
+        model: null,
+        blockstate: null,
+        rawJson: null,
+        sourceText: '',
+        dirty: false,
+        issues: [],
+        parents: [],
+        cycle: false,
+        effectiveTextures: {},
+        previewElements: [],
+        undoDepth: 0,
+        redoDepth: 0,
+      });
+      useUiStore.getState().setStatus({ validation: '文件读取失败' });
+    } finally {
+      if (loadingPath === path) loadingPath = null;
+    }
+  },
+
+  reset() {
+    loadToken += 1;
+    if (validateTimer) {
+      clearTimeout(validateTimer);
+      validateTimer = null;
+    }
+    validateToken += 1;
+    clearHistory();
+    parentCache.clear();
+    parentPending.clear();
+    set({ ...EMPTY_STATE });
+    useUiStore.getState().setStatus({ validation: '就绪' });
+  },
+
+  refreshValidation() {
+    if (validateTimer) clearTimeout(validateTimer);
+    validateTimer = setTimeout(() => {
+      validateTimer = null;
+      void runValidation(get, set);
+    }, 160);
+  },
+
+  async save() {
+    const state = get();
+    if (!state.path) return false;
+    if (!isModelAssetPath(state.path) && !isBlockstateAssetPath(state.path)) {
+      set({ error: `路径不在允许写入的 assets/<ns>/models|blockstates/ 下：${state.path}` });
+      useUiStore.getState().notify('error', '无法保存模型', '路径不在允许写入的范围');
+      return false;
+    }
+    if (state.kind === 'model' && !state.model) return false;
+    if (state.kind === 'blockstate' && !state.blockstate) return false;
+    const text =
+      state.kind === 'model' && state.model
+        ? serializeModelWithRaw(state.model, state.rawJson)
+        : serializeBlockstateWithRaw(state.blockstate!, state.rawJson);
+    set({ saving: true, error: null });
+    try {
+      await api.project.writeFile(state.path, new TextEncoder().encode(text));
+      if (get().path !== state.path) {
+        set({ saving: false });
+        return true;
+      }
+      const raw = JSON.parse(text) as unknown;
+      set({
+        saving: false,
+        dirty: false,
+        rawJson: raw,
+        sourceText: text,
+        lastSavedAt: Date.now(),
+        undoDepth: past.length,
+        redoDepth: future.length,
+      });
+      await useProjectStore.getState().setProgress(state.path, 'modified');
+      await useProjectStore.getState().refresh();
+      useUiStore.getState().notify('success', '模型已保存', state.path);
+      get().refreshValidation();
+      return true;
+    } catch (err) {
+      const message = (err as Error).message;
+      set({ saving: false, error: message });
+      useUiStore.getState().notify('error', '保存模型失败', message);
+      return false;
+    }
+  },
+
+  applyJson(text) {
+    const state = get();
+    if (!state.kind) return false;
+    try {
+      const raw = JSON.parse(text) as unknown;
+      if (state.kind === 'model') {
+        const next = parseModelJson(raw);
+        pushHistory(state, 'json-apply');
+        set({
+          model: next,
+          rawJson: raw,
+          sourceText: text,
+          dirty: true,
+          error: null,
+          selectedElement: next.elements && next.elements.length > 0 ? Math.min(Math.max(state.selectedElement, 0), next.elements.length - 1) : -1,
+          undoDepth: past.length,
+          redoDepth: future.length,
+        });
+      } else {
+        const next = parseBlockstateJson(raw);
+        pushHistory(state, 'json-apply');
+        set({
+          blockstate: next,
+          rawJson: raw,
+          sourceText: text,
+          dirty: true,
+          error: null,
+          undoDepth: past.length,
+          redoDepth: future.length,
+        });
+      }
+      get().refreshValidation();
+      return true;
+    } catch (err) {
+      set({ error: `JSON 无效：${(err as Error).message}` });
+      return false;
+    }
+  },
+
+  undo() {
+    const state = get();
+    if (past.length === 0) return;
+    const snapshot = past.pop()!;
+    future.push(snapshotOf(state));
+    lastHistoryKey = '';
+    lastHistoryAt = 0;
+    set({
+      model: snapshot.model,
+      blockstate: snapshot.blockstate,
+      rawJson: snapshot.rawJson,
+      sourceText: snapshot.sourceText,
+      dirty: true,
+      dragPreview: null,
+      dragging: false,
+      undoDepth: past.length,
+      redoDepth: future.length,
+      rebuildNonce: state.rebuildNonce + 1,
+      selectedElement:
+        snapshot.model?.elements && snapshot.model.elements.length > 0
+          ? Math.min(Math.max(state.selectedElement, 0), snapshot.model.elements.length - 1)
+          : -1,
+    });
+    get().refreshValidation();
+  },
+
+  redo() {
+    const state = get();
+    if (future.length === 0) return;
+    const snapshot = future.pop()!;
+    past.push(snapshotOf(state));
+    lastHistoryKey = '';
+    lastHistoryAt = 0;
+    set({
+      model: snapshot.model,
+      blockstate: snapshot.blockstate,
+      rawJson: snapshot.rawJson,
+      sourceText: snapshot.sourceText,
+      dirty: true,
+      dragPreview: null,
+      dragging: false,
+      undoDepth: past.length,
+      redoDepth: future.length,
+      rebuildNonce: state.rebuildNonce + 1,
+      selectedElement:
+        snapshot.model?.elements && snapshot.model.elements.length > 0
+          ? Math.min(Math.max(state.selectedElement, 0), snapshot.model.elements.length - 1)
+          : -1,
+    });
+    get().refreshValidation();
+  },
+
+  selectElement(index) {
+    if (get().selectedElement === index) return;
+    set({ selectedElement: index });
+  },
+
+  selectFace(face) {
+    set({ selectedFace: face });
+  },
+
+  focusIssue(issue) {
+    set({
+      selectedElement: issue.elementIndex ?? get().selectedElement,
+      selectedFace: issue.face ?? get().selectedFace,
+      focusNonce: get().focusNonce + 1,
+    });
+  },
+
+  mutateModel(mutator, historyKey) {
+    const state = get();
+    if (!state.model) return;
+    pushHistory(state, historyKey);
+    const next = cloneData(state.model);
+    mutator(next);
+    set({
+      model: next,
+      dirty: true,
+      dragPreview: null,
+      undoDepth: past.length,
+      redoDepth: future.length,
+    });
+    get().refreshValidation();
+  },
+
+  mutateBlockstate(mutator, historyKey) {
+    const state = get();
+    if (!state.blockstate) return;
+    pushHistory(state, historyKey);
+    const next = cloneData(state.blockstate);
+    mutator(next);
+    set({
+      blockstate: next,
+      dirty: true,
+      undoDepth: past.length,
+      redoDepth: future.length,
+    });
+    get().refreshValidation();
+  },
+
+  beginDrag(index) {
+    const state = get();
+    if (!state.model) return;
+    dragSnapshot = snapshotOf(state);
+    set({ dragging: true, dragPreview: null });
+  },
+
+  updateDrag(index, from, to) {
+    set({ dragPreview: { index, from: [...from] as Vec3, to: [...to] as Vec3 } });
+  },
+
+  endDrag(commit) {
+    const state = get();
+    const snapshot = dragSnapshot;
+    const preview = state.dragPreview;
+    dragSnapshot = null;
+    if (!commit || !snapshot || !preview || !state.model) {
+      set({ dragging: false, dragPreview: null, rebuildNonce: state.rebuildNonce + 1 });
+      return;
+    }
+    const next = cloneData(state.model);
+    const element = next.elements?.[preview.index];
+    if (!element) {
+      set({ dragging: false, dragPreview: null, rebuildNonce: state.rebuildNonce + 1 });
+      return;
+    }
+    element.from = [...preview.from] as Vec3;
+    element.to = [...preview.to] as Vec3;
+    past.push(snapshot);
+    if (past.length > 120) past.shift();
+    future = [];
+    lastHistoryKey = '';
+    lastHistoryAt = 0;
+    set({
+      model: next,
+      dirty: true,
+      dragging: false,
+      dragPreview: null,
+      undoDepth: past.length,
+      redoDepth: future.length,
+      rebuildNonce: state.rebuildNonce + 1,
+    });
+    get().refreshValidation();
+  },
+
+  openCreateDialog(targetPath) {
+    set({ createOpen: true, createTargetPath: targetPath ?? null });
+  },
+
+  closeCreateDialog() {
+    set({ createOpen: false, createTargetPath: null });
+  },
+
+  async createModelFile(input) {
+    const state = get();
+    let path = input.targetPath && isModelAssetPath(input.targetPath) ? input.targetPath : '';
+    const namespace = path
+      ? namespaceFromAssetPath(path) ?? 'minecraft'
+      : state.namespace || 'minecraft';
+    if (!path) {
+      const cleanName = sanitizeModelName(input.name);
+      if (!cleanName) {
+        set({ error: '模型名称无效' });
+        useUiStore.getState().notify('warning', '模型名称无效');
+        return false;
+      }
+      const withFolder = cleanName.includes('/') ? cleanName : `block/${cleanName}`;
+      path = modelPathFromName(withFolder, namespace);
+    }
+    if (!isModelAssetPath(path)) {
+      set({ error: `写入路径不在 assets/<ns>/models/ 下：${path}` });
+      useUiStore.getState().notify('error', '无法创建模型', path);
+      return false;
+    }
+    const files = useProjectStore.getState().info?.files ?? [];
+    if (files.some((file) => file.path === path)) {
+      set({ error: `目标文件已存在：${path}` });
+      useUiStore.getState().notify('warning', '模型已存在', path);
+      return false;
+    }
+    const model = createModelFromTemplate(input.template, input.texture, input.texture2);
+    const text = serializeModel(model);
+    try {
+      await api.project.writeFile(path, new TextEncoder().encode(text));
+      await useProjectStore.getState().refresh();
+      await useProjectStore.getState().setProgress(path, 'modified');
+      useProjectStore.getState().setActivePath(path);
+      set({ createOpen: false, createTargetPath: null });
+      await get().load(path, { force: true });
+      useUiStore.getState().notify('success', '方块模型已创建', path);
+      return true;
+    } catch (err) {
+      const message = (err as Error).message;
+      set({ error: message });
+      useUiStore.getState().notify('error', '创建模型失败', message);
+      return false;
+    }
+  },
+}));
+
+/** Project model references for dropdowns (`block/stone`, `mymod:block/foo`). */
+export function useProjectModelNames(): string[] {
+  const files = useProjectStore((s) => s.info?.files);
+  return useMemo(() => {
+    const names = new Set<string>();
+    for (const file of files ?? []) {
+      const match = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(file.path);
+      if (!match) continue;
+      const [, ns, name] = match;
+      names.add(ns === 'minecraft' ? name : `${ns}:${name}`);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [files]);
+}
+
+/** Project texture references for pickers. */
+export function useProjectTextureNames(): string[] {
+  const files = useProjectStore((s) => s.info?.files);
+  return useMemo(() => {
+    const names = new Set<string>();
+    for (const file of files ?? []) {
+      const match = /^assets\/([^/]+)\/textures\/(.+)\.png$/i.exec(file.path);
+      if (!match) continue;
+      const [, ns, name] = match;
+      names.add(ns === 'minecraft' ? name : `${ns}:${name}`);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [files]);
+}
+
+// When a texture file changes (e.g. the M2 texture editor saves), drop decoded
+// preview textures so the model viewport shows the new pixels.
+useProjectStore.subscribe((state, previous) => {
+  const before = previous.info?.files;
+  const after = state.info?.files;
+  if (!before || !after || before === after) return;
+  const beforeHashes = new Map<string, string>();
+  for (const file of before) {
+    if (/\.png$/i.test(file.path)) beforeHashes.set(file.path, file.hash);
+  }
+  const changed = after.some(
+    (file) => /\.png$/i.test(file.path) && beforeHashes.get(file.path) !== file.hash,
+  );
+  if (changed) {
+    useModelSession.setState((current) => ({ textureEpoch: current.textureEpoch + 1 }));
+  }
+  useModelSession.getState().refreshValidation();
+});
