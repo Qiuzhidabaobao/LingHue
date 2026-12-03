@@ -19,6 +19,7 @@
     "smoke": "node scripts/smoke.mjs",
     "github:dry": "node scripts/github-push.mjs --dry-run",
     "github:push": "node scripts/github-push.mjs",
+    "github:release": "node scripts/github-release.mjs",
     "release:win": "npm run typecheck && npm test && npm run build && npm run dist:win",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:dir": "npm run build && electron-builder --win --x64 --dir"
