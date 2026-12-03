@@ -32,10 +32,25 @@ jobs:
           npm test
 
       - name: Build Windows installer
-        run: npm run dist:win
+        shell: pwsh
+        run: |
+          npm run dist:win 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         env:
           # GitHub runner 走官方源更稳；本地构建仍可用 electron-builder 配置里的镜像。
           ELECTRON_MIRROR: ''
+
+      - name: Publish build log on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build.log)) { "no build.log" | Out-File build.log }
+          git config user.name "LingHue CI"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -B ci-logs
+          git add -f build.log
+          git commit -m "ci: build log for run $env:GITHUB_RUN_ID"
+          git push -f origin ci-logs
 
       - name: Generate checksums
         shell: pwsh
