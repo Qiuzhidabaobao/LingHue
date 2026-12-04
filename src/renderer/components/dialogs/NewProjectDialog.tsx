@@ -1,105 +1,325 @@
-import { useMemo, useState } from 'react';
-import { Modal } from '../ui/Modal';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CreateProjectOptions } from '@shared/types';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
-import { useUiStore } from '../../store/uiStore';
+import { LaunchDialog } from '../launch/LaunchDialog';
 
+/** Main-process defaults, mirrored so the dialog still opens if `home` IPC fails. */
+const FALLBACK_JAVA = '1.21.4';
+const FALLBACK_BEDROCK = '1.21.0';
+
+/** Folder names cannot contain these characters on Windows. */
 function sanitize(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '').trim();
 }
 
-export function NewProjectDialog({ onClose }: { onClose(): void }): React.ReactElement {
+/** Sorted, de-duplicated version ids for a dropdown. */
+function versionIds(list: Array<{ id: string; order: number }> | undefined, current: string): string[] {
+  const ids = (list ?? []).slice().sort((a, b) => b.order - a.order).map((entry) => entry.id);
+  if (current && !ids.includes(current)) ids.unshift(current);
+  return ids;
+}
+
+interface NewProjectDialogProps {
+  onClose(): void;
+}
+
+export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.ReactElement {
   const appInfo = useProjectStore((s) => s.appInfo);
+  const versions = useProjectStore((s) => s.versions);
   const createProject = useProjectStore((s) => s.createProject);
-  const notify = useUiStore((s) => s.notify);
-  const [name, setName] = useState('我的材质包');
-  const [parent, setParent] = useState(() => appInfo?.documentsPath ?? '');
+
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [javaVersion, setJavaVersion] = useState(FALLBACK_JAVA);
+  const [bedrockVersion, setBedrockVersion] = useState(FALLBACK_BEDROCK);
+  const [minJava, setMinJava] = useState(FALLBACK_JAVA);
+  const [maxJava, setMaxJava] = useState(FALLBACK_JAVA);
+  const [location, setLocation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cleanName = sanitize(name);
-  const separator = parent.includes('\\') ? '\\' : '/';
-  const targetPath = useMemo(
-    () => (parent && cleanName ? `${parent.replace(/[\\/]+$/, '')}${separator}${cleanName}` : ''),
-    [parent, cleanName, separator],
-  );
+  // Preferences arrive asynchronously; never clobber a value the user already touched.
+  const javaTouched = useRef(false);
+  const bedrockTouched = useRef(false);
+  const rangeTouched = useRef(false);
 
-  const chooseParent = async (): Promise<void> => {
+  useEffect(() => {
+    let cancelled = false;
+    void api.home
+      .get()
+      .then((state) => {
+        if (cancelled) return;
+        const prefJava = state.preferences.defaultJavaVersion || FALLBACK_JAVA;
+        const prefBedrock = state.preferences.defaultBedrockVersion || FALLBACK_BEDROCK;
+        if (!javaTouched.current) {
+          setJavaVersion(prefJava);
+          if (!rangeTouched.current) {
+            setMinJava(prefJava);
+            setMaxJava(prefJava);
+          }
+        }
+        if (!bedrockTouched.current) setBedrockVersion(prefBedrock);
+      })
+      .catch((err) => {
+        console.warn('[launch] 读取新建项目默认版本失败，使用内置默认值', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const javaIds = useMemo(() => versionIds(versions?.java, javaVersion), [versions, javaVersion]);
+  const bedrockIds = useMemo(() => versionIds(versions?.bedrock, bedrockVersion), [versions, bedrockVersion]);
+
+  /** pack_format is derived from the selected Java versions. */
+  const supportedFormats = useMemo(() => {
+    const lookup = (id: string): number | null =>
+      versions?.java.find((entry) => entry.id === id)?.packFormat ?? null;
+    const min = lookup(minJava);
+    const max = lookup(maxJava);
+    if (min === null || max === null) return null;
+    return min <= max ? { min, max } : { min: max, max: min };
+  }, [versions, minJava, maxJava]);
+
+  const defaultDir = appInfo?.documentsPath ?? '';
+  const baseDir = (location.trim() || defaultDir).replace(/[\\/]+$/, '');
+  const displayDir = baseDir.replace(/\\/g, '/');
+  const cleanName = sanitize(name);
+
+  const changeJavaVersion = (value: string): void => {
+    javaTouched.current = true;
+    setJavaVersion(value);
+    if (!rangeTouched.current) {
+      setMinJava(value);
+      setMaxJava(value);
+    }
+  };
+
+  const changeMinJava = (value: string): void => {
+    rangeTouched.current = true;
+    setMinJava(value);
+  };
+
+  const changeMaxJava = (value: string): void => {
+    rangeTouched.current = true;
+    setMaxJava(value);
+  };
+
+  const browse = async (): Promise<void> => {
     try {
       const dir = await api.dialog.chooseDirectory('选择项目保存位置');
-      if (dir) setParent(dir);
+      if (!dir) return;
+      setLocation(dir);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     }
   };
 
   const create = async (): Promise<void> => {
+    if (busy) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('请填写材质包名称');
+      return;
+    }
     if (!cleanName) {
-      setError('请填写项目名称');
+      setError('名称包含无效字符，请修改后重试');
       return;
     }
-    if (!parent) {
-      setError('请选择保存位置');
+    if (!baseDir) {
+      setError('无法确定默认项目位置，请点击「浏览」选择文件夹');
       return;
     }
+
     setBusy(true);
     setError(null);
-    const ok = await createProject(targetPath, cleanName);
+    const options: CreateProjectOptions = { javaVersion, bedrockVersion };
+    if (description.trim()) options.description = description.trim();
+    if (supportedFormats) options.supportedFormats = supportedFormats;
+
+    const ok = await createProject(`${baseDir}/${cleanName}`, trimmedName, options);
     setBusy(false);
     if (ok) onClose();
-    else setError('创建失败：目标文件夹可能已存在，请换一个名称');
+    else setError('创建失败：目标文件夹可能已存在，请更换名称或位置');
+  };
+
+  const submitOnEnter = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') void create();
   };
 
   return (
-    <Modal
-      title="新建材质包项目"
-      width={560}
+    <LaunchDialog
+      title="新建项目"
       onClose={onClose}
       footer={
         <>
-          <button className="lh-btn ghost" onClick={onClose}>
+          <button type="button" className="lh-launch-dialog-btn" onClick={onClose}>
             取消
           </button>
-          <button className="lh-btn primary" disabled={busy} onClick={() => void create()}>
-            {busy ? '创建中…' : '创建项目'}
+          <button
+            type="button"
+            className="lh-launch-dialog-btn"
+            disabled={busy}
+            onClick={() => void create()}
+          >
+            创建项目
           </button>
         </>
       }
     >
-      <div className="lh-field">
-        <span>项目名称</span>
-        <input
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void create();
-          }}
-        />
+      <div className="lh-launch-dialog-cols">
+        <div className="lh-launch-dialog-field">
+          <label className="lh-launch-dialog-label" htmlFor="lh-new-project-name">
+            材质包名称
+          </label>
+          <input
+            id="lh-new-project-name"
+            className="lh-launch-dialog-input"
+            autoFocus
+            value={name}
+            placeholder="我的材质包"
+            onChange={(event) => {
+              setName(event.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={submitOnEnter}
+          />
+        </div>
+        <div className="lh-launch-dialog-field">
+          <label className="lh-launch-dialog-label" htmlFor="lh-new-project-description">
+            材质包介绍
+          </label>
+          <input
+            id="lh-new-project-description"
+            className="lh-launch-dialog-input"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            onKeyDown={submitOnEnter}
+          />
+        </div>
       </div>
-      <div className="lh-field">
-        <span>保存位置</span>
-        <div className="lh-row">
-          <input className="lh-mono lh-grow" value={parent} readOnly placeholder="选择文件夹…" />
-          <button className="lh-btn ghost sm" onClick={() => void chooseParent()}>
-            选择…
+
+      <div className="lh-launch-dialog-section">初始项目版本</div>
+      <div className="lh-launch-dialog-inline lh-launch-dialog-initial">
+        <div className="lh-launch-dialog-version-group">
+          <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-java">
+            java
+          </label>
+          <select
+            id="lh-new-project-java"
+            className="lh-launch-dialog-select"
+            value={javaVersion}
+            onChange={(event) => changeJavaVersion(event.target.value)}
+          >
+            {javaIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+          <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
+        </div>
+
+        <div className="lh-launch-dialog-version-group">
+          <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-bedrock">
+            基岩
+          </label>
+          <select
+            id="lh-new-project-bedrock"
+            className="lh-launch-dialog-select"
+            value={bedrockVersion}
+            onChange={(event) => {
+              bedrockTouched.current = true;
+              setBedrockVersion(event.target.value);
+            }}
+          >
+            {bedrockIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+          <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
+        </div>
+      </div>
+
+      <div className="lh-launch-dialog-section">内置兼容包版本</div>
+      <div className="lh-launch-dialog-inline lh-launch-dialog-compat">
+        <span className="lh-launch-dialog-vlabel">java</span>
+        <div className="lh-launch-dialog-range">
+          <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-min-java">
+            最低版本
+          </label>
+          <select
+            id="lh-new-project-min-java"
+            className="lh-launch-dialog-range-select"
+            value={minJava}
+            onChange={(event) => changeMinJava(event.target.value)}
+          >
+            {javaIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+          <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-max-java">
+            最高版本
+          </label>
+          <select
+            id="lh-new-project-max-java"
+            className="lh-launch-dialog-range-select"
+            value={maxJava}
+            onChange={(event) => changeMaxJava(event.target.value)}
+          >
+            {javaIds.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </div>
+        <span className="lh-launch-dialog-hint">此项会内置兼容包\创建后可新增</span>
+        <span
+          className="lh-launch-dialog-plus-wrap"
+          title="创建后可在 设置 → 版本兼容 中新增"
+        >
+          <button
+            type="button"
+            className="lh-launch-dialog-plus"
+            disabled
+            title="创建后可在 设置 → 版本兼容 中新增"
+            aria-label="新增兼容包版本（创建后可用）"
+          >
+            +
           </button>
-        </div>
+        </span>
       </div>
-      <div className="lh-field">
-        <span>将创建</span>
-        <div className="lh-mono" style={{ color: 'var(--text-dim)', wordBreak: 'break-all' }}>
-          {targetPath || '—'}
-        </div>
+
+      <div className="lh-launch-dialog-section">项目位置</div>
+      <div className="lh-launch-dialog-location">
+        <input
+          className="lh-launch-dialog-input lh-launch-dialog-grow"
+          value={location}
+          placeholder="留空会在默认位置创建"
+          onChange={(event) => {
+            setLocation(event.target.value);
+            if (error) setError(null);
+          }}
+          onKeyDown={submitOnEnter}
+        />
+        <button type="button" className="lh-launch-dialog-btn lh-launch-dialog-browse" onClick={() => void browse()}>
+          浏览
+        </button>
       </div>
-      <div className="lh-hint">
-        项目文件夹本身就是 Java 材质包：根目录有 <code>pack.mcmeta</code> 与 <code>assets/</code>。
-        把它放进 <code>.minecraft/resourcepacks</code>（或使用「热测试」按钮创建目录联接），
-        游戏内即可按 <span className="lh-kbd">F3+T</span> 直接看到修改，无需导出打包。
-        <br />
-        内部数据（项目配置 / 快照 / 原版索引）存放在隐藏目录 <code>.linghue/</code> 中，游戏会忽略它。
+
+      <div className="lh-launch-dialog-note">
+        <div>当前会在{displayDir || '默认位置'}中创建项目</div>
+        <div>项目会以 minecraft 默认材质包结构创建文件目录</div>
       </div>
-      {error && <div className="lh-inline-error">{error}</div>}
-    </Modal>
+
+      {error && <div className="lh-launch-dialog-error">{error}</div>}
+    </LaunchDialog>
   );
 }

@@ -1,6 +1,7 @@
 import type {
   AppEvent,
   AppInfo,
+  CreateProjectOptions,
   DiffResult,
   ExportMode,
   ExportRequest,
@@ -8,6 +9,8 @@ import type {
   ExportTarget,
   ExportValidation,
   FileEntry,
+  HomePreferences,
+  HomeState,
   HotInstallResult,
   PackImportRequest,
   PackSourceKind,
@@ -41,7 +44,7 @@ export interface LingHueApi {
     saveFile(options: SaveFileOptions): Promise<string | null>;
   };
   project: {
-    create(dirPath: string, name: string): Promise<ProjectSessionInfo>;
+    create(dirPath: string, name: string, options?: CreateProjectOptions): Promise<ProjectSessionInfo>;
     open(dirPath: string): Promise<ProjectSessionInfo>;
     importPack(request: PackImportRequest): Promise<ProjectSessionInfo>;
     /** Links/copies the pack folder into the game's resourcepacks folder. */
@@ -84,6 +87,13 @@ export interface LingHueApi {
   versions: {
     get(): Promise<VersionData>;
     update(force?: boolean): Promise<VersionUpdateResult>;
+  };
+  /** Launch page: recent projects and persisted preferences. */
+  home: {
+    get(): Promise<HomeState>;
+    setPreferences(patch: Partial<HomePreferences>): Promise<HomeState>;
+    removeRecent(path: string): Promise<HomeState>;
+    clearRecents(): Promise<HomeState>;
   };
   shell: {
     openPath(path: string): Promise<void>;

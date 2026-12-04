@@ -610,94 +610,6 @@ input[type='checkbox'] {
   background: var(--danger);
 }
 
-/* ---------- welcome ---------- */
-
-.lh-welcome {
-  position: absolute;
-  inset: 0;
-  /* Above dockview's watermark layer (z-index 1), otherwise its transparent
-     overlay swallows clicks on the welcome buttons. */
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    radial-gradient(900px 420px at 20% -10%, rgba(108, 192, 125, 0.09), transparent 60%),
-    radial-gradient(800px 400px at 90% 110%, rgba(226, 180, 85, 0.07), transparent 60%),
-    var(--bg-0);
-  overflow: auto;
-}
-
-.lh-welcome-inner {
-  width: min(760px, 88%);
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-  padding: 32px 8px;
-}
-
-.lh-welcome-title {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.lh-welcome-mark {
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--accent), #3f8f6b 60%, var(--gold));
-  box-shadow: 0 8px 24px rgba(108, 192, 125, 0.22);
-}
-
-.lh-welcome h1 {
-  margin: 0;
-  font-size: 26px;
-  letter-spacing: 1px;
-  font-weight: 600;
-}
-
-.lh-welcome h1 small {
-  display: block;
-  font-size: 12px;
-  letter-spacing: 2px;
-  color: var(--text-faint);
-  font-weight: 400;
-  margin-top: 6px;
-}
-
-.lh-welcome-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.lh-welcome-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.lh-welcome-card {
-  padding: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg-1);
-  border-radius: 8px;
-}
-
-.lh-welcome-card h3 {
-  margin: 0 0 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.lh-welcome-card p {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.55;
-}
-
 /* ---------- dialogs ---------- */
 
 .lh-modal-backdrop {
@@ -803,13 +715,6 @@ input[type='checkbox'] {
     opacity: 0;
     transform: translateY(6px);
   }
-}
-
-/* While the welcome screen is up, dockview's empty-state layers must not
-   intercept clicks (they sit above the welcome content otherwise). */
-.lh-center:has(.lh-welcome) .dv-watermark-container,
-.lh-center:has(.lh-welcome) .dv-watermark {
-  pointer-events: none;
 }
 
 /* ---------- table ---------- */

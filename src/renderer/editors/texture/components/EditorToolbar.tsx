@@ -3,39 +3,90 @@ import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
 import { reloadTextureFromDisk, saveTexture } from '../state/loadSave';
 import { useUiStore } from '../../../store/uiStore';
 
-const TOOLS: Array<{ id: EditorTool; label: string; icon: string; key: string }> = [
-  { id: 'pencil', label: '铅笔', icon: '✎', key: 'B' },
-  { id: 'eraser', label: '橡皮', icon: '⌫', key: 'E' },
-  { id: 'fill', label: '填充', icon: '▩', key: 'G' },
-  { id: 'picker', label: '取色', icon: '◉', key: 'I' },
-  { id: 'line', label: '直线', icon: '╱', key: 'L' },
-  { id: 'rect', label: '矩形', icon: '▭', key: 'R' },
-  { id: 'move', label: '移动', icon: '✥', key: 'V' },
+const TOOLS: Array<{ id: EditorTool; label: string; key: string }> = [
+  { id: 'pencil', label: '铅笔', key: 'B' },
+  { id: 'eraser', label: '橡皮', key: 'E' },
+  { id: 'fill', label: '填充', key: 'G' },
+  { id: 'picker', label: '取色', key: 'I' },
+  { id: 'line', label: '直线', key: 'L' },
+  { id: 'rect', label: '矩形', key: 'R' },
+  { id: 'move', label: '移动', key: 'V' },
 ];
 
+function RailIcon({ children }: { children: React.ReactNode }): React.ReactElement {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="19"
+      height="19"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+const TOOL_ICONS: Record<EditorTool, React.ReactNode> = {
+  pencil: (
+    <>
+      <path d="M4 20h4L20 8l-4-4L4 16v4Z" />
+      <path d="m14 6 4 4" />
+    </>
+  ),
+  eraser: (
+    <>
+      <path d="m6 15 8-8a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3l-5 5H9l-3-2Z" />
+      <path d="M10 21h10" />
+    </>
+  ),
+  fill: (
+    <>
+      <path d="m4 12 8-8 8 8-8 8-8-8Z" />
+      <path d="M12 4v16" />
+      <path d="M19 16c1.2 1.8 1.2 3.2 0 3.2s-1.2-1.4 0-3.2Z" />
+    </>
+  ),
+  picker: (
+    <>
+      <path d="m19 4-3-3-2 2 1 1-8 8-1 4 4-1 8-8 1 1 2-2-2-2Z" />
+      <path d="M4 21h3" />
+    </>
+  ),
+  line: (
+    <>
+      <path d="M5 19 19 5" />
+      <circle cx="5" cy="19" r="1.3" />
+      <circle cx="19" cy="5" r="1.3" />
+    </>
+  ),
+  rect: <rect x="4" y="5" width="16" height="14" rx="1" />,
+  move: (
+    <>
+      <path d="M12 3v18M3 12h18" />
+      <path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
+    </>
+  ),
+};
+
+/**
+ * Vertical tool rail on the left of the canvas (§ design image 1). Brush,
+ * symmetry, compare… settings live in the workspace sidebar's 属性 tab.
+ */
 export function EditorToolbar(): React.ReactElement {
   const doc = useTextureEditorStore((s) => s.doc);
   const dirty = useTextureEditorStore((s) => s.doc?.dirty ?? false);
   const historyInfo = useTextureEditorStore((s) => s.historyInfo);
-  const brushSize = useTextureEditorStore((s) => s.brushSize);
-  const symmetry = useTextureEditorStore((s) => s.symmetry);
-  const rectFilled = useTextureEditorStore((s) => s.rectFilled);
-  const moveTarget = useTextureEditorStore((s) => s.moveTarget);
   const grid = useTextureEditorStore((s) => s.grid);
-  const magnifier = useTextureEditorStore((s) => s.magnifier);
-  const zoom = useTextureEditorStore((s) => s.zoom);
-  const compareMode = useTextureEditorStore((s) => s.compareMode);
-  const compareOpacity = useTextureEditorStore((s) => s.compareOpacity);
-  const blinkMs = useTextureEditorStore((s) => s.blinkMs);
-  const referenceState = useTextureEditorStore((s) => s.referenceState);
-  const referenceReady = useTextureEditorStore((s) => s.referenceState === 'ready');
   const activeTool = useUiStore((s) => s.activeTool);
   const setActiveTool = useUiStore((s) => s.setActiveTool);
   const notify = useUiStore((s) => s.notify);
   const [saving, setSaving] = useState(false);
-
   const state = useTextureEditorStore.getState;
-  const zoomBy = (factor: number): void => state().setZoom(state().zoom * factor);
 
   const handleSave = async (): Promise<void> => {
     if (!doc || saving) return;
@@ -55,218 +106,115 @@ export function EditorToolbar(): React.ReactElement {
   };
 
   return (
-    <div className="lh-tex-toolbar">
-      <div className="lh-tex-toolbar-row">
-        <div className="lh-tex-file" title={doc?.path ?? ''}>
-          <span className={`lh-tex-dirty-dot ${dirty ? 'on' : ''}`} />
-          <span className="lh-mono">{doc?.path ?? ''}</span>
-        </div>
-        <button className="lh-btn sm primary" onClick={() => void handleSave()} disabled={!doc || saving}>
-          {saving ? '写入中…' : '写回项目'}
-        </button>
-        <button className="lh-btn sm ghost" onClick={() => void handleReload()} disabled={!doc} title="丢弃修改并重新读取磁盘">
-          还原磁盘
-        </button>
-        <div className="lh-toolbar-spacer" />
-        <span className="lh-hint" title="对照读取状态">
-          {referenceState === 'ready'
-            ? '原版对照可用'
-            : referenceState === 'loading'
-              ? '原版读取中…'
-              : referenceState === 'unavailable'
-                ? '原版不可读'
-                : '无原版对照'}
-        </span>
+    <div className="lh-tex-rail" role="toolbar" aria-label="贴图工具" aria-orientation="vertical">
+      <div className="lh-tex-rail-group">
+        {TOOLS.map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            className={`lh-tex-rail-btn ${activeTool === tool.id ? 'active' : ''}`}
+            title={`${tool.label} (${tool.key})`}
+            aria-label={tool.label}
+            aria-pressed={activeTool === tool.id}
+            onClick={() => setActiveTool(tool.id)}
+          >
+            <RailIcon>{TOOL_ICONS[tool.id]}</RailIcon>
+          </button>
+        ))}
       </div>
 
-      <div className="lh-tex-toolbar-row">
-        <div className="lh-tex-group">
-          {TOOLS.map((tool) => (
-            <button
-              key={tool.id}
-              className={`lh-btn sm lh-tex-tool ${activeTool === tool.id ? 'active' : ''}`}
-              title={`${tool.label} (${tool.key})`}
-              onClick={() => setActiveTool(tool.id)}
-            >
-              <span className="lh-tex-tool-icon">{tool.icon}</span>
-              {tool.label}
-            </button>
-          ))}
-        </div>
+      <span className="lh-tex-rail-sep" aria-hidden="true" />
 
-        <div className="lh-tex-group">
-          <button
-            className="lh-btn sm icon"
-            title={`撤销${historyInfo.undoLabel ? `：${historyInfo.undoLabel}` : ''} (Ctrl+Z)`}
-            disabled={!historyInfo.canUndo}
-            onClick={() => state().undo()}
-          >
-            ↶
-          </button>
-          <button
-            className="lh-btn sm icon"
-            title={`重做${historyInfo.redoLabel ? `：${historyInfo.redoLabel}` : ''} (Ctrl+Shift+Z)`}
-            disabled={!historyInfo.canRedo}
-            onClick={() => state().redo()}
-          >
-            ↷
-          </button>
-        </div>
-
-        <div className="lh-tex-group">
-          <span className="lh-tex-label">笔刷</span>
-          <div className="lh-seg">
-            {([1, 2, 4] as const).map((size) => (
-              <button
-                key={size}
-                className={brushSize === size ? 'active' : ''}
-                onClick={() => state().setBrushSize(size)}
-                title={`${size}px 笔刷（[ / ] 调整）`}
-              >
-                {size}px
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="lh-tex-group">
-          <span className="lh-tex-label">对称</span>
-          <select
-            className="lh-select lh-tex-select"
-            value={symmetry}
-            onChange={(event) => state().setSymmetry(event.target.value as typeof symmetry)}
-            title="绘制时同时镜像落点"
-          >
-            <option value="off">关闭</option>
-            <option value="horizontal">水平（左右）</option>
-            <option value="vertical">垂直（上下）</option>
-            <option value="quad">四向</option>
-          </select>
-        </div>
-
-        {activeTool === 'rect' ? (
-          <div className="lh-tex-group">
-            <label className="lh-check-row" title="左键为描边，右键始终为填充">
-              <input
-                type="checkbox"
-                checked={rectFilled}
-                onChange={(event) => state().setRectFilled(event.target.checked)}
-              />
-              填充矩形
-            </label>
-            <span className="lh-hint">右键=填充</span>
-          </div>
-        ) : null}
-
-        {activeTool === 'move' ? (
-          <div className="lh-tex-group">
-            <span className="lh-tex-label">移动范围</span>
-            <select
-              className="lh-select lh-tex-select"
-              value={moveTarget}
-              onChange={(event) => state().setMoveTarget(event.target.value as 'all' | 'active')}
-              title="拖拽移动的像素范围"
-            >
-              <option value="all">整幅（所有图层）</option>
-              <option value="active">仅当前图层</option>
-            </select>
-          </div>
-        ) : null}
-
-        <div className="lh-tex-group">
-          <button
-            className={`lh-btn sm ${grid ? 'active' : ''}`}
-            onClick={() => state().setGrid(!grid)}
-            title="像素网格"
-          >
-            网格
-          </button>
-          <button
-            className={`lh-btn sm ${magnifier ? 'active' : ''}`}
-            onClick={() => state().setMagnifier(!magnifier)}
-            title="放大镜 (M)"
-          >
-            放大镜
-          </button>
-        </div>
-
-        <div className="lh-tex-group">
-          <button className="lh-btn sm icon" title="缩小 (-)" onClick={() => zoomBy(1 / 1.2)}>
-            −
-          </button>
-          <button
-            className="lh-btn sm lh-mono lh-tex-zoom"
-            title="适应窗口 (F)"
-            onClick={() => state().requestFit()}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button className="lh-btn sm icon" title="放大 (+)" onClick={() => zoomBy(1.2)}>
-            +
-          </button>
-          <button className="lh-btn sm" title="适应窗口 (F)" onClick={() => state().requestFit()}>
-            适应
-          </button>
-        </div>
+      <div className="lh-tex-rail-group">
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title={`撤销${historyInfo.undoLabel ? `：${historyInfo.undoLabel}` : ''} (Ctrl+Z)`}
+          aria-label="撤销"
+          disabled={!historyInfo.canUndo}
+          onClick={() => state().undo()}
+        >
+          <RailIcon>
+            <path d="M9 7 4 12l5 5" />
+            <path d="M4 12h10a5 5 0 0 1 0 10H8" />
+          </RailIcon>
+        </button>
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title={`重做${historyInfo.redoLabel ? `：${historyInfo.redoLabel}` : ''} (Ctrl+Shift+Z)`}
+          aria-label="重做"
+          disabled={!historyInfo.canRedo}
+          onClick={() => state().redo()}
+        >
+          <RailIcon>
+            <path d="m15 7 5 5-5 5" />
+            <path d="M20 12H10a5 5 0 0 0 0 10h6" />
+          </RailIcon>
+        </button>
       </div>
 
-      {referenceReady ? (
-        <div className="lh-tex-toolbar-row lh-tex-compare-row">
-          <span className="lh-tex-label">对照</span>
-          <div className="lh-seg">
-            <button
-              className={compareMode === 'side-by-side' ? 'active' : ''}
-              onClick={() => state().setCompareMode('side-by-side')}
-              title="并排显示原版"
-            >
-              并排
-            </button>
-            <button
-              className={compareMode === 'overlay' ? 'active' : ''}
-              onClick={() => state().setCompareMode('overlay')}
-              title="半透明叠加原版"
-            >
-              叠加
-            </button>
-            <button
-              className={compareMode === 'blink' ? 'active' : ''}
-              onClick={() => state().setCompareMode('blink')}
-              title="与原版闪烁切换"
-            >
-              闪烁
-            </button>
-          </div>
-          {compareMode === 'overlay' ? (
-            <label className="lh-tex-inline-field">
-              <span>不透明度</span>
-              <input
-                type="range"
-                min={5}
-                max={100}
-                value={Math.round(compareOpacity * 100)}
-                onChange={(event) => state().setCompareOpacity(Number(event.target.value) / 100)}
-              />
-              <span className="lh-mono">{Math.round(compareOpacity * 100)}%</span>
-            </label>
-          ) : null}
-          {compareMode === 'blink' ? (
-            <label className="lh-tex-inline-field">
-              <span>间隔</span>
-              <input
-                type="range"
-                min={100}
-                max={2000}
-                step={50}
-                value={blinkMs}
-                onChange={(event) => state().setBlinkMs(Number(event.target.value))}
-              />
-              <span className="lh-mono">{blinkMs}ms</span>
-            </label>
-          ) : null}
-          <span className="lh-toolbar-spacer" />
-          <span className="lh-hint">纯视觉对照，不产生差异记录</span>
-        </div>
-      ) : null}
+      <span className="lh-tex-rail-sep" aria-hidden="true" />
+
+      <div className="lh-tex-rail-group">
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title="适应窗口 (F)"
+          aria-label="适应窗口"
+          onClick={() => state().requestFit()}
+        >
+          <RailIcon>
+            <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+          </RailIcon>
+        </button>
+        <button
+          type="button"
+          className={`lh-tex-rail-btn ${grid ? 'active' : ''}`}
+          title="像素网格"
+          aria-label="像素网格"
+          aria-pressed={grid}
+          onClick={() => state().setGrid(!grid)}
+        >
+          <RailIcon>
+            <rect x="4" y="4" width="16" height="16" />
+            <path d="M9.3 4v16M14.6 4v16M4 9.3h16M4 14.6h16" />
+          </RailIcon>
+        </button>
+      </div>
+
+      <div className="lh-tex-rail-spacer" />
+
+      <div className="lh-tex-rail-group">
+        <button
+          type="button"
+          className="lh-tex-rail-btn lh-tex-rail-save"
+          title={dirty ? '写回项目（有未保存修改）' : '写回项目'}
+          aria-label="写回项目"
+          disabled={!doc || saving}
+          onClick={() => void handleSave()}
+        >
+          <RailIcon>
+            <path d="M5 4h11l3 3v13H5z" />
+            <path d="M9 4v6h6V4" />
+            <path d="M9 20v-6h6v6" />
+          </RailIcon>
+          {dirty ? <span className="lh-tex-rail-dirty" aria-hidden="true" /> : null}
+        </button>
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title="还原磁盘（丢弃修改并重新读取）"
+          aria-label="还原磁盘"
+          disabled={!doc}
+          onClick={() => void handleReload()}
+        >
+          <RailIcon>
+            <path d="M20 11a8 8 0 1 0-2.3 6.4" />
+            <path d="M20 4v7h-7" />
+          </RailIcon>
+        </button>
+      </div>
     </div>
   );
 }

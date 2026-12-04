@@ -4,6 +4,7 @@ import { SnapshotDialog } from './SnapshotDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { NewProjectDialog } from './NewProjectDialog';
+import { OpenProjectDialog } from './OpenProjectDialog';
 import { ImportPackDialog } from './ImportPackDialog';
 import { HotReloadDialog } from './HotReloadDialog';
 
@@ -18,6 +19,7 @@ export function DialogHost(): React.ReactElement | null {
       {dialogs.settings && <SettingsDialog onClose={() => setDialog('settings', false)} />}
       {dialogs.shortcuts && <ShortcutsDialog onClose={() => setDialog('shortcuts', false)} />}
       {dialogs.newProject && <NewProjectDialog onClose={() => setDialog('newProject', false)} />}
+      {dialogs.openProject && <OpenProjectDialog onClose={() => setDialog('openProject', false)} />}
       {dialogs.importPack && <ImportPackDialog onClose={() => setDialog('importPack', false)} />}
       {dialogs.hotReload && <HotReloadDialog onClose={() => setDialog('hotReload', false)} />}
     </>

@@ -1,7 +1,40 @@
 import { create } from 'zustand';
 import { applyAccent, readStoredAccent } from '../theme';
 
+/**
+ * Legacy dockview panel ids. Kept so older callers (smoke script, model editor,
+ * queue board…) keep compiling; `requestPanel` maps them onto workspace editors.
+ */
 export type PanelId = 'texture' | 'diff' | 'model' | 'preview' | 'queue';
+
+/** Editors hosted by the workspace centre column. */
+export type WorkspaceEditor =
+  | 'texture'
+  | 'animation'
+  | 'model'
+  | 'json'
+  | 'text'
+  | 'preview'
+  | 'queue'
+  | 'diff';
+
+/** Which side of the project tree is shown on the left. */
+export type FileView = 'project' | 'reference';
+
+/** Extra editors are opened on demand and rendered as closable trailing tabs. */
+export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = ['preview', 'queue', 'diff'];
+
+export function isExtraEditor(view: WorkspaceEditor): boolean {
+  return EXTRA_WORKSPACE_EDITORS.includes(view);
+}
+
+const PANEL_TO_EDITOR: Record<PanelId, WorkspaceEditor> = {
+  texture: 'texture',
+  model: 'model',
+  preview: 'preview',
+  queue: 'queue',
+  diff: 'diff',
+};
 
 export type NotificationKind = 'info' | 'success' | 'warning' | 'error';
 
@@ -12,7 +45,15 @@ export interface Notification {
   detail?: string;
 }
 
-export type DialogName = 'export' | 'snapshot' | 'settings' | 'newProject' | 'importPack' | 'hotReload' | 'shortcuts';
+export type DialogName =
+  | 'export'
+  | 'snapshot'
+  | 'settings'
+  | 'newProject'
+  | 'openProject'
+  | 'importPack'
+  | 'hotReload'
+  | 'shortcuts';
 
 export interface StatusInfo {
   file: string | null;
@@ -47,14 +88,30 @@ interface UiState {
   activeTool: 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
   setActiveTool(tool: UiState['activeTool']): void;
 
+  /** Workspace centre column: which editor is on screen. */
+  activeEditor: WorkspaceEditor;
+  setActiveEditor(view: WorkspaceEditor): void;
+  /** On-demand editors (preview / queue / diff) shown as extra tabs. */
+  extraEditors: WorkspaceEditor[];
+  /** Base editors switch directly; extra editors join `extraEditors` first. */
+  openEditor(view: WorkspaceEditor): void;
+  /** Closes an extra tab. Base editors are never removed. */
+  closeEditor(view: WorkspaceEditor): void;
+
+  /** Project tree source: project pack or imported vanilla pack. */
+  fileView: FileView;
+  setFileView(view: FileView): void;
+
   /** UI accent colour (persisted in localStorage; default = original emerald). */
   accent: string;
   setAccent(value: string): void;
 }
 
 let notificationId = 1;
+/** Last non-extra editor, restored when the active extra tab is closed. */
+let lastBaseEditor: WorkspaceEditor = 'texture';
 
-export const useUiStore = create<UiState>((set) => ({
+export const useUiStore = create<UiState>((set, get) => ({
   notifications: [],
   notify(kind, text, detail) {
     const item: Notification = { id: notificationId++, kind, text, detail };
@@ -71,7 +128,11 @@ export const useUiStore = create<UiState>((set) => ({
 
   panelRequest: null,
   requestPanel(id, params) {
+    // Keep the legacy request slot for observers / automation, then route the
+    // panel id onto the new workspace editor model.
     set({ panelRequest: { id, params } });
+    if (params?.snapshotId) set({ diffSnapshotId: String(params.snapshotId) });
+    get().openEditor(PANEL_TO_EDITOR[id] ?? 'texture');
   },
   consumePanelRequest() {
     set({ panelRequest: null });
@@ -87,7 +148,16 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => ({ status: { ...state.status, ...patch } }));
   },
 
-  dialogs: { export: false, snapshot: false, settings: false, newProject: false, importPack: false, hotReload: false, shortcuts: false },
+  dialogs: {
+    export: false,
+    snapshot: false,
+    settings: false,
+    newProject: false,
+    openProject: false,
+    importPack: false,
+    hotReload: false,
+    shortcuts: false,
+  },
   setDialog(name, open) {
     set((state) => ({ dialogs: { ...state.dialogs, [name]: open } }));
   },
@@ -100,6 +170,37 @@ export const useUiStore = create<UiState>((set) => ({
   activeTool: 'pencil',
   setActiveTool(tool) {
     set({ activeTool: tool });
+  },
+
+  activeEditor: 'texture',
+  setActiveEditor(view) {
+    if (!isExtraEditor(view)) lastBaseEditor = view;
+    set({ activeEditor: view });
+  },
+  extraEditors: [],
+  openEditor(view) {
+    if (!isExtraEditor(view)) {
+      lastBaseEditor = view;
+      set({ activeEditor: view });
+      return;
+    }
+    set((state) => ({
+      activeEditor: view,
+      extraEditors: state.extraEditors.includes(view)
+        ? state.extraEditors
+        : [...state.extraEditors, view],
+    }));
+  },
+  closeEditor(view) {
+    set((state) => ({
+      extraEditors: state.extraEditors.filter((item) => item !== view),
+      activeEditor: state.activeEditor === view ? lastBaseEditor : state.activeEditor,
+    }));
+  },
+
+  fileView: 'project',
+  setFileView(view) {
+    set({ fileView: view });
   },
 
   accent: readStoredAccent(),

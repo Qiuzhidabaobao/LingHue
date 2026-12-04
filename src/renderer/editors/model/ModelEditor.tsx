@@ -1,26 +1,92 @@
-// M7 model editor shell. The four steps are exposed as independent tabs:
-//   ① JSON round-trip · ② structured form · ③ three.js preview · ④ gizmo drag
-// plus the blockstate variant table (M7-B). All steps share one editor session so
-// form values, 3D geometry and undo/redo stay in sync.
+// Model workspace (design mock 1).
+//
+// A model / blockstate file renders as a 46px vertical tool rail plus a 3D
+// canvas. The old embedded toolbar / ①JSON ②表单 ③预览 ④拖拽 tabs / right form
+// pane / preview note are gone: JSON + text editing live in the workspace's
+// top tabs, while element and property editing live in the right sidebar.
+//
+// blockstate files are not models: they show a short prompt that points at the
+// top 「json表单 / 文本」 tabs instead of a 3D canvas.
 
 import { useEffect, useRef, useState } from 'react';
-import { blockstateNameFromPath, modelNameFromPath } from '@shared/model/modelFormat';
+import {
+  type Vec3,
+  blockstateNameFromPath,
+  modelNameFromPath,
+} from '@shared/model/modelFormat';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
-import { BlockstateForm } from './components/BlockstateForm';
-import { FormPanel } from './components/FormPanel';
-import { JsonPanel } from './components/JsonPanel';
-import { ModelViewport } from './components/ModelViewport';
+import { showModelWorkspaceTab } from '../../components/workspace/ModelWorkspaceSidebar';
+import { ModelToolRail } from './components/ModelToolRail';
+import {
+  ModelViewport,
+  type ModelTool,
+  type ModelViewportHandle,
+} from './components/ModelViewport';
 import { NewModelDialog } from './components/NewModelDialog';
+import { useModelWorkspaceStore } from './state/workspaceStore';
 import { useModelSession } from './session';
 import './model.css';
 
-type Tab = 'json' | 'form' | 'preview' | 'gizmo' | 'variants';
+/** Which file the module-level hidden-element list belongs to. */
+let lastWorkspacePath: string | null = null;
+
+/**
+ * Opens the model sidebar's 属性 tab. The sidebar (owned by the workspace
+ * agent) exports `showModelWorkspaceTab` for exactly this; a DOM click remains
+ * as a fallback so the canvas does not depend on one implementation detail.
+ */
+function revealModelPropertiesTab(): void {
+  // The model sidebar exports this integration hook (see ModelWorkspaceSidebar):
+  // it switches 元素/属性 without touching any store contract.
+  showModelWorkspaceTab('props');
+  window.dispatchEvent(
+    new CustomEvent('linghue:model-workspace-tab', { detail: { tab: 'properties' } }),
+  );
+  // Fallback when the sidebar implementation is replaced: click its 属性 tab.
+  const sidebar = document.querySelector<HTMLElement>('.lh-workspace-sidebar');
+  if (!sidebar) return;
+  const direct = sidebar.querySelector<HTMLElement>(
+    '[data-model-sidebar-tab="properties"], [data-model-sidebar-tab="props"], [data-sidebar-tab="props"], [data-tab="properties"]',
+  );
+  if (direct) {
+    direct.click();
+    return;
+  }
+  if (sidebar.querySelector('.lh-mws-tab.active')?.textContent?.trim() === '属性') return;
+  const button = [...sidebar.querySelectorAll<HTMLElement>('button')].find((item) => {
+    const text = (item.textContent ?? '').trim();
+    return text === '属性' && !item.hasAttribute('disabled');
+  });
+  button?.click();
+}
+
+function WarningTriangle({ active }: { active: boolean }): React.ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+      <path
+        d="M12 2.4 23 21.3H1Z"
+        fill={active ? '#e8913a' : '#35434a'}
+        stroke={active ? '#f2a24f' : '#415155'}
+        strokeWidth="0.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 8.9v5.6"
+        stroke={active ? '#07131d' : '#637175'}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="17.8" r="1.15" fill={active ? '#07131d' : '#637175'} />
+    </svg>
+  );
+}
 
 export function ModelEditor(): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const info = useProjectStore((s) => s.info);
   const projectFile = info?.filePath ?? null;
+  const openEditor = useUiStore((s) => s.openEditor);
 
   const load = useModelSession((s) => s.load);
   const reset = useModelSession((s) => s.reset);
@@ -40,23 +106,34 @@ export function ModelEditor(): React.ReactElement {
   const redoDepth = useModelSession((s) => s.redoDepth);
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const rebuildNonce = useModelSession((s) => s.rebuildNonce);
-  const focusNonce = useModelSession((s) => s.focusNonce);
   const selectElement = useModelSession((s) => s.selectElement);
   const beginDrag = useModelSession((s) => s.beginDrag);
   const updateDrag = useModelSession((s) => s.updateDrag);
   const endDrag = useModelSession((s) => s.endDrag);
+  const mutateModel = useModelSession((s) => s.mutateModel);
   const undo = useModelSession((s) => s.undo);
   const redo = useModelSession((s) => s.redo);
   const save = useModelSession((s) => s.save);
   const openCreateDialog = useModelSession((s) => s.openCreateDialog);
 
-  const [tab, setTab] = useState<Tab>('form');
-  const [snap, setSnap] = useState(true);
+  const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
+
+  const [tool, setTool] = useState<ModelTool>('move');
+  const [vertexSnap, setVertexSnap] = useState(true);
+  const viewportRef = useRef<ModelViewportHandle>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const isModel = Boolean(activePath && modelNameFromPath(activePath));
   const isBlockstate = Boolean(activePath && blockstateNameFromPath(activePath));
   const inProject = Boolean(activePath && (info?.files ?? []).some((file) => file.path === activePath));
+
+  // Element visibility is UI-only state; reset it when the workspace switches
+  // to a different file so indices from another model cannot leak across.
+  useEffect(() => {
+    if (lastWorkspacePath === activePath) return;
+    lastWorkspacePath = activePath;
+    useModelWorkspaceStore.getState().setHiddenElements([]);
+  }, [activePath]);
 
   // Reset when the project changes (not on every refresh of the same project).
   const lastProjectRef = useRef(projectFile);
@@ -73,21 +150,6 @@ export function ModelEditor(): React.ReactElement {
     void load(activePath);
   }, [activePath, projectFile, load]);
 
-  // Blockstate files open as raw JSON text by default (easy hand-editing);
-  // models open on the structured form. Re-evaluated only when the kind changes.
-  const kindRef = useRef(kind);
-  useEffect(() => {
-    if (kindRef.current === kind) return;
-    kindRef.current = kind;
-    if (kind === 'blockstate') setTab('json');
-    else if (kind === 'model') setTab('form');
-  }, [kind]);
-
-  useEffect(() => {
-    if (focusNonce <= 0) return;
-    setTab((current) => (current === 'json' ? (kind === 'blockstate' ? 'variants' : 'form') : current));
-  }, [focusNonce, kind]);
-
   useEffect(() => {
     if (!activePath) return;
     const entry = (info?.files ?? []).find((file) => file.path === activePath);
@@ -99,7 +161,7 @@ export function ModelEditor(): React.ReactElement {
     });
   }, [activePath, info]);
 
-  // Undo/redo keyboard shortcut, scoped to the model editor panel.
+  // Undo/redo keyboard shortcut, scoped to the model workspace.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const mod = event.ctrlKey || event.metaKey;
@@ -107,7 +169,7 @@ export function ModelEditor(): React.ReactElement {
       const key = event.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;
       const target = event.target as HTMLElement | null;
-      if (target && target.tagName === 'TEXTAREA') return;
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return;
       const root = rootRef.current;
       const active = document.activeElement;
       const inside =
@@ -124,12 +186,12 @@ export function ModelEditor(): React.ReactElement {
 
   if (!activePath || (!isModel && !isBlockstate)) {
     return (
-      <div className="lh-panel" ref={rootRef}>
+      <div className="lh-panel lh-mmodel" ref={rootRef}>
         <div className="lh-panel-empty">
           <div style={{ fontSize: 28, opacity: 0.4 }}>▦</div>
           <div>从左侧文件树选择 models/ 或 blockstates/ 下的 JSON 文件</div>
           <div className="lh-hint">
-            模型编辑器支持 parent 继承、textures 槽位、elements、display，以及 three.js 3D 拖拽。
+            模型文件在 3D 画布中编辑：移动、旋转、缩放、枢轴与顶点捕捉在左侧工具条；JSON 与文本在顶部标签。
           </div>
         </div>
       </div>
@@ -137,159 +199,190 @@ export function ModelEditor(): React.ReactElement {
   }
 
   const docReady = kind === 'model' ? Boolean(model) : kind === 'blockstate' ? Boolean(blockstate) : false;
-  const showJson = tab === 'json' || !docReady;
-  const loadingDoc = loading || sessionPath !== activePath;
-  const modelTabs: Array<{ id: Tab; label: string; title: string }> = [
-    { id: 'json', label: '① JSON', title: 'JSON 往返（宽容解析 + 未知字段保留）' },
-    { id: 'form', label: '② 表单', title: '结构化表单 + 实时 3D 预览' },
-    { id: 'preview', label: '③ 3D 预览', title: 'three.js 视口预览（OrbitControls）' },
-    { id: 'gizmo', label: '④ 拖拽 Gizmo', title: 'TransformControls 拖拽（1/16 吸附 + 撤销联动）' },
-  ];
-  const blockstateTabs: Array<{ id: Tab; label: string; title: string }> = [
-    { id: 'json', label: '① 文本', title: '直接编辑 blockstate 的 JSON 文本' },
-    { id: 'variants', label: '② 变体表格', title: 'variants / multipart 表格编辑' },
-  ];
-  const tabs = kind === 'blockstate' ? blockstateTabs : modelTabs;
-  const errorCount = issues.filter((issue) => issue.severity === 'error').length;
+  const loadingDoc = loading || sessionPath !== activePath || (!docReady && !error);
+
+  if (isBlockstate) {
+    return (
+      <div className="lh-panel lh-mpanel lh-mmodel lh-mmodel-simple" ref={rootRef}>
+        <div className="lh-mmodel-blockstate">
+          <div className="lh-mmodel-blockstate-mark">▤</div>
+          <div className="lh-mmodel-blockstate-title">blockstate 文件</div>
+          <p className="lh-mmodel-blockstate-text">
+            blockstate 请在顶部的「json表单」或「文本」标签中编辑；3D 画布仅用于
+            <span className="lh-mono"> assets/&lt;命名空间&gt;/models/ </span>
+            下的方块模型。
+          </p>
+          <div className="lh-mmodel-blockstate-path lh-mono" title={activePath}>
+            {activePath}
+          </div>
+          {error && <div className="lh-mmodel-inline-error">{error}</div>}
+          <div className="lh-mmodel-actions">
+            <button className="lh-btn sm primary" onClick={() => openEditor('json')}>
+              打开 json表单
+            </button>
+            <button className="lh-btn sm" onClick={() => openEditor('text')}>
+              打开文本
+            </button>
+            <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
+              重新读取
+            </button>
+          </div>
+          {!inProject && (
+            <div className="lh-mmodel-inline-warn">该 blockstate 路径在项目中尚不存在。</div>
+          )}
+        </div>
+        <NewModelDialog />
+      </div>
+    );
+  }
+
   const ownElements = model?.elements ?? [];
   const viewportElements = ownElements.length > 0 ? ownElements : previewElements;
   const inheritedPreview = Boolean(model) && ownElements.length === 0 && viewportElements.length > 0;
+  const selectedHidden = selectedElement >= 0 && hiddenElements.includes(selectedElement);
+  const canTransform = Boolean(model && ownElements.length > 0 && selectedElement >= 0 && !selectedHidden);
+  const issueCount = issues.length;
 
   return (
-    <div className="lh-panel lh-mpanel" ref={rootRef}>
-      <div className="lh-panel-toolbar">
-        <span className="lh-mono lh-mpath" title={activePath}>
-          {activePath}
-        </span>
-        <span className="lh-mchip">{kind === 'model' ? '模型' : 'blockstate'}</span>
-        {dirty && <span className="lh-mchip warn">未保存</span>}
-        {inheritedPreview && (
-          <span className="lh-mchip" title="当前文件没有自有 elements，3D 视图显示父模型/内置模板几何，仅用于预览">
-            继承几何预览
-          </span>
-        )}
-        {issues.length > 0 && (
-          <span className={`lh-mchip ${errorCount > 0 ? 'bad' : 'warn'}`} title="详见右侧模型属性面板">
-            校验 {issues.length}
-          </span>
-        )}
-        <div className="lh-toolbar-spacer" />
-        <button className="lh-btn sm ghost" disabled={undoDepth === 0} onClick={() => undo()} title="撤销（Ctrl+Z）">
-          撤销 {undoDepth > 0 ? `(${undoDepth})` : ''}
-        </button>
-        <button className="lh-btn sm ghost" disabled={redoDepth === 0} onClick={() => redo()} title="重做（Ctrl+Shift+Z）">
-          重做 {redoDepth > 0 ? `(${redoDepth})` : ''}
-        </button>
-        <button className="lh-btn sm primary" disabled={!dirty || saving} onClick={() => void save()} title="写入项目文件并标记为已修改">
-          {saving ? '保存中…' : '保存'}
-        </button>
-        <button
-          className="lh-btn sm"
-          onClick={() => openCreateDialog(isModel && !inProject ? activePath : null)}
-          title="选择模板与贴图创建新的方块模型"
-        >
-          新建方块模型
-        </button>
-      </div>
+    <div className="lh-panel lh-mpanel lh-mmodel" ref={rootRef}>
+      <div className="lh-mmodel-workspace">
+        <ModelToolRail
+          tool={tool}
+          onToolChange={setTool}
+          vertexSnap={vertexSnap}
+          onToggleVertexSnap={() => setVertexSnap((value) => !value)}
+          canTransform={canTransform}
+          canUndo={undoDepth > 0}
+          canRedo={redoDepth > 0}
+          dirty={dirty}
+          saving={saving}
+          onUndo={() => undo()}
+          onRedo={() => redo()}
+          onSave={() => void save()}
+          onFitView={() => viewportRef.current?.resetView()}
+          onNewModel={() => openCreateDialog(isModel && !inProject ? activePath : null)}
+        />
 
-      <div className="lh-mtabs">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            className={`lh-mtab ${tab === item.id ? 'active' : ''}`}
-            title={item.title}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-        {tab === 'gizmo' && (
-          <label className="lh-check-row lh-mtab-extra" title="拖拽与表单数值都吸附到 1/16 方块">
-            <input type="checkbox" checked={snap} onChange={(event) => setSnap(event.target.checked)} />
-            吸附 1/16
-          </label>
-        )}
-      </div>
-
-      {isModel && !inProject && (
-        <div className="lh-mbanner">
-          该模型路径在项目中尚不存在：<span className="lh-mono">{activePath}</span>
-          <button className="lh-btn sm primary" onClick={() => openCreateDialog(activePath)}>
-            按此路径新建
-          </button>
-        </div>
-      )}
-      {isBlockstate && !inProject && (
-        <div className="lh-mbanner">该 blockstate 路径在项目中尚不存在：<span className="lh-mono">{activePath}</span></div>
-      )}
-      {error && (
-        <div className="lh-mbanner error">
-          <span>{error}</span>
-          <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
-            重新读取
-          </button>
-        </div>
-      )}
-
-      <div className={`lh-mcontent ${showJson ? 'json' : ''}`}>
-        {loadingDoc ? (
-          <div className="lh-panel-empty">
-            <div className="lh-spinner" />
-            <div>读取模型…</div>
-          </div>
-        ) : showJson ? (
-          <JsonPanel />
-        ) : kind === 'blockstate' ? (
-          <BlockstateForm />
-        ) : (
-          <div className="lh-mworkspace">
-            <div className="lh-mviewport-wrap">
-              <ModelViewport
-                model={model!}
-                elements={viewportElements}
-                textures={effectiveTextures}
-                selectedElement={selectedElement}
-                gizmo={tab === 'gizmo'}
-                snap={snap}
-                textureEpoch={textureEpoch}
-                rebuildNonce={rebuildNonce}
-                onSelectElement={(index) => selectElement(ownElements.length > 0 ? index : -1)}
-                onDragStart={(index) => {
-                  selectElement(index);
-                  beginDrag(index);
-                }}
-                onDragUpdate={updateDrag}
-                onDragEnd={endDrag}
-              />
+        <div className="lh-mmodel-canvas">
+          {loadingDoc ? (
+            <div className="lh-mmodel-loading">
+              <div className="lh-spinner" />
+              <span>读取模型…</span>
             </div>
-            {(tab === 'form' || tab === 'gizmo') && (
-              <aside className="lh-mformpane lh-scroll">
-                <div className="lh-mpane-title">
-                  {tab === 'gizmo' ? '拖拽 Gizmo（选中元素整体平移）' : '结构化表单'}
-                  <span className="lh-hint">
-                    {tab === 'gizmo'
-                      ? inheritedPreview
-                        ? '继承几何仅供预览；先新增自有 element 才能拖拽'
-                        : '松手提交一次历史；Ctrl+Z 撤销'
-                      : '改动实时同步到 3D 视图'}
-                  </span>
+          ) : model ? (
+            <ModelViewport
+              ref={viewportRef}
+              model={model}
+              elements={viewportElements}
+              textures={effectiveTextures}
+              selectedElement={selectedElement}
+              tool={tool}
+              vertexSnap={vertexSnap}
+              hiddenElements={hiddenElements}
+              textureEpoch={textureEpoch}
+              rebuildNonce={rebuildNonce}
+              onSelectElement={(index) => selectElement(ownElements.length > 0 ? index : -1)}
+              onDragStart={(index) => {
+                selectElement(index);
+                beginDrag(index);
+              }}
+              onDragUpdate={updateDrag}
+              onDragEnd={endDrag}
+              onRotationCommit={(index, rotation) => {
+                mutateModel((draft) => {
+                  const element = draft.elements?.[index];
+                  if (element) element.rotation = rotation;
+                });
+              }}
+              onResizeCommit={(index, from, to) => {
+                mutateModel((draft) => {
+                  const element = draft.elements?.[index];
+                  if (!element) return;
+                  element.from = [from[0], from[1], from[2]] as Vec3;
+                  element.to = [to[0], to[1], to[2]] as Vec3;
+                });
+              }}
+              onPivotSet={(index, origin) => {
+                mutateModel((draft) => {
+                  const element = draft.elements?.[index];
+                  if (!element) return;
+                  if (element.rotation) {
+                    element.rotation = { ...element.rotation, origin: [origin[0], origin[1], origin[2]] as Vec3 };
+                  } else {
+                    element.rotation = {
+                      origin: [origin[0], origin[1], origin[2]] as Vec3,
+                      axis: 'y',
+                      angle: 0,
+                    };
+                  }
+                });
+              }}
+            />
+          ) : (
+            <div className="lh-mmodel-loaderror">
+              <div className="lh-mmodel-loaderror-title">无法读取模型</div>
+              <div className="lh-mmodel-loaderror-text">{error ?? '文件内容无法解析为方块模型。'}</div>
+              <div className="lh-mmodel-actions">
+                <button className="lh-btn sm primary" onClick={() => void load(activePath, { force: true })}>
+                  重新读取
+                </button>
+                <button className="lh-btn sm" onClick={() => openEditor('json')}>
+                  用 json表单编辑
+                </button>
+                <button className="lh-btn sm" onClick={() => openEditor('text')}>
+                  用文本编辑
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!loadingDoc && model && (
+            <div className="lh-mmodel-notices">
+              {inheritedPreview && (
+                <div className="lh-mmodel-float-note" title="当前模型没有自有 elements，画布显示父模型几何">
+                  继承几何预览 · 新建自有 element 后可编辑
                 </div>
-                <FormPanel />
-              </aside>
-            )}
-          </div>
-        )}
+              )}
+              {!inProject && (
+                <div className="lh-mmodel-float-note warn">
+                  该模型路径在项目中尚不存在
+                  <button
+                    className="lh-btn sm primary"
+                    onClick={() => openCreateDialog(activePath)}
+                    title="按当前路径创建一个新的方块模型"
+                  >
+                    按此路径新建
+                  </button>
+                </div>
+              )}
+              {error && (
+                <div className="lh-mmodel-float-note error">
+                  <span>{error}</span>
+                  <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
+                    重新读取
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className={`lh-mmodel-issues${issueCount > 0 ? ' has-issues' : ''}`}
+            title={
+              issueCount > 0
+                ? `${issueCount} 个校验异常，点击切换到右侧「属性」查看`
+                : '校验通过：0 个异常，点击切换到右侧「属性」'
+            }
+            onClick={revealModelPropertiesTab}
+          >
+            <span className="lh-mmodel-issues-text">{issueCount} 个异常</span>
+            <WarningTriangle active={issueCount > 0} />
+          </button>
+        </div>
       </div>
 
       <NewModelDialog />
-      {tab === 'preview' && (
-        <div className="lh-mpreview-note">
-          <span>③ 只读预览：点击元素高亮 · 拖拽旋转 · 滚轮缩放。</span>
-          <span className="lh-hint">
-            选中块在「④ 拖拽 Gizmo」中可用 TransformControls 平移；display 各槽位在表单中编辑。
-          </span>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,16 +1,60 @@
 import { useEffect, useRef } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { useWorkspaceSidebarStore } from '../../components/workspace/WorkspaceSidebar';
 import { CanvasStage } from './components/CanvasStage';
 import { EditorToolbar } from './components/EditorToolbar';
 import { FrameStrip } from './components/FrameStrip';
 import { useTextureShortcuts } from './hooks/useTextureShortcuts';
-import { loadTexture, refreshReferenceForActive, stashCurrentDraft } from './state/loadSave';
+import {
+  importAnimationMetaFromDisk,
+  loadTexture,
+  refreshReferenceForActive,
+  stashCurrentDraft,
+} from './state/loadSave';
 import { useTextureEditorStore } from './state/editorStore';
 import './texture.css';
 
+export interface TextureEditorProps {
+  /**
+   * Which sub-view opened the editor. `animation` keeps the frame strip
+   * visible/expanded and switches the workspace sidebar to 属性 so the
+   * animation properties are one click away.
+   */
+  focus?: 'paint' | 'animation';
+}
+
+/** Prompt shown above the canvas when 动画 is opened for a still texture. */
+function AnimationEmptyBar(): React.ReactElement {
+  const notify = useUiStore((s) => s.notify);
+  const state = useTextureEditorStore.getState;
+
+  return (
+    <div className="lh-tex-anim-bar">
+      <span className="lh-tex-anim-bar-title">当前贴图还没有动画</span>
+      <button className="lh-btn sm" onClick={() => state().createAnimation()}>
+        从当前贴图创建
+      </button>
+      <button
+        className="lh-btn sm ghost"
+        title="读取同名 .mcmeta 的 animation 字段"
+        onClick={() => {
+          void (async () => {
+            const result = await importAnimationMetaFromDisk();
+            if (result.ok) notify('success', '已从文件中创建动画', '来自同名 .mcmeta');
+            else notify('error', '从文件中创建动画失败', result.error);
+          })();
+        }}
+      >
+        从文件中创建动画
+      </button>
+      <span className="lh-hint">创建后会写入 .mcmeta，并在「写回项目」时一并保存。</span>
+    </div>
+  );
+}
+
 /** §4.3 pixel editor: layers, tools, undo, palette, symmetry, animation. */
-export function TextureEditor(): React.ReactElement {
+export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const projectPath = useProjectStore((s) => s.info?.filePath ?? null);
   const referenceStamp = useProjectStore((s) => s.info?.reference?.importedAt ?? null);
@@ -19,9 +63,15 @@ export function TextureEditor(): React.ReactElement {
   const error = useTextureEditorStore((s) => s.error);
   const revision = useTextureEditorStore((s) => s.revision);
   const zoom = useTextureEditorStore((s) => s.zoom);
+  const setSidebarTab = useWorkspaceSidebarStore((s) => s.setTab);
   const setStatus = useUiStore((s) => s.setStatus);
   const projectRef = useRef<string | null>(null);
   useTextureShortcuts();
+
+  useEffect(() => {
+    if (focus !== 'animation') return;
+    setSidebarTab('props');
+  }, [focus, setSidebarTab]);
 
   useEffect(() => {
     const projectChanged = projectRef.current !== projectPath;
@@ -107,10 +157,12 @@ export function TextureEditor(): React.ReactElement {
 
   return (
     <div className="lh-panel lh-tex-editor">
-      <EditorToolbar />
-      <div className="lh-tex-main">
-        <CanvasStage />
-        <FrameStrip />
+      <div className="lh-tex-shell">
+        <EditorToolbar />
+        <div className="lh-tex-main">
+          <CanvasStage />
+          {doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null}
+        </div>
       </div>
     </div>
   );

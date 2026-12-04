@@ -1,0 +1,66 @@
+import { TextureEditor } from '../../editors/texture/TextureEditor';
+import { ModelEditor } from '../../editors/model/ModelEditor';
+import { PreviewPanelBody } from '../../editors/preview/PreviewPanelBody';
+import { QueueBoard } from '../queue/QueueBoard';
+import { DiffView } from '../diff/DiffView';
+import { useUiStore } from '../../store/uiStore';
+import { JsonFormView } from './JsonFormView';
+import { TextView } from './TextView';
+
+/**
+ * Switches the workspace centre column between editors.
+ *
+ * The texture editor stays mounted while the user is on other tabs: its pixel
+ * document lives in a module store and remounting would re-load the file from
+ * disk, silently dropping unsaved layer edits. It is simply hidden instead.
+ */
+export function EditorHost(): React.ReactElement {
+  const activeEditor = useUiStore((s) => s.activeEditor);
+  const diffSnapshotId = useUiStore((s) => s.diffSnapshotId);
+
+  const textureVisible = activeEditor === 'texture' || activeEditor === 'animation';
+
+  return (
+    <section className="lh-editor-host" aria-label="编辑器">
+      <div className={`lh-editor-host-layer${textureVisible ? '' : ' is-hidden'}`}>
+        <TextureEditor focus={activeEditor === 'animation' ? 'animation' : 'paint'} />
+      </div>
+
+      {activeEditor === 'model' && (
+        <div className="lh-editor-host-layer">
+          <ModelEditor />
+        </div>
+      )}
+
+      {activeEditor === 'json' && (
+        <div className="lh-editor-host-layer">
+          <JsonFormView />
+        </div>
+      )}
+
+      {activeEditor === 'text' && (
+        <div className="lh-editor-host-layer">
+          <TextView />
+        </div>
+      )}
+
+      {activeEditor === 'preview' && (
+        <div className="lh-editor-host-layer">
+          <PreviewPanelBody />
+        </div>
+      )}
+
+      {activeEditor === 'queue' && (
+        <div className="lh-editor-host-layer">
+          <QueueBoard />
+        </div>
+      )}
+
+      {activeEditor === 'diff' && (
+        <div className="lh-editor-host-layer">
+          <DiffView snapshotId={diffSnapshotId ?? undefined} />
+        </div>
+      )}
+    </section>
+  );
+}

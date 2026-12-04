@@ -3,9 +3,11 @@ import { IPC } from '@shared/ipcChannels';
 import type { LingHueApi } from './api';
 import type {
   AppEvent,
+  CreateProjectOptions,
   ExportMode,
   ExportRequest,
   ExportTarget,
+  HomePreferences,
   PackImportRequest,
   ProgressState,
   ProjectConfig,
@@ -30,7 +32,7 @@ const api: LingHueApi = {
     saveFile: (options: SaveFileOptions) => invoke(IPC.dialogSaveFile, options),
   },
   project: {
-    create: (dirPath, name) => invoke(IPC.projectCreate, dirPath, name),
+    create: (dirPath, name, options: CreateProjectOptions = {}) => invoke(IPC.projectCreate, dirPath, name, options),
     open: (dirPath) => invoke(IPC.projectOpen, dirPath),
     importPack: (request: PackImportRequest) => invoke(IPC.projectImport, request),
     installHot: (mode, resourcePacksDir?: string) => invoke(IPC.projectHotInstall, mode, resourcePacksDir),
@@ -71,6 +73,12 @@ const api: LingHueApi = {
   versions: {
     get: () => invoke(IPC.versionsGet),
     update: (force?: boolean) => invoke(IPC.versionsUpdate, force),
+  },
+  home: {
+    get: () => invoke(IPC.homeGet),
+    setPreferences: (patch: Partial<HomePreferences>) => invoke(IPC.homeSetPreferences, patch),
+    removeRecent: (path: string) => invoke(IPC.homeRemoveRecent, path),
+    clearRecents: () => invoke(IPC.homeClearRecents),
   },
   shell: {
     openPath: (path) => invoke(IPC.shellOpenPath, path),

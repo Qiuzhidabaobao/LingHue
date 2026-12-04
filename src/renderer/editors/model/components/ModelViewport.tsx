@@ -1,14 +1,18 @@
-// three.js viewport for the block model editor (M7-③ preview, M7-④ gizmo drag).
+// three.js viewport for the block model editor (M1 workspace).
 //
 // A stable renderer/TransformControls instance is created once; model geometry is
 // rebuilt from React state without recreating the renderer. Dragging mutates the
 // element group + a gizmo proxy only, so React does not re-render the scene until
-// the drag is committed (one undo entry, per M7-④).
+// the drag is committed (one undo entry). The gizmo mode follows `tool`:
+//   move   → translate (1/16 snap when vertex snap is on)
+//   rotate → rotate    (22.5° steps, committed as Minecraft's axis + angle)
+//   resize → scale     (ALT = centre-symmetric, SHIFT = 0.1 block quantisation)
+//   pivot  → click raycast writes the element's rotation origin (1/16 snap)
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { JavaModel, ModelElement, Vec3 } from '@shared/model/modelFormat';
+import type { ElementRotation, JavaModel, ModelElement, Vec3 } from '@shared/model/modelFormat';
 import { createThreeViewport, type ThreeViewport } from '../../../three/viewport';
 import {
   type BuiltModel,
@@ -18,6 +22,14 @@ import {
   elementLocalBox,
   preloadModelTextures,
 } from '../sceneBuilder';
+
+export type ModelTool = 'move' | 'rotate' | 'resize' | 'pivot';
+
+type AxisName = 'x' | 'y' | 'z';
+
+/** One block = 16 model units; SHIFT quantises sizes to 0.1 block. */
+const MODEL_UNITS = 16;
+const QUANTUM = MODEL_UNITS * 0.1;
 
 export interface ModelViewportHandle {
   resetView(): void;
@@ -31,18 +43,90 @@ export interface ModelViewportProps {
   /** Texture slots of the full parent chain (child overrides parent). */
   textures: Record<string, string>;
   selectedElement: number;
-  gizmo: boolean;
-  snap: boolean;
+  tool: ModelTool;
+  /** When on, translate + pivot snap to the 1/16 block grid. */
+  vertexSnap: boolean;
+  /** Element indices hidden by the right sidebar's eye toggles. */
+  hiddenElements: number[];
   textureEpoch: number;
   rebuildNonce: number;
   onSelectElement(index: number): void;
   onDragStart(index: number): void;
   onDragUpdate(index: number, from: Vec3, to: Vec3): void;
   onDragEnd(commit: boolean): void;
+  /** Rotation drag finished: a complete `element.rotation` to write. */
+  onRotationCommit(index: number, rotation: ElementRotation): void;
+  /** Scale drag finished: the new element bounds to write. */
+  onResizeCommit(index: number, from: Vec3, to: Vec3): void;
+  /** Pivot tool clicked a model surface: snapped rotation origin (0–16 units). */
+  onPivotSet(index: number, origin: Vec3): void;
 }
 
-function roundModel(value: number): number {  const rounded = Math.round(value * 1000) / 1000;
+interface DragState {
+  index: number;
+  tool: ModelTool;
+  group: THREE.Group;
+  element: ModelElement;
+  from: Vec3;
+  to: Vec3;
+  basePosition: THREE.Vector3;
+  baseQuaternion: THREE.Quaternion;
+  pivot: THREE.Vector3;
+  proxyStartPosition: THREE.Vector3;
+  proxyStartQuaternion: THREE.Quaternion;
+  proxyStartScale: THREE.Vector3;
+  minCorner: Vec3;
+  center: Vec3;
+  baseSize: THREE.Vector3;
+}
+
+function roundModel(value: number): number {
+  const rounded = Math.round(value * 1000) / 1000;
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function roundVec(value: Vec3): Vec3 {
+  return [roundModel(value[0]), roundModel(value[1]), roundModel(value[2])];
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function vecToArray(value: THREE.Vector3, scale = 1): Vec3 {
+  return [roundModel(value.x * scale), roundModel(value.y * scale), roundModel(value.z * scale)];
+}
+
+/**
+ * Converts a quaternion to Minecraft's single-axis rotation. The dominant axis
+ * wins, the angle is snapped to 22.5° and clamped to the valid -45°–45° range
+ * (vanilla rejects anything else). A quaternion that cancels out returns angle 0.
+ */
+function quaternionToAxisAngle(quaternion: THREE.Quaternion): { axis: AxisName; angle: number } {
+  const vector = new THREE.Vector3(quaternion.x, quaternion.y, quaternion.z);
+  let w = quaternion.w;
+  if (w < 0) {
+    vector.multiplyScalar(-1);
+    w = -w;
+  }
+  const length = vector.length();
+  if (length < 1e-8) return { axis: 'y', angle: 0 };
+  let axis: AxisName = 'x';
+  let magnitude = Math.abs(vector.x);
+  if (Math.abs(vector.y) > magnitude) {
+    axis = 'y';
+    magnitude = Math.abs(vector.y);
+  }
+  if (Math.abs(vector.z) > magnitude) {
+    axis = 'z';
+    magnitude = Math.abs(vector.z);
+  }
+  let angle = (2 * Math.atan2(length, w) * 180) / Math.PI;
+  if (angle > 180) angle -= 360;
+  if (vector[axis] < 0) angle = -angle;
+  angle = Math.round(angle / 22.5) * 22.5;
+  angle = clamp(angle, -45, 45);
+  return { axis, angle: Object.is(angle, -0) ? 0 : angle };
 }
 
 export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>(function ModelViewport(
@@ -58,17 +142,13 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
   const boundsRef = useRef<THREE.Box3>(new THREE.Box3());
   const elementGroupsRef = useRef<THREE.Group[]>([]);
   const highlightRef = useRef<THREE.LineSegments | null>(null);
+  const pivotMarkerRef = useRef<THREE.Group | null>(null);
   const draggingRef = useRef(false);
-  const dragStartRef = useRef<{
-    index: number;
-    from: Vec3;
-    to: Vec3;
-    proxyStart: THREE.Vector3;
-    group: THREE.Group;
-    basePosition: THREE.Vector3;
-  } | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
   const dragMovedRef = useRef(false);
   const lastDragNotifyRef = useRef(0);
+  const altRef = useRef(false);
+  const shiftRef = useRef(false);
   const buildTokenRef = useRef(0);
   const framedRef = useRef(false);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -112,12 +192,24 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
 
   useImperativeHandle(ref, () => ({ resetView, focusSelection }), [resetView, focusSelection]);
 
-  const applySelection = useCallback((selectedElement: number, gizmo: boolean): void => {
+  /**
+   * Applies the current tool/selection to the gizmo, highlight and pivot marker.
+   * Also refreshes element-group visibility from `hiddenElements`.
+   */
+  const applySelection = useCallback((selectedElement: number, tool: ModelTool): void => {
     const viewport = viewportRef.current;
     const transform = transformRef.current;
     const proxy = proxyRef.current;
     if (!viewport || !transform || !proxy) return;
+
+    const hidden = propsRef.current.hiddenElements;
+    elementGroupsRef.current.forEach((group, index) => {
+      group.visible = !hidden.includes(index);
+    });
+
     const group = elementGroupsRef.current[selectedElement] ?? null;
+    const element = propsRef.current.model.elements?.[selectedElement];
+    const visible = Boolean(group && element && !hidden.includes(selectedElement));
 
     if (highlightRef.current) {
       highlightRef.current.removeFromParent();
@@ -126,44 +218,77 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       highlightRef.current = null;
     }
 
-    if (group) {
-      const element = propsRef.current.model.elements?.[selectedElement];
-      if (element) {
-        proxy.userData.elementIndex = selectedElement;
-        const localBox = elementLocalBox(element);        const size = localBox.getSize(new THREE.Vector3());
-        const centerLocal = localBox.getCenter(new THREE.Vector3());
-        const centerWorld = centerLocal.clone().applyQuaternion(group.quaternion).add(group.position);
+    if (group && element && visible) {
+      group.updateWorldMatrix(true, false);
+      proxy.userData.elementIndex = selectedElement;
+      const localBox = elementLocalBox(element);
+      const size = localBox.getSize(new THREE.Vector3());
+      const centerLocal = localBox.getCenter(new THREE.Vector3());
+      const centerWorld = group.localToWorld(centerLocal.clone());
+      const pivotWorld = element.rotation
+        ? new THREE.Vector3(
+            element.rotation.origin[0] / MODEL_UNITS,
+            element.rotation.origin[1] / MODEL_UNITS,
+            element.rotation.origin[2] / MODEL_UNITS,
+          )
+        : centerWorld.clone();
+
+      if (tool === 'rotate') {
+        // Rotate around the file's rotation origin; compose the gizmo delta on
+        // top of the element's existing rotation so repeated drags accumulate.
+        proxy.position.copy(pivotWorld);
+        proxy.quaternion.copy(group.quaternion);
+      } else {
         proxy.position.copy(centerWorld);
-        proxy.quaternion.identity();
-        const edges = new THREE.EdgesGeometry(
-          new THREE.BoxGeometry(
-            Math.max(size.x, 1e-4),
-            Math.max(size.y, 1e-4),
-            Math.max(size.z, 1e-4),
-          ),
-        );
-        const highlight = new THREE.LineSegments(
-          edges,
-          new THREE.LineBasicMaterial({ color: 0xffcc55, depthTest: false, transparent: true, opacity: 0.95 }),
-        );
-        highlight.position.copy(centerLocal);
-        highlight.renderOrder = 10;
-        group.add(highlight);
-        highlightRef.current = highlight;
+        if (tool === 'resize') proxy.quaternion.copy(group.quaternion);
+        else proxy.quaternion.identity();
       }
+      proxy.scale.set(1, 1, 1);
+
+      const edges = new THREE.EdgesGeometry(
+        new THREE.BoxGeometry(
+          Math.max(size.x, 1e-4),
+          Math.max(size.y, 1e-4),
+          Math.max(size.z, 1e-4),
+        ),
+      );
+      const highlight = new THREE.LineSegments(
+        edges,
+        new THREE.LineBasicMaterial({ color: 0xffcc55, depthTest: false, transparent: true, opacity: 0.95 }),
+      );
+      highlight.position.copy(centerLocal);
+      highlight.renderOrder = 10;
+      group.add(highlight);
+      highlightRef.current = highlight;
     }
 
-    transform.enabled = gizmo;
-    const hasElement = Boolean(group && propsRef.current.model.elements?.[selectedElement]);
-    if (gizmo && hasElement) {
+    transform.setMode(tool === 'resize' ? 'scale' : tool === 'rotate' ? 'rotate' : 'translate');
+    transform.space = tool === 'resize' ? 'local' : 'world';
+    const gizmoActive = visible && tool !== 'pivot';
+    transform.enabled = gizmoActive;
+    if (gizmoActive) {
       transform.attach(proxy);
       transform.getHelper().visible = true;
     } else {
       transform.detach();
       transform.getHelper().visible = false;
     }
+
+    const marker = pivotMarkerRef.current;
+    if (marker) {
+      const origin = element?.rotation?.origin;
+      if (tool === 'pivot' && origin) {
+        marker.position.set(origin[0] / MODEL_UNITS, origin[1] / MODEL_UNITS, origin[2] / MODEL_UNITS);
+        marker.visible = true;
+      } else {
+        marker.visible = false;
+      }
+    }
+
     viewport.invalidate();
   }, []);
+  const applySelectionRef = useRef(applySelection);
+  applySelectionRef.current = applySelection;
 
   // -- one-time scene setup --------------------------------------------------
   useEffect(() => {
@@ -172,9 +297,9 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     framedRef.current = false;
     let viewport: ThreeViewport;
     try {
-      viewport = createThreeViewport(host, { background: '#12151d' });
+      viewport = createThreeViewport(host, { background: '#07131d' });
     } catch (err) {
-      // Keep the form usable when WebGL is unavailable (remote desktop, etc.).
+      // Keep the rest of the workspace usable when WebGL is unavailable.
       setRenderError((err as Error).message || 'WebGL 初始化失败');
       return;
     }
@@ -192,7 +317,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     controls.dampingFactor = 0.14;
     controls.update();
 
-    const grid = new THREE.GridHelper(1, 16, 0x3c465c, 0x242b39);
+    const grid = new THREE.GridHelper(1, 16, 0x2c3940, 0x17262f);
     grid.position.set(0.5, 0, 0.5);
     const gridMaterial = grid.material as THREE.Material;
     gridMaterial.transparent = true;
@@ -202,7 +327,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     scene.add(axes);
     const blockOutline = new THREE.Box3Helper(
       new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1)),
-      0x2f3a4f,
+      0x2c3940,
     );
     scene.add(blockOutline);
 
@@ -216,51 +341,224 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     scene.add(proxy);
     proxyRef.current = proxy;
 
+    // Pivot marker (only shown while the pivot tool is active and the selected
+    // element already has a rotation origin).
+    const marker = new THREE.Group();
+    marker.name = 'pivot-marker';
+    const markerMaterial = new THREE.LineBasicMaterial({
+      color: 0xe2b455,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const markerPoints: THREE.Vector3[] = [
+      new THREE.Vector3(-0.09, 0, 0),
+      new THREE.Vector3(0.09, 0, 0),
+      new THREE.Vector3(0, -0.09, 0),
+      new THREE.Vector3(0, 0.09, 0),
+      new THREE.Vector3(0, 0, -0.09),
+      new THREE.Vector3(0, 0, 0.09),
+    ];
+    const cross = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(markerPoints),
+      markerMaterial,
+    );
+    cross.renderOrder = 20;
+    marker.add(cross);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.045, 0.062, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xe2b455,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.renderOrder = 20;
+    marker.add(ring);
+    marker.visible = false;
+    scene.add(marker);
+    pivotMarkerRef.current = marker;
+
     const transform = new TransformControls(camera, renderer.domElement);
     transform.setMode('translate');
     transform.size = 0.85;
     transform.space = 'world';
-    // Snapping is applied to the model-unit delta in `emitDrag` (Math.round(v*16))
+    // Translate snapping is applied to the model-unit delta in emitTranslate()
     // instead of TransformControls' own snap, which would jump when the gizmo
     // anchor is not aligned to the 1/16 grid.
     transform.translationSnap = null;
+    // Minecraft rotations must be multiples of 22.5°.
+    transform.rotationSnap = Math.PI / 8;
     transform.enabled = false;
     const helper = transform.getHelper();
     helper.visible = false;
     scene.add(helper);
     transformRef.current = transform;
 
-    const emitDrag = (force: boolean): void => {
-      const start = dragStartRef.current;
-      const transformObject = transform.object;
-      if (!start || !transformObject) return;
-      const worldDelta = transformObject.position.clone().sub(start.proxyStart);
-      // Element rotation happens around its origin, so convert the world drag
-      // delta into the element's local (model) axes before applying it.
-      const rotation = start.group.quaternion;
-      const modelDelta = worldDelta.clone().applyQuaternion(rotation.clone().invert());
-      const snap = propsRef.current.snap;
-      const dx = snap ? Math.round(modelDelta.x * 16) : modelDelta.x * 16;
-      const dy = snap ? Math.round(modelDelta.y * 16) : modelDelta.y * 16;
-      const dz = snap ? Math.round(modelDelta.z * 16) : modelDelta.z * 16;
+    const tempVector = new THREE.Vector3();
+    const tempQuaternion = new THREE.Quaternion();
+
+    const emitTranslate = (state: DragState, force: boolean): void => {
+      const object = transform.object as THREE.Object3D | null;
+      if (!object) return;
+      const worldDelta = object.position.clone().sub(state.proxyStartPosition);
+      // Element geometry is rotated around its origin, so convert the world
+      // drag delta into the element's local (model) axes before writing from/to.
+      const modelDelta = worldDelta.clone().applyQuaternion(tempQuaternion.copy(state.baseQuaternion).invert());
+      const snap = propsRef.current.vertexSnap;
+      const dx = snap ? Math.round(modelDelta.x * MODEL_UNITS) : modelDelta.x * MODEL_UNITS;
+      const dy = snap ? Math.round(modelDelta.y * MODEL_UNITS) : modelDelta.y * MODEL_UNITS;
+      const dz = snap ? Math.round(modelDelta.z * MODEL_UNITS) : modelDelta.z * MODEL_UNITS;
       const from: Vec3 = [
-        roundModel(start.from[0] + dx),
-        roundModel(start.from[1] + dy),
-        roundModel(start.from[2] + dz),
+        roundModel(state.from[0] + dx),
+        roundModel(state.from[1] + dy),
+        roundModel(state.from[2] + dz),
       ];
       const to: Vec3 = [
-        roundModel(start.to[0] + dx),
-        roundModel(start.to[1] + dy),
-        roundModel(start.to[2] + dz),
+        roundModel(state.to[0] + dx),
+        roundModel(state.to[1] + dy),
+        roundModel(state.to[2] + dz),
       ];
       // Move the rendered element live while the gizmo is dragged.
-      const snappedWorld = new THREE.Vector3(dx / 16, dy / 16, dz / 16).applyQuaternion(rotation);
-      start.group.position.copy(start.basePosition).add(snappedWorld);
+      const snappedWorld = new THREE.Vector3(dx / MODEL_UNITS, dy / MODEL_UNITS, dz / MODEL_UNITS)
+        .applyQuaternion(state.baseQuaternion);
+      state.group.position.copy(state.basePosition).add(snappedWorld);
+      viewport.invalidate();
       const now = performance.now();
       if (!force && now - lastDragNotifyRef.current < 60) return;
       lastDragNotifyRef.current = now;
-      propsRef.current.onDragUpdate(start.index, from, to);
+      propsRef.current.onDragUpdate(state.index, from, to);
     };
+
+    const scaleFactors = (state: DragState): THREE.Vector3 => {
+      const object = transform.object as THREE.Object3D | null;
+      if (!object) return new THREE.Vector3(1, 1, 1);
+      const factors = new THREE.Vector3(
+        Math.max(0.02, object.scale.x / state.proxyStartScale.x),
+        Math.max(0.02, object.scale.y / state.proxyStartScale.y),
+        Math.max(0.02, object.scale.z / state.proxyStartScale.z),
+      );
+      if (shiftRef.current) {
+        const values = [factors.x, factors.y, factors.z] as const;
+        const sizes = [state.baseSize.x, state.baseSize.y, state.baseSize.z] as const;
+        for (let axis = 0; axis < 3; axis += 1) {
+          const base = sizes[axis];
+          if (Math.abs(values[axis] - 1) < 1e-4 || base < 1e-6) continue;
+          const quantised = Math.max(QUANTUM, Math.round((base * values[axis]) / QUANTUM) * QUANTUM);
+          if (axis === 0) factors.x = quantised / base;
+          else if (axis === 1) factors.y = quantised / base;
+          else factors.z = quantised / base;
+        }
+      }
+      return factors;
+    };
+
+    const emitScale = (state: DragState): void => {
+      const factors = scaleFactors(state);
+      const alt = altRef.current;
+      const anchorModel = alt ? state.center : state.minCorner;
+      const origin = state.element.rotation?.origin ?? ([0, 0, 0] as Vec3);
+      const anchorLocal = new THREE.Vector3(
+        (anchorModel[0] - origin[0]) / MODEL_UNITS,
+        (anchorModel[1] - origin[1]) / MODEL_UNITS,
+        (anchorModel[2] - origin[2]) / MODEL_UNITS,
+      );
+      const anchorWorld = state.basePosition
+        .clone()
+        .add(anchorLocal.clone().applyQuaternion(state.baseQuaternion));
+      const scaledLocal = anchorLocal
+        .clone()
+        .multiply(factors)
+        .applyQuaternion(state.baseQuaternion);
+      state.group.scale.copy(factors);
+      state.group.position.copy(anchorWorld).sub(scaledLocal);
+      viewport.invalidate();
+    };
+
+    const emitRotate = (state: DragState): void => {
+      const object = transform.object as THREE.Object3D | null;
+      if (!object) return;
+      const finalQuaternion = object.quaternion.clone();
+      const delta = finalQuaternion.clone().multiply(tempQuaternion.copy(state.baseQuaternion).invert());
+      state.group.quaternion.copy(finalQuaternion);
+      // Keep the pivot point fixed while the element rotates around it.
+      state.group.position
+        .copy(state.pivot)
+        .sub(tempVector.copy(state.pivot).sub(state.basePosition).applyQuaternion(delta));
+      viewport.invalidate();
+    };
+
+    const commitRotate = (state: DragState): void => {
+      const object = transform.object as THREE.Object3D | null;
+      if (!object) return;
+      const { axis, angle } = quaternionToAxisAngle(object.quaternion);
+      const previous = state.element.rotation;
+      const origin = previous ? ([...previous.origin] as Vec3) : roundVec(state.center);
+      if (previous && previous.axis === axis && Math.abs(previous.angle - angle) < 1e-6) return;
+      const rotation: ElementRotation = previous
+        ? { ...previous, origin, axis, angle }
+        : { origin, axis, angle };
+      propsRef.current.onRotationCommit(state.index, rotation);
+    };
+
+    const commitScale = (state: DragState): void => {
+      const factors = scaleFactors(state);
+      if (
+        Math.abs(factors.x - 1) < 1e-5 &&
+        Math.abs(factors.y - 1) < 1e-5 &&
+        Math.abs(factors.z - 1) < 1e-5
+      ) {
+        return;
+      }
+      const alt = altRef.current;
+      const size = new THREE.Vector3(
+        Math.max(0.001, state.baseSize.x * factors.x),
+        Math.max(0.001, state.baseSize.y * factors.y),
+        Math.max(0.001, state.baseSize.z * factors.z),
+      );
+      let from: Vec3;
+      let to: Vec3;
+      if (alt) {
+        from = [
+          roundModel(state.center[0] - size.x / 2),
+          roundModel(state.center[1] - size.y / 2),
+          roundModel(state.center[2] - size.z / 2),
+        ];
+        to = [
+          roundModel(state.center[0] + size.x / 2),
+          roundModel(state.center[1] + size.y / 2),
+          roundModel(state.center[2] + size.z / 2),
+        ];
+      } else {
+        from = [...state.minCorner] as Vec3;
+        to = [
+          roundModel(state.minCorner[0] + size.x),
+          roundModel(state.minCorner[1] + size.y),
+          roundModel(state.minCorner[2] + size.z),
+        ];
+      }
+      propsRef.current.onResizeCommit(state.index, from, to);
+    };
+
+    const updateModifiers = (event: KeyboardEvent): void => {
+      altRef.current = event.altKey;
+      shiftRef.current = event.shiftKey;
+      const state = dragStateRef.current;
+      if (!draggingRef.current || !state) return;
+      if (state.tool === 'resize') emitScale(state);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => updateModifiers(event);
+    const onKeyUp = (event: KeyboardEvent): void => updateModifiers(event);
+    const onWindowBlur = (): void => {
+      altRef.current = false;
+      shiftRef.current = false;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onWindowBlur);
 
     transform.addEventListener('dragging-changed', (event) => {
       const active = Boolean((event as { value?: unknown }).value);
@@ -272,33 +570,67 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         const element = index >= 0 ? propsRef.current.model.elements?.[index] : undefined;
         const group = elementGroupsRef.current[index];
         if (element && group && object) {
-          dragStartRef.current = {
+          const from = [...element.from] as Vec3;
+          const to = [...element.to] as Vec3;
+          const minCorner: Vec3 = [
+            Math.min(from[0], to[0]),
+            Math.min(from[1], to[1]),
+            Math.min(from[2], to[2]),
+          ];
+          const center: Vec3 = [
+            (from[0] + to[0]) / 2,
+            (from[1] + to[1]) / 2,
+            (from[2] + to[2]) / 2,
+          ];
+          dragStateRef.current = {
             index,
-            from: [...element.from] as Vec3,
-            to: [...element.to] as Vec3,
-            proxyStart: object.position.clone(),
+            tool: propsRef.current.tool,
             group,
-            basePosition: (group.userData.basePosition as THREE.Vector3 | undefined)?.clone() ?? new THREE.Vector3(),
+            element,
+            from,
+            to,
+            basePosition: group.position.clone(),
+            baseQuaternion: group.quaternion.clone(),
+            pivot: object.position.clone(),
+            proxyStartPosition: object.position.clone(),
+            proxyStartQuaternion: object.quaternion.clone(),
+            proxyStartScale: object.scale.clone(),
+            minCorner,
+            center,
+            baseSize: new THREE.Vector3(
+              Math.max(1e-6, Math.abs(to[0] - from[0])),
+              Math.max(1e-6, Math.abs(to[1] - from[1])),
+              Math.max(1e-6, Math.abs(to[2] - from[2])),
+            ),
           };
           propsRef.current.onDragStart(index);
         } else {
-          dragStartRef.current = null;
+          dragStateRef.current = null;
         }
         dragMovedRef.current = false;
+        lastDragNotifyRef.current = 0;
         viewport.setAnimationLoop(true);
       } else {
-        const start = dragStartRef.current;
-        if (start && dragMovedRef.current) emitDrag(true);
-        dragStartRef.current = null;
+        const state = dragStateRef.current;
+        const moved = dragMovedRef.current;
+        if (state && moved) {
+          if (state.tool === 'move') emitTranslate(state, true);
+          else if (state.tool === 'rotate') commitRotate(state);
+          else if (state.tool === 'resize') commitScale(state);
+        }
+        dragStateRef.current = null;
         viewport.setAnimationLoop(false);
-        if (start) propsRef.current.onDragEnd(dragMovedRef.current);
+        propsRef.current.onDragEnd(Boolean(state && moved && state.tool === 'move'));
       }
     });
 
     transform.addEventListener('objectChange', () => {
-      if (!draggingRef.current || !transform.object) return;
+      const state = dragStateRef.current;
+      if (!draggingRef.current || !state) return;
       dragMovedRef.current = true;
-      emitDrag(false);
+      if (state.tool === 'move') emitTranslate(state, false);
+      else if (state.tool === 'resize') emitScale(state);
+      else if (state.tool === 'rotate') emitRotate(state);
     });
 
     const raycaster = new THREE.Raycaster();
@@ -306,6 +638,25 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     let downX = 0;
     let downY = 0;
     let pressed = false;
+
+    const findHit = (clientX: number, clientY: number): { index: number; point: THREE.Vector3 } | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      pointer.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const hidden = propsRef.current.hiddenElements;
+      const hits = raycaster.intersectObjects(container.children, true);
+      for (const entry of hits) {
+        const index = entry.object.userData.elementIndex;
+        if (typeof index !== 'number' || hidden.includes(index)) continue;
+        return { index, point: entry.point.clone() };
+      }
+      return null;
+    };
+
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
       pressed = true;
@@ -318,16 +669,27 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       if (event.button !== 0) return;
       if (draggingRef.current || transform.axis) return;
       if (Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      pointer.set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(container.children, true);
-      const hit = hits.find((entry) => typeof entry.object.userData.elementIndex === 'number');
-      propsRef.current.onSelectElement(hit ? (hit.object.userData.elementIndex as number) : -1);
+      const hit = findHit(event.clientX, event.clientY);
+      const current = propsRef.current.selectedElement;
+      if (propsRef.current.tool === 'pivot') {
+        if (!hit) {
+          propsRef.current.onSelectElement(-1);
+          return;
+        }
+        if (hit.index !== current) {
+          propsRef.current.onSelectElement(hit.index);
+          return;
+        }
+        const point = hit.point.clone().multiplyScalar(MODEL_UNITS);
+        const origin: Vec3 = [
+          clamp(Math.round(point.x), 0, MODEL_UNITS),
+          clamp(Math.round(point.y), 0, MODEL_UNITS),
+          clamp(Math.round(point.z), 0, MODEL_UNITS),
+        ];
+        propsRef.current.onPivotSet(hit.index, origin);
+        return;
+      }
+      propsRef.current.onSelectElement(hit ? hit.index : -1);
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
@@ -335,6 +697,9 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     return () => {
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onWindowBlur);
       transform.detach();
       transform.dispose();
       if (builtRef.current) {
@@ -342,6 +707,14 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         builtRef.current.root.removeFromParent();
         builtRef.current = null;
       }
+      marker.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(material)) material.forEach((item) => item.dispose());
+        else material?.dispose();
+      });
+      marker.removeFromParent();
       container.removeFromParent();
       proxy.removeFromParent();
       helper.removeFromParent();
@@ -351,6 +724,8 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       transformRef.current = null;
       containerRef.current = null;
       proxyRef.current = null;
+      pivotMarkerRef.current = null;
+      highlightRef.current = null;
       elementGroupsRef.current = [];
     };
   }, []);
@@ -359,6 +734,11 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
   useEffect(() => {
     clearModelTextureCache();
   }, [props.textureEpoch]);
+
+  // -- tool / selection / visibility -> gizmo --------------------------------
+  useEffect(() => {
+    applySelectionRef.current(props.selectedElement, props.tool);
+  }, [props.selectedElement, props.tool, props.hiddenElements]);
 
   // -- rebuild geometry from state ------------------------------------------
   useEffect(() => {
@@ -391,7 +771,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       builtRef.current = built;
       boundsRef.current.copy(built.bounds);
       elementGroupsRef.current = built.elementGroups;
-      applySelection(propsRef.current.selectedElement, propsRef.current.gizmo);
+      applySelectionRef.current(propsRef.current.selectedElement, propsRef.current.tool);
       if (!framedRef.current) {
         framedRef.current = true;
         frameBox(built.bounds);
@@ -401,25 +781,14 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     return () => {
       buildTokenRef.current += 1;
     };
+    // Selection/tool changes are handled by the effect above; a full rebuild is
+    // only needed for document, texture or explicit rebuild changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.model, props.elements, props.textures, props.selectedElement, props.gizmo, props.textureEpoch, props.rebuildNonce, applySelection, frameBox]);
+  }, [props.model, props.elements, props.textures, props.textureEpoch, props.rebuildNonce, frameBox]);
 
   return (
-    <div className="lh-model-viewport" ref={hostRef}>
-      {renderError && <div className="lh-model-verror">3D 初始化失败：{renderError}（表单仍可编辑）</div>}
-      <div className="lh-model-viewport-hint">
-        {props.gizmo
-          ? '拖动箭头平移选中元素 · 吸附 1/16 · 松手后写入撤销历史'
-          : '点击元素选中 · 左键拖拽旋转视角 · 滚轮缩放'}
-      </div>
-      <div className="lh-model-viewport-actions">
-        <button className="lh-btn sm ghost" onClick={() => resetView()} title="恢复到等轴测视角">
-          重置视角
-        </button>
-        <button className="lh-btn sm ghost" onClick={() => focusSelection()} title="聚焦选中元素">
-          聚焦选中
-        </button>
-      </div>
+    <div className={`lh-model-viewport${props.tool === 'pivot' ? ' is-pivot' : ''}`} ref={hostRef}>
+      {renderError && <div className="lh-model-verror">3D 初始化失败：{renderError}</div>}
     </div>
   );
 });

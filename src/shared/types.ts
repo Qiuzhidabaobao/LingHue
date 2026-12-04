@@ -278,6 +278,43 @@ export interface HotInstallResult {
   message: string;
 }
 
+// ---------------------------------------------------------------------------
+// Launch page (welcome screen): recent projects + persisted preferences
+// ---------------------------------------------------------------------------
+
+/** Presentation mode of the recent-project list (design: 表格 / 缩略图). */
+export type RecentView = 'table' | 'thumbnails';
+
+export interface RecentProjectEntry {
+  /** Project root folder — also the Java resource-pack root. */
+  path: string;
+  /** Display name (`project.json` name). */
+  name: string;
+  lastOpenedAt: ISODate;
+  /** Last used export targets, shown under the project name. */
+  javaVersion: string;
+  bedrockVersion: string;
+  packFormat: number | null;
+  fileCount: number;
+  /** Data URL of a 128×128 `pack.png` thumbnail; null when the pack has no icon. */
+  thumbnail: string | null;
+  /** Recomputed from disk when the list is read; false means the folder is gone. */
+  available: boolean;
+}
+
+export interface HomePreferences {
+  /** Target versions preselected on the launch page and applied to new projects. */
+  defaultJavaVersion: string;
+  defaultBedrockVersion: string;
+  /** Remembered presentation of the recent-project list. */
+  recentView: RecentView;
+}
+
+export interface HomeState {
+  recents: RecentProjectEntry[];
+  preferences: HomePreferences;
+}
+
 export interface ProjectOverlayInfo {
   directory: string;
   minFormat: number | null;
@@ -305,6 +342,17 @@ export interface ProjectSessionInfo {
 }
 
 export type PackSourceKind = 'folder' | 'zip' | 'jar';
+
+/** Extra creation settings gathered by the new-project dialog. */
+export interface CreateProjectOptions {
+  /** Optional pack description (also written into `pack.mcmeta`). */
+  description?: string;
+  /** Initial export targets; default to the launch-page preferences. */
+  javaVersion?: string;
+  bedrockVersion?: string;
+  /** Java `pack_format` range written to `pack.mcmeta` (`supported_formats`). */
+  supportedFormats?: { min: number; max: number } | null;
+}
 
 export interface PackImportRequest {
   sourcePath: string;

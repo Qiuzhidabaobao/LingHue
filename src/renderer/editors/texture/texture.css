@@ -1,104 +1,195 @@
 /* Texture editor (§4.3 / §4.5). Reuses the global lh-* primitives. */
 
+/* The workspace shell paints its own background; the editor keeps the
+   launch-page palette so the rail / canvas / sidebar read as one surface. */
 .lh-tex-editor {
+  --bg-0: #07131d;
+  --bg-1: #07131d;
+  --bg-2: #08161f;
+  --bg-3: #12242e;
+  --bg-hover: #12262f;
+  --border: #243239;
+  --border-strong: #3d494f;
+  --text: #e5e9e8;
+  --text-dim: #bdc0c3;
+  --text-faint: #7b8186;
+  --accent: #7b8f8c;
+  --accent-strong: #6c817e;
+  --accent-soft: rgba(123, 143, 140, 0.16);
+
   width: 100%;
   min-width: 0;
-  background: var(--bg-1);
+  background: var(--bg-0);
+}
+
+/* Vertical tool rail + canvas workspace (design image 1). */
+.lh-tex-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .lh-tex-main {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-/* ---------- toolbar ---------- */
+/* ---------- vertical tool rail ---------- */
 
-.lh-tex-toolbar {
-  flex-shrink: 0;
+.lh-tex-rail {
+  flex: 0 0 46px;
+  width: 46px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 8px;
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--border);
-}
-
-.lh-tex-toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-height: 26px;
-}
-
-.lh-tex-file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 100px;
-  max-width: 380px;
-  font-size: 11.5px;
-  color: var(--text-dim);
-  overflow: hidden;
-}
-
-.lh-tex-file .lh-mono {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lh-tex-dirty-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--border-strong);
-  flex-shrink: 0;
-}
-
-.lh-tex-dirty-dot.on {
-  background: var(--gold);
-  box-shadow: 0 0 6px rgba(226, 180, 85, 0.7);
-}
-
-.lh-tex-group {
-  display: flex;
   align-items: center;
   gap: 3px;
-  padding-right: 6px;
+  padding: 12px 0 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg-0);
   border-right: 1px solid var(--border);
 }
 
-.lh-tex-group:last-of-type {
-  border-right: none;
-  padding-right: 0;
+.lh-tex-rail::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
-.lh-tex-label {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  white-space: nowrap;
+.lh-tex-rail-group {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
 }
 
-.lh-tex-tool {
-  gap: 4px;
+.lh-tex-rail-sep {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 1px;
+  margin: 7px 0;
+  background: var(--border);
 }
 
-.lh-tex-tool-icon {
+.lh-tex-rail-spacer {
+  flex: 1 1 auto;
+  min-height: 8px;
+}
+
+.lh-tex-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #8f9a99;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.lh-tex-rail-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.lh-tex-rail-btn.active {
+  background: rgba(123, 143, 140, 0.2);
+  border-color: rgba(123, 143, 140, 0.45);
+  color: #ffffff;
+}
+
+.lh-tex-rail-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.lh-tex-rail-btn:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.5);
+  outline-offset: -1px;
+}
+
+.lh-tex-rail-save {
+  color: #bdc0c3;
+}
+
+.lh-tex-rail-dirty {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c9a86a;
+  box-shadow: 0 0 5px rgba(201, 168, 106, 0.8);
+}
+
+.lh-tex-rail-brush {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 32px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #8f9a99;
+  cursor: pointer;
+}
+
+.lh-tex-rail-brush:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.lh-tex-rail-brush.active {
+  background: rgba(123, 143, 140, 0.2);
+  border-color: rgba(123, 143, 140, 0.45);
+  color: #ffffff;
+}
+
+.lh-tex-rail-brush-dot {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lh-tex-rail-brush-label {
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.2px;
+}
+
+/* ---------- animation prompt (still texture opened as 动画) ---------- */
+
+.lh-tex-anim-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border);
   font-size: 12px;
-  opacity: 0.9;
 }
 
-.lh-tex-zoom {
-  min-width: 52px;
+.lh-tex-anim-bar-title {
+  color: var(--text-dim);
 }
 
-.lh-tex-select {
-  height: 24px;
-  font-size: 11.5px;
-  padding: 0 4px;
+.lh-tex-anim-bar .lh-hint {
+  margin-left: auto;
 }
 
 .lh-tex-inline-field {
@@ -133,13 +224,13 @@
   min-height: 0;
   overflow: hidden;
   background:
-    radial-gradient(900px 500px at 30% 0%, rgba(108, 192, 125, 0.045), transparent 60%),
+    radial-gradient(900px 520px at 50% 0%, rgba(123, 143, 140, 0.05), transparent 62%),
     var(--bg-0);
   outline: none;
 }
 
 .lh-tex-stage:focus-visible {
-  box-shadow: inset 0 0 0 1px rgba(108, 192, 125, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(123, 143, 140, 0.5);
 }
 
 .lh-tex-canvas {
@@ -153,11 +244,11 @@
 
 .lh-tex-stage-badge {
   position: absolute;
-  left: 10px;
-  top: 8px;
+  left: 12px;
+  bottom: 10px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(15, 17, 21, 0.82);
+  background: rgba(7, 19, 29, 0.85);
   border: 1px solid var(--border);
   font-size: 11px;
   color: var(--text-dim);
@@ -171,7 +262,7 @@
   bottom: 12px;
   width: 136px;
   padding: 6px;
-  background: rgba(21, 24, 33, 0.94);
+  background: rgba(8, 22, 31, 0.95);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow: var(--shadow);
@@ -191,7 +282,7 @@
   height: 122px;
   image-rendering: pixelated;
   border-radius: 4px;
-  background: #0f1115;
+  background: #07131d;
 }
 
 .lh-tex-magnifier span {

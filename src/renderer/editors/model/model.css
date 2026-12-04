@@ -133,7 +133,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: #12151d;
+  background: #07131d;
 }
 
 .lh-model-viewport canvas {
@@ -142,29 +142,8 @@
   height: 100% !important;
 }
 
-.lh-model-viewport-hint {
-  position: absolute;
-  left: 10px;
-  bottom: 8px;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: rgba(15, 17, 21, 0.7);
-  border: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: 10.5px;
-  pointer-events: none;
-  max-width: calc(100% - 24px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.lh-model-viewport-actions {
-  position: absolute;
-  right: 8px;
-  top: 8px;
-  display: flex;
-  gap: 4px;
+.lh-model-viewport.is-pivot canvas {
+  cursor: crosshair;
 }
 
 .lh-model-verror {
@@ -946,4 +925,331 @@
     width: 340px;
     min-width: 260px;
   }
+}
+
+/* ===========================================================================
+   Model workspace (design mock 1): 46px tool rail + 3D canvas
+   =========================================================================== */
+
+.lh-mpanel.lh-mmodel {
+  --bg-0: #07131d;
+  --bg-1: #08161f;
+  --bg-2: #0b1a24;
+  --bg-3: #12242e;
+  --bg-hover: #12262f;
+  --border: #243239;
+  --border-strong: #3d494f;
+  --text: #e5e9e8;
+  --text-dim: #bdc0c3;
+  --text-faint: #7b8186;
+  --accent: #7b8f8c;
+  --accent-strong: #6c817e;
+  --accent-soft: rgba(123, 143, 140, 0.16);
+
+  background: #07131d;
+  color: var(--text);
+}
+
+.lh-mmodel-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: #07131d;
+  user-select: none;
+}
+
+/* ---------- vertical tool rail ---------- */
+
+.lh-mtool-rail {
+  flex: 0 0 46px;
+  width: 46px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0 10px;
+  background: #07131d;
+  border-right: 1px solid #243239;
+  overflow: hidden;
+}
+
+.lh-mtool-btn {
+  position: relative;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #7b8f8c;
+  cursor: pointer;
+}
+
+.lh-mtool-btn:hover:not(:disabled) {
+  color: #e5e9e8;
+  background: rgba(123, 143, 140, 0.14);
+}
+
+.lh-mtool-btn.active {
+  color: #eef2f1;
+  background: rgba(123, 143, 140, 0.2);
+  border-color: #35434a;
+}
+
+.lh-mtool-btn.lh-mtool-toggle.active {
+  color: #e2b455;
+  background: rgba(226, 180, 85, 0.12);
+  border-color: rgba(226, 180, 85, 0.45);
+}
+
+.lh-mtool-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.lh-mtool-btn:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.5);
+  outline-offset: -2px;
+}
+
+.lh-mtool-btn svg {
+  display: block;
+  pointer-events: none;
+}
+
+.lh-mtool-dirty {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e2b455;
+  box-shadow: 0 0 0 2px rgba(7, 19, 29, 0.9);
+}
+
+.lh-mtool-sep {
+  flex: 0 0 1px;
+  width: 22px;
+  height: 1px;
+  margin: 6px 0;
+  background: #243239;
+}
+
+.lh-mtool-spacer {
+  flex: 1 1 auto;
+  min-height: 8px;
+}
+
+/* ---------- canvas ---------- */
+
+.lh-mmodel-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #07131d;
+}
+
+.lh-mmodel-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.lh-mmodel .lh-spinner {
+  border-color: #2c3940;
+  border-top-color: #7b8f8c;
+}
+
+.lh-mmodel-notices {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: calc(100% - 150px);
+  pointer-events: none;
+}
+
+.lh-mmodel-float-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid #243239;
+  border-radius: 4px;
+  background: rgba(8, 22, 31, 0.92);
+  color: #bdc0c3;
+  font-size: 11.5px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+
+.lh-mmodel-float-note.warn {
+  color: #c9a86a;
+  border-color: rgba(201, 168, 106, 0.4);
+}
+
+.lh-mmodel-float-note.error {
+  color: #e2686c;
+  border-color: rgba(226, 104, 108, 0.4);
+}
+
+.lh-mmodel-float-note .lh-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+/* ---------- validation badge (bottom-right) ---------- */
+
+.lh-mmodel-issues {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #e5e9e8;
+  font-size: 13.5px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+}
+
+.lh-mmodel-issues:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lh-mmodel-issues:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.45);
+  outline-offset: 1px;
+}
+
+.lh-mmodel-issues:not(.has-issues) {
+  color: #7b8186;
+}
+
+.lh-mmodel-issues svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+/* ---------- load error ---------- */
+
+.lh-mmodel-loaderror {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  text-align: center;
+}
+
+.lh-mmodel-loaderror-title {
+  font-size: 15px;
+  color: #e5e9e8;
+}
+
+.lh-mmodel-loaderror-text {
+  max-width: 560px;
+  color: #e2686c;
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.lh-mmodel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---------- blockstate prompt ---------- */
+
+.lh-mpanel.lh-mmodel-simple {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.lh-mmodel-blockstate {
+  width: min(560px, 100%);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 26px 28px;
+  border: 1px solid #243239;
+  border-radius: 6px;
+  background: #08161f;
+  color: #bdc0c3;
+}
+
+.lh-mmodel-blockstate-mark {
+  font-size: 26px;
+  line-height: 1;
+  color: #7b8f8c;
+}
+
+.lh-mmodel-blockstate-title {
+  font-size: 16px;
+  color: #e5e9e8;
+}
+
+.lh-mmodel-blockstate-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #bdc0c3;
+}
+
+.lh-mmodel-blockstate-text .lh-mono {
+  color: #e5e9e8;
+  font-size: 11.5px;
+}
+
+.lh-mmodel-blockstate-path {
+  font-size: 11px;
+  color: #7b8186;
+  word-break: break-all;
+}
+
+.lh-mmodel-inline-error {
+  color: #e2686c;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.lh-mmodel-inline-warn {
+  color: #c9a86a;
+  font-size: 11.5px;
+  line-height: 1.5;
 }
