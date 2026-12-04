@@ -27,6 +27,7 @@ import {
   pathExists,
   removeDir,
   resolveWithin,
+  walkDirectories,
   walkFiles,
   writeFileAtomic,
 } from '../utils/fsx';
@@ -100,6 +101,7 @@ export class ProjectStore {
   private rootPathValue: string;
   private configValue: ProjectConfig;
   private index = new Map<string, FileEntry>();
+  private directoriesValue: string[] = [];
   private dirtyFlag = false;
   private packFormatValue = DEFAULT_PACK_FORMAT;
   private packMetaValue: PackMeta = { pack: {} };
@@ -392,9 +394,31 @@ export class ProjectStore {
       assertSafeRelativePath(entry.directory);
     }
     await this.writePackMetaFile(parsePackMeta(meta));
+    await this.ensureOverlayDirectories();
     await this.persistConfig();
     this.touch();
     return this.packMetaValue;
+  }
+
+  /**
+   * Creating an overlay in project settings makes the folder real immediately:
+   * every declared overlay gets the standard `assets/minecraft/...` skeleton so
+   * it appears in the tree and can receive files right away.
+   */
+  private async ensureOverlayDirectories(): Promise<void> {
+    for (const entry of this.packMetaValue.overlays?.entries ?? []) {
+      const directory = assertSafeRelativePath(entry.directory);
+      for (const sub of [
+        'assets/minecraft',
+        'assets/minecraft/textures',
+        'assets/minecraft/models',
+        'assets/minecraft/blockstates',
+        'assets/minecraft/lang',
+      ]) {
+        await ensureDir(resolveWithin(this.rootPathValue, `${directory}/${sub}`));
+      }
+    }
+    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((dir) => !isInternalPath(dir));
   }
 
   private async persistConfig(): Promise<void> {
@@ -421,10 +445,16 @@ export class ProjectStore {
       next.set(rel, { path: rel, size: stat.size, hash: hashBytes(data) });
     }
     this.index = next;
+    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((rel) => !isInternalPath(rel));
   }
 
   listFiles(): FileEntry[] {
     return [...this.index.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** Directories (POSIX relative) including empty overlay/asset folders. */
+  listDirectories(): string[] {
+    return [...this.directoriesValue];
   }
 
   getFileEntry(rel: string): FileEntry | undefined {
@@ -449,7 +479,12 @@ export class ProjectStore {
     await writeFileAtomic(abs, data);
     const entry: FileEntry = { path: safe, size: data.byteLength, hash: hashBytes(data) };
     this.index.set(safe, entry);
-    if (safe === 'pack.mcmeta') await this.loadPackMeta();
+    if (safe === 'pack.mcmeta') {
+      await this.loadPackMeta();
+      // Editing pack.mcmeta directly (JSON form / text editor) follows the same
+      // overlay-directory rule as the project settings dialog.
+      await this.ensureOverlayDirectories();
+    }
     this.touch();
     return entry;
   }
@@ -480,6 +515,20 @@ export class ProjectStore {
     this.index.set(toSafe, entry);
     this.touch();
     return entry;
+  }
+
+  /** Creates an empty project folder (visible even without any files). */
+  async createFolder(rel: string): Promise<void> {
+    const safe = this.assertProjectFile(rel);
+    const abs = resolveWithin(this.rootPathValue, safe);
+    if (await pathExists(abs)) {
+      const stat = await fs.stat(abs);
+      if (!stat.isDirectory()) throw new Error(`同名文件已存在：${safe}`);
+      return;
+    }
+    await ensureDir(abs);
+    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((dir) => !isInternalPath(dir));
+    this.touch();
   }
 
   /** Replaces the whole pack content (used by snapshot restore). */
@@ -631,6 +680,7 @@ export class ProjectStore {
       packMeta: this.packMetaValue,
       config: this.configValue,
       files: this.listFiles(),
+      directories: this.listDirectories(),
       reference: await this.referenceSummary(),
       snapshotCount: (await this.loadSnapshotManifest()).snapshots.length,
       dirty: this.dirtyFlag,

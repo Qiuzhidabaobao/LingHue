@@ -31,8 +31,25 @@ interface TreeNode {
   children: TreeNode[];
 }
 
-function buildTree(files: FileEntry[], bedrockPaths?: Map<string, string>): TreeNode {
+function buildTree(
+  files: FileEntry[],
+  bedrockPaths?: Map<string, string>,
+  directories: string[] = [],
+): TreeNode {
   const root: TreeNode = { name: '', path: '', dir: true, children: [] };
+  const ensureDirNode = (displayPath: string): void => {
+    const segments = displayPath.split('/');
+    let node = root;
+    for (const segment of segments) {
+      const nextPath = node.path ? `${node.path}/${segment}` : segment;
+      let child = node.children.find((c) => c.name === segment && c.dir);
+      if (!child) {
+        child = { name: segment, path: nextPath, dir: true, children: [] };
+        node.children.push(child);
+      }
+      node = child;
+    }
+  };
   for (const file of files) {
     const displayPath = bedrockPaths?.get(file.path) ?? file.path;
     const segments = displayPath.split('/');
@@ -52,6 +69,8 @@ function buildTree(files: FileEntry[], bedrockPaths?: Map<string, string>): Tree
       node = child;
     });
   }
+  // Empty folders only exist in the directory list, not in the file index.
+  for (const directory of directories) ensureDirNode(directory);
   const sortNode = (node: TreeNode): void => {
     node.children.sort((a, b) => {
       if (a.dir !== b.dir) return a.dir ? -1 : 1;
@@ -262,6 +281,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const setActivePath = useProjectStore((s) => s.setActivePath);
   const versions = useProjectStore((s) => s.versions);
   const requestPanel = useUiStore((s) => s.requestPanel);
+  const openEditor = useUiStore((s) => s.openEditor);
 
   const fileView = useUiStore((s) => s.fileView);
   const setFileView = useUiStore((s) => s.setFileView);
@@ -312,7 +332,16 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     });
   }, [info?.files, referenceFiles, isProject, query, filter, progress, bedrockPaths]);
 
-  const tree = useMemo(() => buildTree(visibleFiles, bedrockPaths), [visibleFiles, bedrockPaths]);
+  const projectDirectories = useMemo(
+    () =>
+      isProject && !bedrockPaths && filter === 'all' && !query.trim() ? info?.directories ?? [] : [],
+    [isProject, bedrockPaths, filter, query, info?.directories],
+  );
+
+  const tree = useMemo(
+    () => buildTree(visibleFiles, bedrockPaths, projectDirectories),
+    [visibleFiles, bedrockPaths, projectDirectories],
+  );
 
   // One post-order walk instead of re-counting every subtree for every row.
   const fileCounts = useMemo(() => {
@@ -356,7 +385,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const expandedProject = useRef<string | null>(null);
   const activeExpandKey = useRef<string | null>(null);
   useEffect(() => {
-    if (visibleFiles.length === 0) return;
+    if (visibleFiles.length === 0 && projectDirectories.length === 0) return;
     const projectKey = info?.filePath ?? '';
     if (expandedProject.current !== projectKey) {
       expandedProject.current = projectKey;
@@ -386,7 +415,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     expandedViews.current.set(viewKey, next);
     activeExpandKey.current = viewKey;
     setExpanded(new Set(next));
-  }, [tree, visibleFiles.length, embedded, fileView, info?.filePath]);
+  }, [tree, visibleFiles.length, projectDirectories.length, embedded, fileView, info?.filePath]);
 
   // The embedded tree no longer has a persistent search input: Ctrl+F (outside
   // form fields) reveals it, Escape closes it.
@@ -464,9 +493,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const openPath = (path: string): void => {
     setActivePath(path);
     if (/\.png$/i.test(path)) requestPanel('texture');
-    else if (/\/models\/.+\.json$/i.test(path) || /\/blockstates\/.+\.json$/i.test(path)) {
-      requestPanel('model');
-    }
+    else if (/\/blockstates\/.+\.json$/i.test(path)) openEditor('json');
+    else if (/\/models\/.+\.json$/i.test(path)) requestPanel('model');
+    else if (/\.json$/i.test(path)) openEditor('json');
+    else if (/\.mcmeta$/i.test(path)) openEditor('json');
+    else if (/\.(txt|lang|properties|md|yml|yaml|csv)$/i.test(path)) openEditor('text');
   };
 
   const openFile = (file: FileEntry): void => openPath(file.path);
@@ -684,6 +715,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             onClick: () => changeBedrockView(!bedrockView),
           } satisfies MenuItem,
           { label: '新建文件…', onClick: () => fileMenu.openNew() } satisfies MenuItem,
+          { label: '新建文件夹…', onClick: () => fileMenu.openNewFolder() } satisfies MenuItem,
         ]
       : []),
   ];
@@ -747,6 +779,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             >
               ⋯
             </button>
+            {isProject && (
+              <button type="button" className="lh-tree-mini-btn" title="新建文件夹…" onClick={() => fileMenu.openNewFolder()}>
+                ⊞
+              </button>
+            )}
             {isProject && (
               <button type="button" className="lh-tree-mini-btn" title="新建文件…" onClick={() => fileMenu.openNew()}>
                 ＋
@@ -849,7 +886,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       <div className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}>
         {view === 'gallery' ? (
           renderGallery()
-        ) : visibleFiles.length === 0 ? (
+        ) : visibleFiles.length === 0 && projectDirectories.length === 0 ? (
           <div className="lh-empty-note">
             {!isProject
               ? '尚未导入原版包。\n工具栏 → 原版对照导入后，可在这里按原版目录浏览。'

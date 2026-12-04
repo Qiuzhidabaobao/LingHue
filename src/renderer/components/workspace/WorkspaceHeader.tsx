@@ -131,6 +131,12 @@ export function WorkspaceHeader(): React.ReactElement {
       id: 'project',
       label: '项目',
       rows: [
+        {
+          key: 'project-settings',
+          label: '项目设置（版本兼容 / 导出）…',
+          run: () => setDialog('projectSettings', true),
+        },
+        { divider: true },
         { key: 'snapshot', label: '快照…', shortcut: 'Ctrl+Shift+K', run: () => setDialog('snapshot', true) },
         { key: 'hot', label: '热测试…', run: () => setDialog('hotReload', true) },
         { key: 'export', label: '导出…', shortcut: 'Ctrl+E', run: () => setDialog('export', true) },

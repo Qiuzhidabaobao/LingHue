@@ -27,6 +27,7 @@ export const IPC = {
   projectRenameFile: 'project:rename-file',
   projectUpdateConfig: 'project:update-config',
   projectUpdatePackMeta: 'project:update-packmeta',
+  projectCreateFolder: 'project:create-folder',
   projectSetProgress: 'project:set-progress',
   projectSetProgressBulk: 'project:set-progress-bulk',
 
@@ -41,6 +42,22 @@ export const IPC = {
 
   exportValidate: 'export:validate',
   exportRun: 'export:run',
+  exportBatchRun: 'export:batch-run',
+
+  logsList: 'logs:list',
+  logsRead: 'logs:read',
+  logsClear: 'logs:clear',
+  logsOpenDir: 'logs:open-dir',
+  logsWrite: 'logs:write',
+
+  updateState: 'update:state',
+  updateCheck: 'update:check',
+  updateSetPreferences: 'update:set-preferences',
+  updateSkip: 'update:skip',
+  updateResetSkip: 'update:reset-skip',
+  updateDownload: 'update:download',
+  updateInstall: 'update:install',
+  updateOpenRelease: 'update:open-release',
 
   referenceImport: 'reference:import',
   referenceClear: 'reference:clear',

@@ -1,6 +1,8 @@
 import type {
   AppEvent,
   AppInfo,
+  BatchExportRequest,
+  BatchExportResult,
   CreateProjectOptions,
   DiffResult,
   ExportMode,
@@ -12,6 +14,9 @@ import type {
   HomePreferences,
   HomeState,
   HotInstallResult,
+  LogFileInfo,
+  LogReadResult,
+  LogWriteRequest,
   PackImportRequest,
   PackSourceKind,
   ProgressState,
@@ -21,6 +26,10 @@ import type {
   ReportResult,
   SaveFileOptions,
   SnapshotMeta,
+  UpdateDownloadResult,
+  UpdateInfo,
+  UpdatePreferences,
+  UpdateState,
   VersionData,
   VersionUpdateResult,
 } from '@shared/types';
@@ -61,6 +70,8 @@ export interface LingHueApi {
     updateConfig(patch: Partial<ProjectConfig>): Promise<ProjectConfig>;
     /** Persist an edited pack.mcmeta (multi-version support / overlays / description). */
     updatePackMeta(meta: PackMeta): Promise<ProjectSessionInfo>;
+    /** Creates an empty project folder and returns the refreshed session. */
+    createFolder(path: string): Promise<ProjectSessionInfo>;
     setProgress(path: string, state: ProgressState): Promise<ProgressState>;
     setProgressBulk(entries: Array<{ path: string; state: ProgressState }>): Promise<void>;
   };
@@ -77,6 +88,27 @@ export interface LingHueApi {
   exportPack: {
     validate(targets: ExportTarget[], mode: ExportMode): Promise<ExportValidation>;
     run(request: ExportRequest): Promise<ExportResult>;
+    /** One ZIP per target, all written into the chosen folder. */
+    runBatch(request: BatchExportRequest): Promise<BatchExportResult>;
+  };
+  /** Diagnostics log shown in Settings → Logs. */
+  logs: {
+    list(): Promise<LogFileInfo[]>;
+    read(name: string, maxLines?: number): Promise<LogReadResult>;
+    clear(): Promise<{ removed: number }>;
+    openDir(): Promise<void>;
+    write(request: LogWriteRequest): Promise<void>;
+  };
+  /** GitHub Releases update check / installer download. */
+  update: {
+    state(): Promise<UpdateState>;
+    check(): Promise<UpdateState>;
+    setPreferences(patch: Partial<UpdatePreferences>): Promise<UpdateState>;
+    skip(version: string): Promise<UpdateState>;
+    resetSkip(): Promise<UpdateState>;
+    download(info: UpdateInfo): Promise<UpdateDownloadResult>;
+    install(filePath: string): Promise<boolean>;
+    openRelease(url: string): Promise<void>;
   };
   reference: {
     import(kind: ReferenceSourceKind, sourcePath: string): Promise<ProjectSessionInfo>;

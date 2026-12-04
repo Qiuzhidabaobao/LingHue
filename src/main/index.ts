@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { registerIpc, closeStoreOnQuit, initServices } from './ipc';
+import { registerIpc, closeStoreOnQuit, initServices, runStartupUpdateCheck } from './ipc';
 import { createMainWindow } from './window';
 import { IPC } from '@shared/ipcChannels';
 import type { AppEvent } from '@shared/types';
@@ -95,6 +95,10 @@ function buildMenu(): void {
     {
       label: '帮助',
       submenu: [
+        {
+          label: '检查更新…',
+          click: () => sendMenu('check-update'),
+        },
         {
           label: '关于 灵织绘梦 · 材质工坊',
           click: () => {
@@ -286,6 +290,12 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
       await win.webContents.executeJavaScript(`window.__linghue?.setDialog('export', true); true`, true);
       await new Promise((resolve) => setTimeout(resolve, 2600));
       await shoot('-export');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-modal button')].find((b) => b.textContent.trim() === '多版本批量')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      await shoot('-export-multi');
 
       // File actions: new-file dialog and the tree context menu.
       await win.webContents.executeJavaScript(
@@ -340,21 +350,39 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
       await new Promise((resolve) => setTimeout(resolve, 700));
       await shoot('-appearance');
       await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '关于')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-about');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '更新')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-updates');
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '日志')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await shoot('-logs');
+
+      // Project-scoped settings (version compatibility now lives here).
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('settings', false);
+         window.__linghue?.setDialog('projectSettings', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await win.webContents.executeJavaScript(
         `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '版本兼容')?.click(); true`,
         true,
       );
       await new Promise((resolve) => setTimeout(resolve, 700));
       await shoot('-compat');
       await win.webContents.executeJavaScript(
-        `[...document.querySelectorAll('.lh-tab')].find((tab) => tab.textContent.trim() === '关于')?.click(); true`,
-        true,
-      );
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      await shoot('-about');
-
-      // Colour picker inside the texture palette panel.
-      await win.webContents.executeJavaScript(
-        `window.__linghue?.setDialog('settings', false);
+        `window.__linghue?.setDialog('projectSettings', false);
          window.__linghue?.setActivePath('assets/minecraft/textures/block/demo_block.png');
          window.__linghue?.openPanel('texture');
          true`,
@@ -372,11 +400,139 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
       );
       await new Promise((resolve) => setTimeout(resolve, 800));
       await shoot('-picker');
+
+      // Continuous 3×3 texture view and JSON "new config item" form.
+      await win.webContents.executeJavaScript(
+        `document.body.click();
+         window.__linghue?.setActivePath('assets/minecraft/textures/block/demo_block.png');
+         window.__linghue?.openPanel('texture');
+         document.querySelector('.lh-tex-rail-btn[aria-label="连续贴图视图"]')?.click();
+         true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await shoot('-tile');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setActivePath('assets/minecraft/blockstates/demo_block.json'); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await win.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.lh-json-addkey-btn')][0]?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await shoot('-json-add');
+      await win.webContents.executeJavaScript(
+        `(async () => {
+           await window.api.project.createFolder('smoke_empty_folder/assets/minecraft/textures');
+           await window.__linghue?.store.getState().refresh();
+           return true;
+         })()`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-folders');
+      await win.webContents.executeJavaScript(
+        `document.querySelector('.lh-tree-mini-btn[title="新建文件夹…"]')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await shoot('-newfolder');
+      await win.webContents.executeJavaScript(
+        `document.querySelector('.lh-modal-close')?.click(); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      // pack.mcmeta opens in the JSON form editor.
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setActivePath('pack.mcmeta'); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await shoot('-packmcmeta');
+
+      // Snapshot dialog (rolling single-snapshot baseline) and the update prompt
+      // with synthetic data: both are otherwise unreachable in a smoke run.
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('snapshot', true); true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-snapshot');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.setDialog('snapshot', false);
+         const u = window.__linghue?.update?.getState();
+         u?.handleEvent({ type: 'update:available', info: {
+           available: true,
+           currentVersion: '0.2.0',
+           latestVersion: '0.3.0',
+           releaseUrl: 'https://github.com/Qiuzhidabaobao/LingHue/releases',
+           notes: '## 新增\\n- 多版本批量导出\\n- 设置页日志系统\\n- 启动时检查更新',
+           publishedAt: new Date().toISOString(),
+           asset: { name: 'LingHue-0.3.0-win-x64.exe', url: 'https://example.com/LingHue-0.3.0-win-x64.exe', size: 113324153 },
+           checksumAsset: { name: 'SHA256SUMS.txt', url: 'https://example.com/SHA256SUMS.txt', size: 93 },
+           source: 'github'
+         }});
+         true`,
+        true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-update');
+      const themeProbe = await win.webContents.executeJavaScript(
+        `(() => {
+           try {
+             const u = window.__linghue?.update?.getState();
+             u?.closeDialog();
+             const ui = window.__linghue?.ui?.getState();
+             ui?.setBackground('#f3efe6');
+             ui?.setAccent('#63a8e8');
+             return {
+               open: window.__linghue?.update?.getState().open,
+               background: window.__linghue?.ui?.getState().background,
+               theme: document.documentElement.dataset.theme,
+               cssBg: getComputedStyle(document.documentElement).getPropertyValue('--lh-app-bg'),
+               rowClass: document.querySelector('.lh-tree-row.selected')?.className,
+               rowBg: document.querySelector('.lh-tree-row.selected')
+                 ? getComputedStyle(document.querySelector('.lh-tree-row.selected')).backgroundColor
+                 : null,
+               rowColor: document.querySelector('.lh-tree-row.selected')
+                 ? getComputedStyle(document.querySelector('.lh-tree-row.selected')).color
+                 : null,
+             };
+           } catch (error) {
+             return { error: String(error) };
+           }
+         })()`,
+        true,
+      );
+      console.log('[smoke] theme', JSON.stringify(themeProbe));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await shoot('-light');
+      await win.webContents.executeJavaScript(
+        `window.__linghue?.ui?.getState().setBackground('#07131d');
+         window.__linghue?.ui?.getState().setAccent('#6cc07d');
+         true`,
+        true,
+      );
       return;
     }
 
     await new Promise((resolve) => setTimeout(resolve, 2600));
     await shoot('');
+    await win.webContents.executeJavaScript(
+      `window.__linghue?.ui?.getState().setBackground('#f3efe6');
+       window.__linghue?.ui?.getState().setAccent('#63a8e8'); true`,
+      true,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await shoot('-launch-light');
+    await win.webContents.executeJavaScript(
+      `window.__linghue?.ui?.getState().setBackground('#07131d');
+       window.__linghue?.ui?.getState().setAccent('#6cc07d'); true`,
+      true,
+    );
   } catch (err) {
     console.error('[smoke] capture failed', err);
     process.exitCode = 1;
@@ -419,6 +575,11 @@ if (!gotLock) {
           } satisfies AppEvent);
         }, 350);
       }
+      // Startup update check (silent on failure). Runs after the first paint so
+      // it never delays the launch page.
+      setTimeout(() => {
+        if (!smokeShotPath) void runStartupUpdateCheck();
+      }, 2200);
     });
     if (process.argv.includes('--probe-ui')) void runUiProbe(mainWindow);
     if (smokeShotPath) void captureSmokeShot(mainWindow, path.resolve(smokeShotPath), smokeDemo);

@@ -7,19 +7,19 @@
 --------------------------------------------------------------------------- */
 
 .lh-workspace-sidebar.lh-ws-sidebar {
-  --bg-0: #07131d;
-  --bg-1: #07131d;
-  --bg-2: #08161f;
-  --bg-3: #12242e;
-  --bg-hover: #12262f;
-  --border: #243239;
-  --border-strong: #3d494f;
-  --text: #e5e9e8;
-  --text-dim: #bdc0c3;
-  --text-faint: #7b8186;
-  --accent: #7b8f8c;
-  --accent-strong: #6c817e;
-  --accent-soft: rgba(123, 143, 140, 0.16);
+  --bg-0: var(--lh-app-bg, #07131d);
+  --bg-1: var(--lh-app-bg, #07131d);
+  --bg-2: var(--lh-panel-2, #08161f);
+  --bg-3: var(--lh-panel-3, #12242e);
+  --bg-hover: var(--lh-hover, #12262f);
+  --border: var(--lh-border, #243239);
+  --border-strong: var(--lh-input-border, #3d494f);
+  --text: var(--lh-text, #e5e9e8);
+  --text-dim: var(--lh-text-dim, #bdc0c3);
+  --text-faint: var(--lh-text-weak, #7b8186);
+  --accent: var(--lh-sage, #7b8f8c);
+  --accent-strong: var(--lh-accent-strong, #6c817e);
+  --accent-soft: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
   --gold: #c9a86a;
   --info: #6f9cb8;
 
@@ -57,7 +57,7 @@
   padding: 0 17px;
   border: 0;
   background: transparent;
-  color: #8f9a99;
+  color: var(--lh-text-weak, #8f9a99);
   font-size: 15px;
   line-height: 1;
   letter-spacing: 0.5px;
@@ -66,7 +66,7 @@
 }
 
 .lh-ws-tab:hover {
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
 }
 
 .lh-ws-tab.active {
@@ -82,7 +82,7 @@
   width: 1px;
   height: 20px;
   flex: 0 0 auto;
-  background: #3d494f;
+  background: var(--lh-input-border, #3d494f);
 }
 
 /* ---------- body ---------- */
@@ -247,7 +247,7 @@
   margin-top: -5px;
   border-radius: 1px;
   border: 1px solid #0a151c;
-  background: #e5e9e8;
+  background: var(--lh-text, #e5e9e8);
 }
 
 .lh-ws-rgb-value {
@@ -337,7 +337,7 @@
 }
 
 .lh-ws-swatch:hover {
-  box-shadow: 0 0 0 1px #e5e9e8;
+  box-shadow: 0 0 0 1px var(--lh-text, #e5e9e8);
 }
 
 /* ---------- board: reference texture ---------- */
@@ -630,8 +630,8 @@
   height: 7px;
   background-image: repeating-linear-gradient(
     to right,
-    #3d494f 0,
-    #3d494f 1px,
+    var(--lh-input-border, #3d494f) 0,
+    var(--lh-input-border, #3d494f) 1px,
     transparent 1px,
     transparent 8px
   );
@@ -870,7 +870,7 @@
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  border-bottom: 1px dashed #243239;
+  border-bottom: 1px dashed var(--lh-border, #243239);
   cursor: pointer;
 }
 
@@ -955,12 +955,12 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   cursor: pointer;
 }
 
 .lh-ws-eye.on {
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-ws-eye:hover {
@@ -982,7 +982,7 @@
 .lh-ws-empty-mark {
   font-size: 34px;
   line-height: 1;
-  color: #3d494f;
+  color: var(--lh-input-border, #3d494f);
 }
 
 .lh-ws-empty-title {

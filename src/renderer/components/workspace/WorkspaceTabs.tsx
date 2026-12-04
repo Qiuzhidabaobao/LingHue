@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../../store/uiStore';
@@ -33,6 +33,16 @@ export function WorkspaceTabs(): React.ReactElement {
   const setFileView = useUiStore((s) => s.setFileView);
   const zoom = useTextureEditorStore((s) => s.zoom);
   const requestFit = useTextureEditorStore((s) => s.requestFit);
+  const tabsRef = useRef<HTMLElement | null>(null);
+
+  // Keep the active tab visible when extra editors (preview / queue / diff)
+  // are opened and the tab strip has to scroll horizontally.
+  useEffect(() => {
+    const active = tabsRef.current?.querySelector<HTMLElement>(
+      '.lh-workspace-editor-tab.active, .lh-workspace-extra-tab.active',
+    );
+    active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeEditor, extraEditors]);
 
   const displayPath = info ? info.filePath.replace(/\\/g, '/') : '';
 
@@ -64,7 +74,7 @@ export function WorkspaceTabs(): React.ReactElement {
       </div>
 
       <div className="lh-workspace-tabs-main">
-        <nav className="lh-workspace-editor-tabs" aria-label="编辑器">
+        <nav className="lh-workspace-editor-tabs" aria-label="编辑器" ref={tabsRef}>
           {BASE_TABS.map((tab, index) => (
             <Fragment key={tab.id}>
               {index > 0 && <span className="lh-workspace-tab-sep" aria-hidden="true" />}
@@ -125,9 +135,11 @@ export function WorkspaceTabs(): React.ReactElement {
           </button>
         </div>
 
-        <span className="lh-workspace-tabs-path" title={info?.filePath ?? ''}>
-          {displayPath}
-        </span>
+        {extraEditors.length === 0 && (
+          <span className="lh-workspace-tabs-path" title={info?.filePath ?? ''}>
+            {displayPath}
+          </span>
+        )}
       </div>
     </div>
   );

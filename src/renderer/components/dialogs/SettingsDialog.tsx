@@ -1,18 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Modal } from '../ui/Modal';
-import { ColorPicker } from '../ui/ColorPicker';
-import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../../theme';
-import { api } from '../../api';
-import { useProjectStore } from '../../store/projectStore';
-import { useUiStore } from '../../store/uiStore';
-import {
-  createOverlayEntry,
-  overlayFormatRange,
-  withOverlays,
-  withSupportedFormats,
-  type OverlayEntry,
-  type PackFormatRange,
-} from '@shared/packmeta';
+import type { LogFileInfo, LogReadResult } from '@shared/types';
 import {
   APP_DISPLAY_NAME,
   APP_LICENSE,
@@ -21,44 +8,66 @@ import {
   ISSUES_URL,
   REPO_URL,
 } from '@shared/appMeta';
+import { Modal } from '../ui/Modal';
+import { ColorPicker } from '../ui/ColorPicker';
+import {
+  ACCENT_PRESETS,
+  BACKGROUND_PRESETS,
+  DEFAULT_ACCENT,
+  DEFAULT_BACKGROUND,
+  isLightColor,
+} from '../../theme';
+import { api, errorMessage } from '../../api';
+import { useProjectStore } from '../../store/projectStore';
+import { useUiStore } from '../../store/uiStore';
+import { useUpdateStore } from '../../store/updateStore';
 
-type Tab = 'general' | 'appearance' | 'compat' | 'about';
+type Tab = 'general' | 'appearance' | 'updates' | 'logs' | 'about';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'general', label: '常规' },
   { id: 'appearance', label: '外观' },
-  { id: 'compat', label: '版本兼容' },
+  { id: 'updates', label: '更新' },
+  { id: 'logs', label: '日志' },
   { id: 'about', label: '关于' },
 ];
 
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = size / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
+}
+
+/** Global (software-level) settings. Project settings live in ProjectSettingsDialog. */
 export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const appInfo = useProjectStore((s) => s.appInfo);
   const versions = useProjectStore((s) => s.versions);
-  const updateConfig = useProjectStore((s) => s.updateConfig);
-  const updatePackMeta = useProjectStore((s) => s.updatePackMeta);
   const updateVersions = useProjectStore((s) => s.updateVersions);
   const accent = useUiStore((s) => s.accent);
   const setAccent = useUiStore((s) => s.setAccent);
+  const background = useUiStore((s) => s.background);
+  const setBackground = useUiStore((s) => s.setBackground);
   const notify = useUiStore((s) => s.notify);
   const [tab, setTab] = useState<Tab>('general');
   const [busy, setBusy] = useState(false);
 
-  const settings = info?.config.settings;
-  const update = async (patch: Partial<NonNullable<typeof settings>>): Promise<void> => {
-    if (!info || !settings) return;
-    await updateConfig({ settings: { ...settings, ...patch } });
-  };
-
-  const formatLabel = (format: number): string => {
-    const matches = (versions?.java ?? []).filter((v) => v.packFormat === format);
-    return matches.length > 0 ? `${matches[matches.length - 1]!.id}（${format}）` : `format ${format}`;
-  };
-
   return (
     <Modal
       title="设置"
-      width={720}
+      width={860}
       onClose={onClose}
       footer={
         <button className="lh-btn primary" onClick={onClose}>
@@ -80,37 +89,6 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
 
       {tab === 'general' && (
         <>
-          <div className="lh-section-title" style={{ padding: 0 }}>
-            写入与快照
-          </div>
-          <div className="lh-hint">
-            项目文件实时写入磁盘（所以游戏内 F3+T 能立即生效），无需手动保存；`pack.mcmeta`
-            在切换目标版本时自动同步。
-          </div>
-          <label className="lh-check-row">
-            <input
-              type="checkbox"
-              checked={settings?.autoSnapshotBeforeExport ?? true}
-              onChange={(e) => void update({ autoSnapshotBeforeExport: e.target.checked })}
-            />
-            导出前自动打快照
-          </label>
-
-          <div className="lh-section-title" style={{ padding: 0 }}>
-            默认导出
-          </div>
-          <div className="lh-row">
-            <label style={{ width: 130 }}>导出内容</label>
-            <select
-              className="lh-select"
-              value={settings?.exportMode ?? 'incremental'}
-              onChange={(e) => void update({ exportMode: e.target.value as 'incremental' | 'full' })}
-            >
-              <option value="incremental">增量：只导出标记过/改动过的文件</option>
-              <option value="full">全量：导出项目内全部文件</option>
-            </select>
-          </div>
-
           <div className="lh-section-title" style={{ padding: 0 }}>
             版本数据
           </div>
@@ -134,58 +112,40 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
-            项目
+            项目设置
           </div>
-          <div className="lh-hint" style={{ wordBreak: 'break-all' }}>
-            项目文件夹（材质包根目录）：{info?.filePath ?? '—'}
-            <br />
-            <code>pack.mcmeta</code>：pack_format {info?.packFormat ?? '—'}
-            {info?.supportedFormats
-              ? ` · 支持范围 ${info.supportedFormats.min}–${info.supportedFormats.max}`
-              : ' · 未启用多版本范围'}
-            <br />
-            内部数据：<code>.linghue/</code>（项目配置、快照、原版索引；游戏会忽略）
+          <div className="lh-hint">
+            版本兼容、导出默认值与快照策略在「项目 → 项目设置」中，只对当前项目生效；本页只保留软件级设置。
           </div>
           <div className="lh-row">
             <button
               className="lh-btn ghost sm"
-              onClick={() => info && void api.shell.showItemInFolder(info.filePath)}
-            >
-              在资源管理器中显示
-            </button>
-            <button
-              className="lh-btn ghost sm"
+              disabled={!info}
               onClick={() => {
                 onClose();
-                useUiStore.getState().setDialog('hotReload', true);
+                useUiStore.getState().setDialog('projectSettings', true);
               }}
             >
-              热测试设置…
+              打开项目设置…
             </button>
           </div>
         </>
       )}
 
       {tab === 'appearance' && (
-        <AppearanceSection accent={accent} setAccent={setAccent} />
-      )}
-
-      {tab === 'compat' && (
-        <CompatSection
-          info={info}
-          formatLabel={formatLabel}
-          onApply={async (range, entries) => {
-            if (!info) return;
-            let meta = withSupportedFormats(info.packMeta, range);
-            meta = withOverlays(meta, entries);
-            await updatePackMeta(meta);
-          }}
+        <AppearanceSection
+          accent={accent}
+          setAccent={setAccent}
+          background={background}
+          setBackground={setBackground}
         />
       )}
 
-      {tab === 'about' && (
-        <AboutSection appInfo={appInfo} info={info} notify={notify} />
-      )}
+      {tab === 'updates' && <UpdateSection appVersion={appInfo?.appVersion ?? '—'} />}
+
+      {tab === 'logs' && <LogsSection />}
+
+      {tab === 'about' && <AboutSection appInfo={appInfo} info={info} notify={notify} />}
     </Modal>
   );
 }
@@ -193,16 +153,21 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
 function AppearanceSection({
   accent,
   setAccent,
+  background,
+  setBackground,
 }: {
   accent: string;
   setAccent(value: string): void;
+  background: string;
+  setBackground(value: string): void;
 }): React.ReactElement {
+  const light = isLightColor(background);
   return (
     <>
       <div className="lh-section-title" style={{ padding: 0 }}>
         软件色调
       </div>
-      <div className="lh-hint">默认是原来的翡翠绿；选择只影响界面强调色，不改项目内容。</div>
+      <div className="lh-hint">影响按钮、标题栏、强调文字等；目前所有页面都会跟随该颜色。</div>
       <div className="lh-chip-row">
         {ACCENT_PRESETS.map((preset) => (
           <span
@@ -232,221 +197,301 @@ function AppearanceSection({
       <div style={{ marginTop: 10 }}>
         <ColorPicker value={accent} onChange={(hex) => setAccent(hex)} />
       </div>
+
+      <div className="lh-section-title" style={{ padding: 0 }}>
+        背景色
+      </div>
+      <div className="lh-hint">
+        可自定义整个界面的背景；文字会自动切换为深色或浅色以保证可读性。当前为
+        {light ? '浅色背景（深色文字）' : '深色背景（浅色文字）'}。
+      </div>
+      <div className="lh-chip-row">
+        {BACKGROUND_PRESETS.map((preset) => (
+          <span
+            key={preset.value}
+            className={`lh-chip ${background.toLowerCase() === preset.value.toLowerCase() ? 'active' : ''}`}
+            onClick={() => setBackground(preset.value)}
+            title={preset.value}
+          >
+            <span
+              style={{
+                display: 'inline-block',
+                width: 10,
+                height: 10,
+                borderRadius: 3,
+                background: preset.value,
+                border: '1px solid rgba(127,127,127,0.5)',
+                marginRight: 5,
+                verticalAlign: 'middle',
+              }}
+            />
+            {preset.label}
+          </span>
+        ))}
+        <span className="lh-chip" onClick={() => setBackground(DEFAULT_BACKGROUND)}>
+          恢复默认
+        </span>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <ColorPicker value={background} onChange={(hex) => setBackground(hex)} />
+      </div>
     </>
   );
 }
 
-function CompatSection({
-  info,
-  formatLabel,
-  onApply,
-}: {
-  info: ReturnType<typeof useProjectStore.getState>['info'];
-  formatLabel(format: number): string;
-  onApply(range: PackFormatRange | null, entries: OverlayEntry[]): Promise<void>;
-}): React.ReactElement {
-  const [enabled, setEnabled] = useState(Boolean(info?.supportedFormats));
-  const [minFormat, setMinFormat] = useState(info?.supportedFormats?.min ?? info?.packFormat ?? 46);
-  const [maxFormat, setMaxFormat] = useState(info?.supportedFormats?.max ?? info?.packFormat ?? 46);
-  const [entries, setEntries] = useState<OverlayEntry[]>(
-    () => info?.packMeta?.overlays?.entries?.map((entry) => ({ ...entry })) ?? [],
-  );
-  const [busy, setBusy] = useState(false);
-  const [newDir, setNewDir] = useState('');
-  const [newMin, setNewMin] = useState(info?.packFormat ?? 46);
-  const [newMax, setNewMax] = useState(1024);
-
-  // Reset when switching project.
-  useEffect(() => {
-    setEnabled(Boolean(info?.supportedFormats));
-    setMinFormat(info?.supportedFormats?.min ?? info?.packFormat ?? 46);
-    setMaxFormat(info?.supportedFormats?.max ?? info?.packFormat ?? 46);
-    setEntries(info?.packMeta?.overlays?.entries?.map((entry) => ({ ...entry })) ?? []);
-  }, [info?.filePath]);
-
-  const overlayDirs = useMemo(() => {
-    const set = new Set((info?.files ?? []).map((file) => file.path.split('/')[0]!));
-    return [...set].sort();
-  }, [info?.files]);
-
-  // Version-looking top-level folders (e.g. `1.20.2`) that are not declared yet.
-  const detectedDirs = useMemo(() => {
-    const declared = new Set(entries.map((entry) => entry.directory));
-    return overlayDirs.filter((dir) => /^\d+\.\d+(\.\d+)?$/.test(dir) && !declared.has(dir));
-  }, [overlayDirs, entries]);
-
-  const updateEntryRange = (index: number, min: number, max: number): void => {
-    setEntries((current) =>
-      current.map((entry, i) =>
-        i === index ? { ...entry, formats: [min, max], min_format: min, max_format: max } : entry,
-      ),
-    );
-  };
-
-  const apply = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await onApply(enabled ? { min: minFormat, max: maxFormat } : null, entries);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const missingDirs = entries
-    .map((entry) => entry.directory)
-    .filter((dir) => dir && !overlayDirs.includes(dir));
+function UpdateSection({ appVersion }: { appVersion: string }): React.ReactElement {
+  const info = useUpdateStore((s) => s.info);
+  const preferences = useUpdateStore((s) => s.preferences);
+  const lastCheckedAt = useUpdateStore((s) => s.lastCheckedAt);
+  const checking = useUpdateStore((s) => s.checking);
+  const check = useUpdateStore((s) => s.check);
+  const setAutoCheck = useUpdateStore((s) => s.setAutoCheck);
+  const resetSkip = useUpdateStore((s) => s.resetSkip);
+  const openDialog = useUpdateStore((s) => s.openDialog);
+  const openRelease = useUpdateStore((s) => s.openRelease);
 
   return (
     <>
       <div className="lh-hint">
-        Minecraft 1.20.2+ 原生多版本方案：<code>supported_formats</code> 声明整包支持的
-        pack_format 范围；<code>overlays.entries</code> 让不同版本读取各自子目录里的
-        <code>assets/</code>（例如 <code>1.21.2/assets/…</code>）。游戏运行时会自动选择匹配的
-        overlay，一个包即可同时兼容多个版本。
+        软件启动时会自动向 GitHub Releases 查询是否有新版安装包；发现新版本时会弹窗提示，可立即更新或暂不更新。
+        检查与下载都在主进程完成，失败会静默写进日志。
       </div>
 
       <label className="lh-check-row">
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        启用 <code>supported_formats</code> 多版本范围
+        <input
+          type="checkbox"
+          checked={preferences.autoCheck}
+          onChange={(e) => void setAutoCheck(e.target.checked)}
+        />
+        启动时自动检查更新
       </label>
-      {enabled && (
-        <div className="lh-row">
-          <label style={{ width: 70 }}>最小</label>
-          <input
-            type="number"
-            min={1}
-            value={minFormat}
-            style={{ width: 90 }}
-            onChange={(e) => setMinFormat(Number(e.target.value) || 1)}
-          />
-          <span className="lh-hint">{formatLabel(minFormat)}</span>
-          <label style={{ width: 70, marginLeft: 12 }}>最大</label>
-          <input
-            type="number"
-            min={1}
-            value={maxFormat}
-            style={{ width: 90 }}
-            onChange={(e) => setMaxFormat(Number(e.target.value) || 1)}
-          />
-          <span className="lh-hint">{formatLabel(maxFormat)}</span>
+
+      <div className="lh-dialog-note">
+        <div className="lh-update-versions">
+          <span className="current">当前 v{appVersion}</span>
+          <span className="lh-update-arrow">→</span>
+          <span className="latest">{info ? `v${info.latestVersion}` : '尚未检查'}</span>
+        </div>
+        <div className="lh-hint" style={{ marginTop: 6 }}>
+          {info?.available
+            ? `发现新版本 v${info.latestVersion}${info.publishedAt ? ` · 发布于 ${formatTime(info.publishedAt)}` : ''}`
+            : info
+              ? '当前已是最新版本。'
+              : '还没有检查结果。可以点击下方的「立即检查」。'}
+          <br />
+          上次检查：{formatTime(lastCheckedAt)}
+          {preferences.skippedVersion ? ` · 已跳过 v${preferences.skippedVersion}` : ''}
+        </div>
+      </div>
+
+      <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button className="lh-btn primary" disabled={checking} onClick={() => void check(true)}>
+          {checking ? '检查中…' : '立即检查'}
+        </button>
+        {info?.available && (
+          <button className="lh-btn ghost" onClick={() => openDialog()}>
+            查看更新
+          </button>
+        )}
+        <button className="lh-btn ghost" onClick={() => void openRelease()}>
+          打开发布页面
+        </button>
+        {preferences.skippedVersion && (
+          <button className="lh-btn ghost" onClick={() => void resetSkip()}>
+            恢复 v{preferences.skippedVersion} 的提醒
+          </button>
+        )}
+      </div>
+
+      {info?.asset && (
+        <div className="lh-hint">
+          安装包资产：<code>{info.asset.name}</code>
+          {info.asset.size > 0 ? ` · ${formatBytes(info.asset.size)}` : ''}
+          {info.checksumAsset ? ' · 提供 SHA256SUMS 校验' : ''}
         </div>
       )}
-      <div className="lh-hint">
-        当前 <code>pack_format</code> = {info?.packFormat ?? '—'}（热测试用的主格式；导出到旧版本时请把范围相应放宽）。
-      </div>
 
       <div className="lh-section-title" style={{ padding: 0 }}>
-        版本覆盖目录（overlays）
+        更新方式
       </div>
-      {entries.length === 0 && (
-        <div className="lh-hint">还没有 overlay。常见的做法是为不同版本各建一个 <code>1.21.2/</code> 这样的目录。</div>
-      )}
-      {entries.map((entry, index) => {
-        const range = overlayFormatRange(entry);
-        return (
-          <div className="lh-row" key={`${entry.directory}-${index}`} style={{ gap: 6 }}>
+      <div className="lh-hint">
+        「立即更新」会把安装包下载到用户数据目录，校验 SHA-256 后启动 NSIS 安装程序并退出当前版本。
+        如果只想稍后处理，关闭弹窗即可；选择「跳过此版本」则下次启动不再提示该版本。
+      </div>
+    </>
+  );
+}
+
+function LogsSection(): React.ReactElement {
+  const appInfo = useProjectStore((s) => s.appInfo);
+  const notify = useUiStore((s) => s.notify);
+  const [files, setFiles] = useState<LogFileInfo[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [content, setContent] = useState<LogReadResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [query, setQuery] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+
+  const refreshList = async (quiet = false): Promise<void> => {
+    try {
+      const list = await api.logs.list();
+      setFiles(list);
+      setSelected((current) => {
+        if (current && list.some((file) => file.name === current)) return current;
+        return list[0]?.name ?? null;
+      });
+      if (!quiet) setError(null);
+    } catch (err) {
+      if (!quiet) setError(errorMessage(err));
+    }
+  };
+
+  const loadFile = async (name: string, quiet = false): Promise<void> => {
+    if (!quiet) setLoading(true);
+    try {
+      setContent(await api.logs.read(name, 1500));
+      if (!quiet) setError(null);
+    } catch (err) {
+      if (!quiet) setError(errorMessage(err));
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshList();
+  }, []);
+
+  useEffect(() => {
+    if (selected) void loadFile(selected);
+  }, [selected]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void refreshList(true);
+      if (selected) void loadFile(selected, true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, selected]);
+
+  const lines = useMemo(() => {
+    const all = (content?.content ?? '').split('\n');
+    return all.filter((line) => {
+      if (issuesOnly && !/\[(ERR|WRN)\]/.test(line)) return false;
+      if (query.trim() && !line.toLowerCase().includes(query.trim().toLowerCase())) return false;
+      return true;
+    });
+  }, [content, issuesOnly, query]);
+
+  const clearLogs = async (): Promise<void> => {
+    const confirmed =
+      typeof window.confirm === 'function' ? window.confirm('清空全部日志文件？该操作不可恢复。') : true;
+    if (!confirmed) return;
+    try {
+      const result = await api.logs.clear();
+      setContent(null);
+      await refreshList();
+      notify('success', '日志已清空', `删除 ${result.removed} 个文件`);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  return (
+    <>
+      <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="lh-hint" style={{ flex: 1, minWidth: 240, wordBreak: 'break-all' }}>
+          日志目录：<code>{appInfo?.logsPath ?? '—'}</code>
+          <br />
+          主进程 / 渲染进程的 warn、error 与关键操作都会记录；按天分文件，保留 14 天。
+        </div>
+        <button className="lh-btn ghost sm" onClick={() => void api.logs.openDir()}>
+          打开文件夹
+        </button>
+        <button className="lh-btn ghost sm" onClick={() => void refreshList()}>
+          刷新
+        </button>
+        <button className="lh-btn danger sm" onClick={() => void clearLogs()}>
+          清空日志
+        </button>
+      </div>
+
+      <div className="lh-log-layout">
+        <div className="lh-log-files">
+          {files.length === 0 && <div className="lh-empty-note">还没有日志文件。</div>}
+          {files.map((file) => (
+            <button
+              key={file.name}
+              className={`lh-log-file${selected === file.name ? ' active' : ''}`}
+              onClick={() => setSelected(file.name)}
+            >
+              <span className="lh-log-file-name">{file.name}</span>
+              <span className="lh-log-file-meta">
+                {formatBytes(file.size)} · {formatTime(file.modifiedAt)}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="lh-log-view">
+          <div className="lh-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <label className="lh-check-row">
+              <input type="checkbox" checked={issuesOnly} onChange={(e) => setIssuesOnly(e.target.checked)} />
+              只看警告 / 错误
+            </label>
+            <label className="lh-check-row">
+              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
+              自动刷新
+            </label>
             <input
-              className="lh-mono"
-              style={{ width: 150 }}
-              value={entry.directory}
-              placeholder="1.21.2"
-              onChange={(e) =>
-                setEntries((current) =>
-                  current.map((item, i) => (i === index ? { ...item, directory: e.target.value } : item)),
-                )
-              }
-            />
-            <input
-              type="number"
-              min={1}
-              style={{ width: 80 }}
-              value={range?.min ?? ''}
-              onChange={(e) => updateEntryRange(index, Number(e.target.value) || 1, range?.max ?? 1024)}
-            />
-            <span className="lh-hint">–</span>
-            <input
-              type="number"
-              min={1}
-              style={{ width: 90 }}
-              value={range?.max ?? ''}
-              onChange={(e) => updateEntryRange(index, range?.min ?? 1, Number(e.target.value) || 1024)}
+              className="lh-grow"
+              style={{ height: 28, minWidth: 140 }}
+              placeholder="搜索日志…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
             />
             <button
-              className="lh-btn sm danger"
-              onClick={() => setEntries((current) => current.filter((_, i) => i !== index))}
+              className="lh-btn ghost sm"
+              disabled={!content}
+              onClick={() => {
+                if (!content) return;
+                void navigator.clipboard.writeText(lines.join('\n'));
+                notify('info', '日志已复制', `${lines.length} 行`);
+              }}
             >
-              移除
+              复制
+            </button>
+            <button className="lh-btn ghost sm" disabled={!selected || loading} onClick={() => selected && void loadFile(selected)}>
+              {loading ? '读取中…' : '重新读取'}
             </button>
           </div>
-        );
-      })}
-      <div className="lh-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <input
-          className="lh-mono"
-          style={{ width: 150 }}
-          placeholder="目录名，如 1.21.2"
-          value={newDir}
-          onChange={(e) => setNewDir(e.target.value)}
-        />
-        <input
-          type="number"
-          min={1}
-          style={{ width: 80 }}
-          value={newMin}
-          onChange={(e) => setNewMin(Number(e.target.value) || 1)}
-        />
-        <span className="lh-hint">–</span>
-        <input
-          type="number"
-          min={1}
-          style={{ width: 90 }}
-          value={newMax}
-          onChange={(e) => setNewMax(Number(e.target.value) || 1024)}
-        />
-        <button
-          className="lh-btn sm ghost"
-          disabled={!newDir.trim()}
-          onClick={() => {
-            setEntries((current) => [...current, createOverlayEntry(newDir.trim(), { min: newMin, max: newMax })]);
-            setNewDir('');
-          }}
-        >
-          添加 overlay
-        </button>
-      </div>
-      {missingDirs.length > 0 && (
-        <div className="lh-hint" style={{ color: 'var(--gold)' }}>
-          以下 overlay 目录在项目里还不存在：{missingDirs.join('、')} —— 用文件树的「新建文件」创建
-          <code>目录/assets/…</code> 后即可生效。
-        </div>
-      )}
-      {detectedDirs.length > 0 && (
-        <div className="lh-field">
-          <span>检测到未登记的版本目录</span>
-          <div className="lh-chip-row">
-            {detectedDirs.map((dir) => (
-              <span
-                key={dir}
-                className="lh-chip"
-                title="把该目录添加为版本 overlay（范围默认 1–1024，可再调整）"
-                onClick={() =>
-                  setEntries((current) => [...current, createOverlayEntry(dir, { min: 1, max: 1024 })])
-                }
-              >
-                + {dir}
-              </span>
-            ))}
-          </div>
-          <span className="lh-hint">
-            这些目录里有资源但不在 pack.mcmeta 的 overlays 中；Minecraft 不会读取它们。
-          </span>
-        </div>
-      )}
 
-      <div className="lh-row" style={{ justifyContent: 'flex-end' }}>
-        <button className="lh-btn primary" disabled={busy} onClick={() => void apply()}>
-          {busy ? '写入中…' : '写入 pack.mcmeta'}
-        </button>
+          {error && <div className="lh-inline-error">{error}</div>}
+          {content?.truncated && (
+            <div className="lh-hint">
+              仅显示最新 1500 行（文件共 {content.totalLines} 行）；完整内容请打开日志文件夹。
+            </div>
+          )}
+          <div className="lh-log-content">
+            {lines.length > 0 ? (
+              lines.map((line, index) => (
+                <div
+                  key={index}
+                  className={
+                    /\[ERR\]/.test(line) ? 'lh-log-line-error' : /\[WRN\]/.test(line) ? 'lh-log-line-warn' : undefined
+                  }
+                >
+                  {line || ' '}
+                </div>
+              ))
+            ) : (
+              <span className="lh-hint">{content ? '没有匹配的日志行。' : '选择左侧日志文件查看内容。'}</span>
+            )}
+          </div>
+        </div>
       </div>
     </>
   );
@@ -520,7 +565,7 @@ function AboutSection({
           </tr>
           <tr>
             <td>Chromium</td>
-            <td className="mono">{appInfo?.chromius ?? '—'}</td>
+            <td className="mono">{appInfo?.chromium ?? '—'}</td>
           </tr>
           <tr>
             <td>Node.js</td>

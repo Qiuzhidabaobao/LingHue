@@ -235,6 +235,29 @@ export interface ExportRequest {
   force?: boolean;
 }
 
+/** One-click export of several game versions into the same folder. */
+export interface BatchExportRequest {
+  targets: ExportTarget[];
+  mode: ExportMode;
+  /** Folder receiving one `<name>-<edition>-<version>.zip` per target. */
+  outputDir: string;
+  /** Export even when validation reports errors. */
+  force?: boolean;
+  /** File-name prefix, defaults to the project name. */
+  namePrefix?: string;
+}
+
+export interface BatchExportFailure {
+  target: ExportTarget;
+  message: string;
+}
+
+export interface BatchExportResult {
+  results: ExportResult[];
+  failures: BatchExportFailure[];
+  outputDir: string;
+}
+
 export interface ExportFileReport {
   path: string;
   sourcePath: string;
@@ -260,7 +283,7 @@ export interface ExportResult {
 export interface AppInfo {
   appVersion: string;
   electron: string;
-  chromius: string;
+  chromium: string;
   node: string;
   platform: string;
   userDataPath: string;
@@ -269,6 +292,8 @@ export interface AppInfo {
   documentsPath: string;
   /** Detected `resourcepacks` folder, used for one-click hot-reload install. */
   minecraftResourcePacksDir: string | null;
+  /** Folder holding per-day diagnostic log files. */
+  logsPath: string;
 }
 
 export interface HotInstallResult {
@@ -336,6 +361,8 @@ export interface ProjectSessionInfo {
   packMeta: PackMeta;
   config: ProjectConfig;
   files: FileEntry[];
+  /** All project directories (POSIX relative), including empty overlay folders. */
+  directories: string[];
   reference: ReferenceSummary | null;
   snapshotCount: number;
   dirty: boolean;
@@ -371,7 +398,8 @@ export type MenuCommand =
   | 'close-project'
   | 'snapshot'
   | 'export'
-  | 'hot-reload';
+  | 'hot-reload'
+  | 'check-update';
 
 export type AppEvent =
   | { type: 'menu'; command: MenuCommand; filePath?: string }
@@ -380,7 +408,15 @@ export type AppEvent =
   | { type: 'project:save-failed'; message: string }
   | { type: 'export:progress'; target: ExportTarget; done: number; total: number; message: string }
   | { type: 'reference:progress'; done: number; total: number; message: string }
-  | { type: 'versions:updated'; source: string };
+  | { type: 'reference:auto-start'; version: string; sourcePath: string }
+  | { type: 'reference:auto-progress'; received: number; total: number; message: string }
+  | { type: 'reference:auto-done'; fileCount: number; version: string }
+  | { type: 'reference:auto-error'; message: string }
+  | { type: 'versions:updated'; source: string }
+  | { type: 'update:available'; info: UpdateInfo }
+  | { type: 'update:progress'; progress: UpdateDownloadProgress }
+  | { type: 'update:downloaded'; result: UpdateDownloadResult }
+  | { type: 'update:error'; message: string };
 
 export interface DialogFileFilter {
   name: string;
@@ -396,4 +432,86 @@ export interface SaveFileOptions {
 export interface ReportResult {
   outputPath: string | null;
   written: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics log (§ Settings → Logs)
+// ---------------------------------------------------------------------------
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface LogFileInfo {
+  /** File name, e.g. `linghue-2026-12-04.log`. */
+  name: string;
+  size: number;
+  modifiedAt: ISODate;
+}
+
+export interface LogReadResult {
+  name: string;
+  content: string;
+  totalLines: number;
+  /** True when only the newest `maxLines` lines were returned. */
+  truncated: boolean;
+}
+
+export interface LogWriteRequest {
+  level: LogLevel;
+  scope: string;
+  message: string;
+  detail?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Application updates (GitHub Releases)
+// ---------------------------------------------------------------------------
+
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  size: number;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  notes: string;
+  publishedAt: ISODate;
+  /** Windows installer asset; null when the release has no `.exe`. */
+  asset: UpdateAsset | null;
+  /** Optional `SHA256SUMS.txt` next to the installer. */
+  checksumAsset: UpdateAsset | null;
+  source: 'github' | 'cache';
+}
+
+export interface UpdatePreferences {
+  /** Check GitHub Releases automatically on every launch. */
+  autoCheck: boolean;
+  /** Version the user explicitly asked to skip. */
+  skippedVersion: string | null;
+}
+
+export interface UpdateState {
+  info: UpdateInfo | null;
+  preferences: UpdatePreferences;
+  lastCheckedAt: ISODate | null;
+}
+
+export interface UpdateDownloadResult {
+  filePath: string;
+  version: string;
+  bytes: number;
+  /** SHA-256 of the downloaded installer (hex). */
+  sha256: string;
+  /** True when `SHA256SUMS.txt` was available and matched. */
+  checksumVerified: boolean;
+}
+
+export interface UpdateDownloadProgress {
+  version: string;
+  received: number;
+  total: number;
+  message: string;
 }

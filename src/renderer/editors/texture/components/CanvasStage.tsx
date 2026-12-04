@@ -17,6 +17,10 @@ interface StageLayout {
   frameY: number;
   frameHeight: number;
   docWidth: number;
+  /** 3×3 continuous preview; only the centre tile is interactive. */
+  tile: boolean;
+  tileW: number;
+  tileH: number;
 }
 
 interface Geometry {
@@ -73,10 +77,12 @@ function geometryFor(
   mode: string,
   scale: number,
   frameIndex: number,
+  tilePreview = false,
 ): Geometry {
-  const mainW = Math.max(1, doc.width * scale);
-  const mainH = Math.max(1, doc.frameHeight * scale);
-  const side = mode === 'side-by-side' && Boolean(reference);
+  const factor = tilePreview ? 3 : 1;
+  const mainW = Math.max(1, doc.width * scale * factor);
+  const mainH = Math.max(1, doc.frameHeight * scale * factor);
+  const side = !tilePreview && mode === 'side-by-side' && Boolean(reference);
   const source = reference ? referenceSource(doc, reference, frameIndex) : null;
   const refW = source ? source.w * scale : 0;
   const refH = source ? source.h * scale : 0;
@@ -106,6 +112,7 @@ export function CanvasStage(): React.ReactElement {
   const zoom = useTextureEditorStore((s) => s.zoom);
   const pan = useTextureEditorStore((s) => s.pan);
   const grid = useTextureEditorStore((s) => s.grid);
+  const tilePreview = useTextureEditorStore((s) => s.tilePreview);
   const symmetry = useTextureEditorStore((s) => s.symmetry);
   const tool = useUiStore((s) => s.activeTool);
   // Referenced only so React re-renders when view / pixels / structure change.
@@ -116,6 +123,7 @@ export function CanvasStage(): React.ReactElement {
   void zoom;
   void pan;
   void grid;
+  void tilePreview;
   void symmetry;
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -158,7 +166,7 @@ export function CanvasStage(): React.ReactElement {
     const state = useTextureEditorStore.getState();
     const current = state.doc;
     if (!current) return;
-    const geometry = geometryFor(current, state.reference, state.compareMode, 1, current.frameIndex);
+    const geometry = geometryFor(current, state.reference, state.compareMode, 1, current.frameIndex, state.tilePreview);
     const gap = geometry.side ? FRAME_GAP : 0;
     const imageWidth = Math.max(1, geometry.totalW - gap);
     const scaleW = (stage.w - 36 - gap) / imageWidth;
@@ -176,6 +184,7 @@ export function CanvasStage(): React.ReactElement {
     doc?.frameHeight,
     reference,
     compareMode,
+    tilePreview,
   ]);
 
   useEffect(() => {
@@ -194,7 +203,7 @@ export function CanvasStage(): React.ReactElement {
       if (Math.abs(nextScale - oldScale) < 1e-4) return;
       const localX = (event.clientX - rect.left - layout.originX) / oldScale;
       const localY = (event.clientY - rect.top - layout.originY) / oldScale;
-      const geometry = geometryFor(current, state.reference, state.compareMode, nextScale, current.frameIndex);
+      const geometry = geometryFor(current, state.reference, state.compareMode, nextScale, current.frameIndex, state.tilePreview);
       const panX = event.clientX - rect.left - localX * nextScale - (rect.width - geometry.totalW) / 2;
       const panY = event.clientY - rect.top - localY * nextScale - (rect.height - geometry.totalH) / 2;
       state.setZoom(nextScale);
@@ -229,8 +238,10 @@ export function CanvasStage(): React.ReactElement {
       const layout = layoutRef.current;
       if (!canvas || !layout) return null;
       const rect = canvas.getBoundingClientRect();
-      const localX = Math.floor((event.clientX - rect.left - layout.originX) / layout.scale);
-      const localY = Math.floor((event.clientY - rect.top - layout.originY) / layout.scale);
+      const offsetX = layout.tile ? layout.tileW : 0;
+      const offsetY = layout.tile ? layout.tileH : 0;
+      const localX = Math.floor((event.clientX - rect.left - layout.originX - offsetX) / layout.scale);
+      const localY = Math.floor((event.clientY - rect.top - layout.originY - offsetY) / layout.scale);
       const inside = localX >= 0 && localY >= 0 && localX < layout.docWidth && localY < layout.frameHeight;
       if (!inside) {
         cursorRef.current = { x: 0, y: 0, inside: false };
@@ -489,11 +500,22 @@ export function CanvasStage(): React.ReactElement {
     }
     redrawComposite(current);
 
-    const geometry = geometryFor(current, state.reference, state.compareMode, state.zoom, current.frameIndex);
+    const geometry = geometryFor(
+      current,
+      state.reference,
+      state.compareMode,
+      state.zoom,
+      current.frameIndex,
+      state.tilePreview,
+    );
     const originX = Math.round((view.w - geometry.totalW) / 2 + state.pan.x);
     const originY = Math.round((view.h - geometry.totalH) / 2 + state.pan.y);
     const frameY = current.frameIndex * current.frameHeight;
     const scale = geometry.scale;
+    const tileW = Math.max(1, current.width * scale);
+    const tileH = Math.max(1, current.frameHeight * scale);
+    const editX = state.tilePreview ? originX + tileW : originX;
+    const editY = state.tilePreview ? originY + tileH : originY;
     layoutRef.current = {
       originX,
       originY,
@@ -503,6 +525,9 @@ export function CanvasStage(): React.ReactElement {
       frameY,
       frameHeight: current.frameHeight,
       docWidth: current.width,
+      tile: state.tilePreview,
+      tileW,
+      tileH,
     };
 
     if (!checkerRef.current) {
@@ -520,7 +545,8 @@ export function CanvasStage(): React.ReactElement {
       }
     }
 
-    // Current texture (current animation frame).
+    // Current texture (current animation frame). In continuous mode the image
+    // is repeated 3×3; only the centre cell is mapped to editing coordinates.
     ctx.save();
     ctx.beginPath();
     ctx.rect(originX, originY, geometry.mainW, geometry.mainH);
@@ -530,21 +556,40 @@ export function CanvasStage(): React.ReactElement {
       ctx.fillRect(originX, originY, geometry.mainW, geometry.mainH);
     }
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(
-      current.composite,
-      0,
-      frameY,
-      current.width,
-      current.frameHeight,
-      originX,
-      originY,
-      geometry.mainW,
-      geometry.mainH,
-    );
+    if (state.tilePreview) {
+      for (let row = 0; row < 3; row++) {
+        for (let column = 0; column < 3; column++) {
+          ctx.drawImage(
+            current.composite,
+            0,
+            frameY,
+            current.width,
+            current.frameHeight,
+            originX + column * tileW,
+            originY + row * tileH,
+            tileW,
+            tileH,
+          );
+        }
+      }
+    } else {
+      ctx.drawImage(
+        current.composite,
+        0,
+        frameY,
+        current.width,
+        current.frameHeight,
+        originX,
+        originY,
+        geometry.mainW,
+        geometry.mainH,
+      );
+    }
     ctx.restore();
 
-    // Reference texture (§4.5).
-    if (state.reference && geometry.refSource) {
+    // Reference texture (§4.5); disabled in continuous mode so the repeated
+    // pattern remains easy to read.
+    if (!state.tilePreview && state.reference && geometry.refSource) {
       const source = geometry.refSource;
       const refCanvas = getReferenceCanvas(state.reference);
       if (state.compareMode === 'side-by-side') {
@@ -618,39 +663,39 @@ export function CanvasStage(): React.ReactElement {
 
     // Pixel grid.
     if (state.grid && scale >= 4) {
-      const firstX = Math.max(0, Math.floor((0 - originX) / scale));
-      const lastX = Math.min(current.width, Math.ceil((view.w - originX) / scale));
-      const firstY = Math.max(0, Math.floor((0 - originY) / scale));
-      const lastY = Math.min(current.frameHeight, Math.ceil((view.h - originY) / scale));
+      const firstX = Math.max(0, Math.floor((0 - editX) / scale));
+      const lastX = Math.min(current.width, Math.ceil((view.w - editX) / scale));
+      const firstY = Math.max(0, Math.floor((0 - editY) / scale));
+      const lastY = Math.min(current.frameHeight, Math.ceil((view.h - editY) / scale));
       ctx.save();
       ctx.beginPath();
-      ctx.rect(originX, originY, geometry.mainW, geometry.mainH);
+      ctx.rect(editX, editY, tileW, tileH);
       ctx.clip();
       ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let x = firstX; x <= lastX; x++) {
-        const sx = originX + x * scale + 0.5;
-        ctx.moveTo(sx, originY);
-        ctx.lineTo(sx, originY + geometry.mainH);
+        const sx = editX + x * scale + 0.5;
+        ctx.moveTo(sx, editY);
+        ctx.lineTo(sx, editY + tileH);
       }
       for (let y = firstY; y <= lastY; y++) {
-        const sy = originY + y * scale + 0.5;
-        ctx.moveTo(originX, sy);
-        ctx.lineTo(originX + geometry.mainW, sy);
+        const sy = editY + y * scale + 0.5;
+        ctx.moveTo(editX, sy);
+        ctx.lineTo(editX + tileW, sy);
       }
       ctx.stroke();
       ctx.strokeStyle = 'rgba(255,255,255,0.16)';
       ctx.beginPath();
       for (let x = Math.ceil(firstX / 8) * 8; x <= lastX; x += 8) {
-        const sx = originX + x * scale + 0.5;
-        ctx.moveTo(sx, originY);
-        ctx.lineTo(sx, originY + geometry.mainH);
+        const sx = editX + x * scale + 0.5;
+        ctx.moveTo(sx, editY);
+        ctx.lineTo(sx, editY + tileH);
       }
       for (let y = Math.ceil(firstY / 8) * 8; y <= lastY; y += 8) {
-        const sy = originY + y * scale + 0.5;
-        ctx.moveTo(originX, sy);
-        ctx.lineTo(originX + geometry.mainW, sy);
+        const sy = editY + y * scale + 0.5;
+        ctx.moveTo(editX, sy);
+        ctx.lineTo(editX + tileW, sy);
       }
       ctx.stroke();
       ctx.restore();
@@ -664,14 +709,14 @@ export function CanvasStage(): React.ReactElement {
       ctx.lineWidth = 1;
       ctx.beginPath();
       if (state.symmetry === 'horizontal' || state.symmetry === 'quad') {
-        const cx = originX + geometry.mainW / 2;
-        ctx.moveTo(cx, originY);
-        ctx.lineTo(cx, originY + geometry.mainH);
+        const cx = editX + tileW / 2;
+        ctx.moveTo(cx, editY);
+        ctx.lineTo(cx, editY + tileH);
       }
       if (state.symmetry === 'vertical' || state.symmetry === 'quad') {
-        const cy = originY + geometry.mainH / 2;
-        ctx.moveTo(originX, cy);
-        ctx.lineTo(originX + geometry.mainW, cy);
+        const cy = editY + tileH / 2;
+        ctx.moveTo(editX, cy);
+        ctx.lineTo(editX + tileW, cy);
       }
       ctx.stroke();
       ctx.restore();
@@ -705,15 +750,35 @@ export function CanvasStage(): React.ReactElement {
       const limit = Math.min(points.length, 80000);
       for (let i = 0; i < limit; i++) {
         const point = points[i];
-        ctx.fillRect(originX + point.x * scale, originY + (point.y - frameY) * scale, scale, scale);
+        ctx.fillRect(editX + point.x * scale, editY + (point.y - frameY) * scale, scale, scale);
       }
       ctx.restore();
     }
 
-    // Canvas border.
-    ctx.strokeStyle = 'rgba(57,65,84,0.9)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(originX + 0.5, originY + 0.5, geometry.mainW - 1, geometry.mainH - 1);
+    // Canvas border + centre marker for the continuous view.
+    if (state.tilePreview) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      for (let row = 1; row < 3; row++) {
+        ctx.beginPath();
+        ctx.moveTo(originX, originY + row * tileH + 0.5);
+        ctx.lineTo(originX + geometry.mainW, originY + row * tileH + 0.5);
+        ctx.stroke();
+      }
+      for (let column = 1; column < 3; column++) {
+        ctx.beginPath();
+        ctx.moveTo(originX + column * tileW + 0.5, originY);
+        ctx.lineTo(originX + column * tileW + 0.5, originY + geometry.mainH);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(108,192,125,0.95)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(editX + 1, editY + 1, tileW - 2, tileH - 2);
+    } else {
+      ctx.strokeStyle = 'rgba(57,65,84,0.9)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(originX + 0.5, originY + 0.5, geometry.mainW - 1, geometry.mainH - 1);
+    }
 
     // Magnifier.
     const magnifierCanvas = magnifierRef.current;
@@ -827,6 +892,7 @@ export function CanvasStage(): React.ReactElement {
           {Math.max(1, Math.round(doc.height / doc.frameHeight))} 帧
         </div>
       ) : null}
+      {tilePreview ? <div className="lh-tex-stage-badge lh-tex-stage-badge-tile">连续贴图 3×3 · 中间方块可绘制</div> : null}
       <div className={`lh-tex-magnifier ${magnifier && hovering ? '' : 'hidden'}`}>
         <canvas ref={magnifierRef} width={264} height={264} />
         <span className="lh-mono" ref={magnifierLabelRef}>

@@ -108,6 +108,33 @@ export async function walkFiles(root: string): Promise<string[]> {
   return result.sort();
 }
 
+/**
+ * Recursively lists directories under root as POSIX relative paths.
+ *
+ * Hidden directories (`.linghue`, `.git`, …) are skipped: they are application
+ * metadata and must never appear in the project tree.
+ */
+export async function walkDirectories(root: string): Promise<string[]> {
+  const result: string[] = [];
+  async function walk(dir: string, prefix: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith('.')) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      result.push(rel);
+      await walk(path.join(dir, entry.name), rel);
+    }
+  }
+  await walk(root, '');
+  return result.sort((a, b) => a.localeCompare(b));
+}
+
 export function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }

@@ -52,3 +52,33 @@ export function withAlpha(hex: string, alpha: number): string {
   const [r, g, b] = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
+
+/** WCAG relative luminance (0 = black, 1 = white). */
+export function relativeLuminance(hex: string): number {
+  const channels = hexToRgb(hex).map((value) => {
+    const srgb = value / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+export function isLightColor(hex: string): boolean {
+  return relativeLuminance(hex) > 0.45;
+}
+
+/** Picks near-black or near-white text with the stronger contrast. */
+export function readableTextColor(hex: string): '#101214' | '#f8fafc' {
+  const luminance = relativeLuminance(hex);
+  const contrastWithWhite = 1.05 / (luminance + 0.05);
+  const contrastWithBlack = (luminance + 0.05) / 0.05;
+  return contrastWithBlack >= contrastWithWhite ? '#101214' : '#f8fafc';
+}
+
+/** Linear mix between two colours; `amount` 0 → a, 1 → b. */
+export function mixColor(a: string, b: string, amount: number): string {
+  const left = hexToRgb(a);
+  const right = hexToRgb(b);
+  const ratio = Math.max(0, Math.min(1, amount));
+  const mixed = left.map((value, index) => Math.round(value + (right[index]! - value) * ratio));
+  return `#${mixed.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+}

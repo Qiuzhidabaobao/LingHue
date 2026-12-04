@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ProjectStore, defaultProjectConfig } from '@main/services/projectStore';
 import { packZip } from '@main/utils/zip';
 import { hashBytes } from '@main/utils/hash';
-import { parsePackMeta, withOverlays, withSupportedFormats } from '@shared/packmeta';
+import { parsePackMeta, createOverlayEntry, withOverlays, withSupportedFormats } from '@shared/packmeta';
 
 let tempRoot: string;
 let store: ProjectStore | null = null;
@@ -82,8 +82,26 @@ describe('ProjectStore — 目录即材质包（M1）', () => {
     expect(store.dirty).toBe(true);
   });
 
-  it('opens an existing resource pack folder in place and adopts its pack_format', async () => {
-    const dir = await tmpDir('import-');
+  it('indexes empty folders and creates overlay directory skeletons', async () => {
+    const dir = await tmpDir('folders-');
+    store = await ProjectStore.create(path.join(dir, 'Pack'), 'folders');
+    await store.createFolder('assets/minecraft/empty_folder');
+    let info = await store.sessionInfo();
+    expect(info.directories).toContain('assets/minecraft/empty_folder');
+    expect(info.files.some((file) => file.path.includes('empty_folder'))).toBe(false);
+
+    const meta = withOverlays(
+      withSupportedFormats({ pack: { pack_format: 46, description: 'x' } }, { min: 46, max: 100 }),
+      [createOverlayEntry('1.21.2', { min: 60, max: 100 })],
+    );
+    await store.updatePackMeta(meta);
+    info = await store.sessionInfo();
+    expect(info.directories).toContain('1.21.2/assets/minecraft');
+    expect(info.directories).toContain('1.21.2/assets/minecraft/textures');
+    expect(await fs.readdir(path.join(store.filePath, '1.21.2', 'assets'))).toContain('minecraft');
+  });
+
+  it('opens an existing resource pack folder in place and adopts its pack_format', async () => {    const dir = await tmpDir('import-');
     const root = path.join(dir, 'ExistingPack');
     await fs.mkdir(path.join(root, 'assets', 'minecraft', 'textures', 'block'), { recursive: true });
     await fs.writeFile(path.join(root, 'assets', 'minecraft', 'textures', 'block', 'stone.png'), new Uint8Array([1, 2]));

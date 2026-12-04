@@ -82,6 +82,7 @@ export function EditorToolbar(): React.ReactElement {
   const dirty = useTextureEditorStore((s) => s.doc?.dirty ?? false);
   const historyInfo = useTextureEditorStore((s) => s.historyInfo);
   const grid = useTextureEditorStore((s) => s.grid);
+  const tilePreview = useTextureEditorStore((s) => s.tilePreview);
   const activeTool = useUiStore((s) => s.activeTool);
   const setActiveTool = useUiStore((s) => s.setActiveTool);
   const notify = useUiStore((s) => s.notify);
@@ -179,6 +180,20 @@ export function EditorToolbar(): React.ReactElement {
           <RailIcon>
             <rect x="4" y="4" width="16" height="16" />
             <path d="M9.3 4v16M14.6 4v16M4 9.3h16M4 14.6h16" />
+          </RailIcon>
+        </button>
+        <button
+          type="button"
+          className={`lh-tex-rail-btn ${tilePreview ? 'active' : ''}`}
+          title="连续贴图视图（3×3，中间方块可绘制）"
+          aria-label="连续贴图视图"
+          aria-pressed={tilePreview}
+          onClick={() => state().setTilePreview(!tilePreview)}
+        >
+          <RailIcon>
+            <rect x="3" y="3" width="18" height="18" />
+            <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
+            <rect x="9" y="9" width="6" height="6" />
           </RailIcon>
         </button>
       </div>

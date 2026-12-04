@@ -16,7 +16,7 @@ import type {
 } from '@shared/types';
 import type { PackMeta } from '@shared/packmeta';
 import { api, errorMessage } from '../api';
-import { notify } from './uiStore';
+import { notify, useUiStore } from './uiStore';
 
 const PREFERRED_FIRST = /textures\/block\//;
 
@@ -33,10 +33,15 @@ interface ProjectState {
   info: ProjectSessionInfo | null;
   appInfo: AppInfo | null;
   loading: boolean;
+  /** True while opening/importing a project and scanning its files. */
+  scanning: boolean;
+  scanMessage: string;
   error: string | null;
   versions: VersionData | null;
   snapshots: SnapshotMeta[];
   referenceFiles: FileEntry[];
+  referenceAuto: 'idle' | 'running' | 'error';
+  referenceAutoMessage: string | null;
   activePath: string | null;
   lastSavedAt: string | null;
 
@@ -53,6 +58,7 @@ interface ProjectState {
   setProgress(path: string, state: ProgressState): Promise<void>;
   updateConfig(patch: Partial<ProjectConfig>): Promise<void>;
   updatePackMeta(meta: PackMeta): Promise<void>;
+  createFolder(path: string): Promise<boolean>;
   importReference(kind: ReferenceSourceKind, sourcePath: string): Promise<boolean>;
   clearReference(): Promise<void>;
   refreshSnapshots(): Promise<void>;
@@ -66,10 +72,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   info: null,
   appInfo: null,
   loading: false,
+  scanning: false,
+  scanMessage: '正在扫描文件…',
   error: null,
   versions: null,
   snapshots: [],
   referenceFiles: [],
+  referenceAuto: 'idle',
+  referenceAutoMessage: null,
   activePath: null,
   lastSavedAt: null,
 
@@ -87,15 +97,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     } catch (err) {
       set({ error: errorMessage(err) });
     } finally {
-      set({ loading: false });
+      set({ loading: false, scanning: false });
     }
   },
 
   async createProject(dirPath, name, options) {
-    set({ loading: true, error: null });
+    set({ loading: true, scanning: true, scanMessage: '正在创建项目并扫描文件…', error: null });
     try {
       const info = await api.project.create(dirPath, name, options);
-      set({ info, activePath: pickInitialFile(info.files), snapshots: [], referenceFiles: [] });
+      set({
+        info,
+        activePath: pickInitialFile(info.files),
+        snapshots: [],
+        referenceFiles: [],
+        referenceAuto: 'idle',
+        referenceAutoMessage: null,
+      });
       notify('success', '项目已创建', info.filePath);
       return true;
     } catch (err) {
@@ -103,12 +120,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       notify('error', '新建项目失败', errorMessage(err));
       return false;
     } finally {
-      set({ loading: false });
+      set({ loading: false, scanning: false });
     }
   },
 
   async openProject(dirPath) {
-    set({ loading: true, error: null });
+    set({ loading: true, scanning: true, scanMessage: '正在扫描项目文件…', error: null });
     try {
       const info = await api.project.open(dirPath);
       set({
@@ -116,6 +133,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         activePath: pickInitialFile(info.files),
         snapshots: [],
         referenceFiles: [],
+        referenceAuto: 'idle',
+        referenceAutoMessage: null,
         error: null,
       });
       await get().refreshSnapshots();
@@ -126,15 +145,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       notify('error', '打开项目失败', errorMessage(err));
       return false;
     } finally {
-      set({ loading: false });
+      set({ loading: false, scanning: false });
     }
   },
 
   async importPack(request) {
-    set({ loading: true, error: null });
+    set({ loading: true, scanning: true, scanMessage: '正在导入并扫描文件…', error: null });
     try {
       const info = await api.project.importPack(request);
-      set({ info, activePath: pickInitialFile(info.files), snapshots: [], referenceFiles: [] });
+      set({
+        info,
+        activePath: pickInitialFile(info.files),
+        snapshots: [],
+        referenceFiles: [],
+        referenceAuto: 'idle',
+        referenceAutoMessage: null,
+      });
       await get().refreshSnapshots();
       if (info.reference) set({ referenceFiles: await api.reference.listFiles() });
       notify('success', '材质包已导入', `${info.files.length} 个文件 · ${info.filePath}`);
@@ -144,7 +170,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       notify('error', '导入材质包失败', errorMessage(err));
       return false;
     } finally {
-      set({ loading: false });
+      set({ loading: false, scanning: false });
     }
   },
 
@@ -161,7 +187,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   async closeProject() {
     await api.project.close();
-    set({ info: null, activePath: null, snapshots: [], referenceFiles: [] });
+    set({
+      info: null,
+      activePath: null,
+      snapshots: [],
+      referenceFiles: [],
+      referenceAuto: 'idle',
+      referenceAutoMessage: null,
+    });
   },
 
   async save() {
@@ -200,6 +233,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   setActivePath(path) {
     set({ activePath: path });
+    // Blockstates and pack.mcmeta are JSON documents in practice; jump
+    // straight to the form so the author can edit them without switching tabs.
+    if (path && (/\/blockstates\/[^/]+\.json$/i.test(path) || /(^|\/)pack\.mcmeta$/i.test(path))) {
+      useUiStore.getState().openEditor('json');
+    }
   },
 
   async setProgress(path, state) {
@@ -219,6 +257,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     notify('success', 'pack.mcmeta 已更新', '多版本兼容 / overlay 设置已写入项目');
   },
 
+  async createFolder(path) {
+    try {
+      const info = await api.project.createFolder(path);
+      set({ info });
+      notify('success', '文件夹已创建', path);
+      return true;
+    } catch (err) {
+      notify('error', '创建文件夹失败', errorMessage(err));
+      return false;
+    }
+  },
+
   async importReference(kind, sourcePath) {
     set({ loading: true });
     try {
@@ -230,7 +280,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       notify('error', '导入原版包失败', errorMessage(err));
       return false;
     } finally {
-      set({ loading: false });
+      set({ loading: false, scanning: false });
     }
   },
 
@@ -252,7 +302,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     try {
       const meta = await api.snapshot.create(note ?? '');
       await get().refreshSnapshots();
-      notify('success', '快照已创建', `${meta.fileCount} 个文件 · ${meta.id}`);
+      const current = get().info;
+      if (current) set({ info: { ...current, snapshotCount: 1 } });
+      notify('success', '快照已更新（仅保留最新一份）', `${meta.fileCount} 个文件 · ${meta.id}`);
       return meta;
     } catch (err) {
       notify('error', '创建快照失败', errorMessage(err));
@@ -290,6 +342,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         break;
       case 'project:save-failed':
         notify('error', '自动保存失败', event.message);
+        break;
+      case 'reference:auto-start':
+        set({ referenceAuto: 'running', referenceAutoMessage: `正在从 Mojang 官方源下载 ${event.version} 原版资源…` });
+        notify('info', '正在从 Mojang 官方源获取原版资源', event.version);
+        break;
+      case 'reference:auto-progress':
+        set({ referenceAuto: 'running', referenceAutoMessage: event.message });
+        break;
+      case 'reference:auto-done':
+        set({ referenceAuto: 'idle', referenceAutoMessage: null });
+        void (async () => {
+          await get().refresh();
+          try {
+            set({ referenceFiles: await api.reference.listFiles() });
+          } catch {
+            /* reference list is optional */
+          }
+        })();
+        notify('success', 'Minecraft 原版资源已自动载入', `${event.fileCount} 个文件 · ${event.version}`);
+        break;
+      case 'reference:auto-error':
+        set({ referenceAuto: 'error', referenceAutoMessage: event.message });
+        notify('warning', '自动载入 Minecraft 原版资源失败', event.message);
         break;
       default:
         break;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { strFromU8 } from 'fflate';
 import { ProjectStore } from '../src/main/services/projectStore';
-import { runExport, validateExport } from '../src/main/services/exportEngine';
+import { runBatchExport, runExport, validateExport } from '../src/main/services/exportEngine';
 import { BUILTIN_VERSION_DATA } from '../src/shared/data/versions';
 import { unpackZip } from '../src/main/utils/zip';
 import type { FileEntry, ReferenceManifest } from '../src/shared/types';
@@ -270,6 +270,50 @@ describe('exportEngine — incremental mode', () => {
     expect(zip.has('assets/minecraft/lang/en_us.json')).toBe(false);
     expect(zip.has('assets/minecraft/textures/block/anim.png')).toBe(false);
     expect(result.autoIncluded).toContain('assets/minecraft/textures/item/b.png');
+  });
+});
+
+describe('exportEngine — 多版本批量导出', () => {
+  it('一次写出多个 Java / 基岩 ZIP，已存在时自动追加序号', async () => {
+    const { store, dir } = await newProject();
+    await seedProject(store);
+    const outputDir = path.join(dir, 'batch-output');
+    const targets = [
+      { edition: 'java' as const, version: '1.21.4' },
+      { edition: 'java' as const, version: '1.12.2' },
+      { edition: 'bedrock' as const, version: '1.21.0' },
+    ];
+
+    const first = await runBatchExport(
+      store,
+      { targets, mode: 'full', outputDir, namePrefix: '批量包' },
+      BUILTIN_VERSION_DATA,
+    );
+    expect(first.failures).toEqual([]);
+    expect(first.results).toHaveLength(3);
+    expect(new Set(first.results.map((result) => result.outputPath)).size).toBe(3);
+    for (const result of first.results) {
+      expect(await fs.stat(result.outputPath)).toBeTruthy();
+    }
+    expect(path.basename(first.results[0]!.outputPath)).toBe('批量包-java-1.21.4.zip');
+    expect(path.basename(first.results[1]!.outputPath)).toBe('批量包-java-1.12.2.zip');
+    expect(path.basename(first.results[2]!.outputPath)).toBe('批量包-bedrock-1.21.0.zip');
+
+    const second = await runBatchExport(
+      store,
+      { targets, mode: 'full', outputDir, namePrefix: '批量包' },
+      BUILTIN_VERSION_DATA,
+    );
+    expect(second.failures).toEqual([]);
+    // Never overwrite the previous batch: a numeric suffix is appended.
+    expect(path.basename(second.results[0]!.outputPath)).toBe('批量包-java-1.21.4-2.zip');
+  });
+
+  it('空目标列表直接报错', async () => {
+    const { store, dir } = await newProject();
+    await expect(
+      runBatchExport(store, { targets: [], mode: 'full', outputDir: path.join(dir, 'empty') }, BUILTIN_VERSION_DATA),
+    ).rejects.toThrow('请至少选择一个导出目标');
   });
 });
 

@@ -1,20 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IPC } from '@shared/ipcChannels';
 import type {
   AppEvent,
+  BatchExportRequest,
   CreateProjectOptions,
   ExportMode,
   ExportRequest,
   ExportTarget,
   HomePreferences,
   HotInstallResult,
+  LogWriteRequest,
   PackImportRequest,
   ProgressState,
   ProjectConfig,
   ReferenceSourceKind,
   SaveFileOptions,
+  UpdatePreferences,
 } from '@shared/types';
 import type { PackFormatRange, PackMeta } from '@shared/packmeta';
 import { withSupportedFormats } from '@shared/packmeta';
@@ -26,6 +29,9 @@ import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
 import { VersionService } from './services/versionService';
 import { HomeService } from './services/homeService';
+import { LogService } from './services/logService';
+import { UpdateService } from './services/updateService';
+import { ensureOfficialClientJar } from './services/minecraftService';
 import { pathExists } from './utils/fsx';
 import { packThumbnail } from './utils/thumbnail';
 
@@ -51,6 +57,9 @@ function detectResourcePacksDir(): string | null {
 let store: ProjectStore | null = null;
 let versionService: VersionService | null = null;
 let homeService: HomeService | null = null;
+let logService: LogService | null = null;
+let updateService: UpdateService | null = null;
+let autoReferenceToken = 0;
 let getWindow: () => BrowserWindow | null = () => null;
 const detachers: Array<() => void> = [];
 
@@ -68,12 +77,53 @@ export function getHomeService(): HomeService {
   return homeService;
 }
 
+export function getLogService(): LogService {
+  if (!logService) throw new Error('日志服务尚未初始化');
+  return logService;
+}
+
+export function getUpdateService(): UpdateService {
+  if (!updateService) throw new Error('更新服务尚未初始化');
+  return updateService;
+}
+
 export async function initServices(): Promise<void> {
   const userDataDir = app.getPath('userData');
+  logService = new LogService(userDataDir);
+  await logService.init();
+  logService.info('app', `LingHue ${app.getVersion()} 启动`, `Electron ${process.versions.electron} · ${process.platform}`);
   versionService = new VersionService(userDataDir);
   await versionService.load();
   homeService = new HomeService(userDataDir);
   await homeService.load();
+  updateService = new UpdateService(userDataDir, app.getVersion(), (input, init) => net.fetch(input, init));
+  await updateService.load();
+}
+
+/**
+ * Startup update check: silent on network failure, prompts only for a newer
+ * release the user has not explicitly skipped. On failure the persisted release
+ * snapshot stays available to the renderer (it can still offer a cached update).
+ */
+export async function runStartupUpdateCheck(): Promise<void> {
+  if (!updateService) return;
+  const state = updateService.state();
+  if (!state.preferences.autoCheck) return;
+  try {
+    const next = await updateService.check();
+    const info = next.info;
+    if (info?.available && updateService.shouldOffer(info)) {
+      getLogService().info('update', `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}）`);
+      emit({ type: 'update:available', info: { ...info, source: 'github' } });
+    } else if (info?.available) {
+      getLogService().info('update', `发现新版本 v${info.latestVersion}，但用户已跳过该版本`);
+    } else {
+      getLogService().info('update', `已是最新版本 v${info?.latestVersion ?? app.getVersion()}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    getLogService().warn('update', '启动时检查更新失败（已忽略）', message);
+  }
 }
 
 function emit(event: AppEvent): void {
@@ -181,6 +231,64 @@ function normalizeSupportedFormats(
   return { min: Math.min(min, max), max: Math.max(min, max) };
 }
 
+/**
+ * After a project is opened, pull the official vanilla client jar from Mojang's
+ * download hosts in the background. The project session returns immediately;
+ * the jar is cached in `<userData>/minecraft` so later projects reuse it.
+ */
+function scheduleMinecraftReference(target: ProjectStore): void {
+  // Screenshot smoke runs must stay deterministic and offline.
+  if (process.env.LINGHUE_SMOKE === '1') return;
+  const token = ++autoReferenceToken;
+  setTimeout(() => {
+    void (async () => {
+      let started = false;
+      try {
+        if (token !== autoReferenceToken || store !== target) return;
+        if (await target.referenceSummary()) return;
+        const preferred =
+          target.config.settings.exportTargets.find((entry) => entry.edition === 'java')?.version ?? '';
+        const cacheDir = path.join(app.getPath('userData'), 'minecraft');
+        const jar = await ensureOfficialClientJar(
+          preferred,
+          cacheDir,
+          (input, init) => net.fetch(input, init),
+          (progress) => {
+            if (token !== autoReferenceToken || store !== target) return;
+            emit({
+              type: 'reference:auto-progress',
+              received: progress.received,
+              total: progress.total,
+              message: progress.message,
+            });
+          },
+          (version) => {
+            if (started || token !== autoReferenceToken || store !== target) return;
+            started = true;
+            getLogService().info('reference', `从 Mojang 官方源获取 Minecraft ${version} 原版资源`, cacheDir);
+            emit({ type: 'reference:auto-start', version, sourcePath: 'Mojang 官方下载源' });
+          },
+        );
+        if (token !== autoReferenceToken || store !== target) return;
+        const summary = await reference.importReference(target, 'jar', jar.jarPath);
+        if (token !== autoReferenceToken || store !== target) return;
+        getLogService().info(
+          'reference',
+          `官方原版资源已导入：Minecraft ${jar.version} · ${summary.fileCount} 个文件`,
+          jar.jarPath,
+        );
+        emit({ type: 'reference:auto-done', fileCount: summary.fileCount, version: jar.version });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        getLogService().warn('reference', '从 Mojang 官方源导入原版资源失败', message);
+        if (token === autoReferenceToken && store === target) {
+          emit({ type: 'reference:auto-error', message });
+        }
+      }
+    })();
+  }, 600);
+}
+
 export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   getWindow = windowGetter;
 
@@ -189,13 +297,14 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async () => ({
       appVersion: app.getVersion(),
       electron: process.versions.electron,
-      chromius: process.versions.chrome,
+      chromium: process.versions.chrome,
       node: process.versions.node,
       platform: process.platform,
       userDataPath: app.getPath('userData'),
       appName: '灵织绘梦 · 材质工坊',
       documentsPath: app.getPath('documents'),
       minecraftResourcePacksDir: detectResourcePacksDir(),
+      logsPath: getLogService().directory,
     })),
   );
 
@@ -324,6 +433,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       store.markClean();
       attachStoreEvents(store);
       await recordSession(store);
+      scheduleMinecraftReference(store);
       return store.sessionInfo();
     }),
   );
@@ -335,6 +445,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       store = await ProjectStore.open(dirPath);
       attachStoreEvents(store);
       await recordSession(store);
+      scheduleMinecraftReference(store);
       return store.sessionInfo();
     }),
   );
@@ -348,6 +459,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       });
       attachStoreEvents(store);
       await recordSession(store);
+      scheduleMinecraftReference(store);
       return store.sessionInfo();
     }),
   );
@@ -465,6 +577,16 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   );
 
   ipcMain.handle(
+    IPC.projectCreateFolder,
+    wrap(async (relPath: string) => {
+      const current = requireStore();
+      await current.createFolder(relPath);
+      getLogService().info('project', `新建文件夹：${relPath}`);
+      return current.sessionInfo();
+    }),
+  );
+
+  ipcMain.handle(
     IPC.projectSetProgress,
     wrap(async (relPath: string, state: ProgressState) => requireStore().setProgress(relPath, state)),
   );
@@ -478,6 +600,11 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.snapshotCreate,
     wrap(async (note?: string) => {
       const meta = await snapshots.createSnapshot(requireStore(), note ?? '');
+      getLogService().info(
+        'snapshot',
+        `快照已更新（仅保留最新）：${meta.id}`,
+        `${meta.fileCount} 个文件 · ${meta.totalBytes} 字节${meta.note ? ` · ${meta.note}` : ''}`,
+      );
       updateWindowTitle(store);
       return meta;
     }),
@@ -560,7 +687,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         if (result.canceled || !result.filePath) throw new Error('已取消导出');
         outputPath = result.filePath;
       }
-      return exportEngine.runExport(current, { ...request, outputPath }, getVersionService().data, (progress) => {
+      const result = await exportEngine.runExport(current, { ...request, outputPath }, getVersionService().data, (progress) => {
         emit({
           type: 'export:progress',
           target: request.target,
@@ -569,6 +696,174 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
           message: progress.message,
         });
       });
+      getLogService().info(
+        'export',
+        `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
+        `${result.fileCount} 个文件 · ${result.bytes} 字节`,
+      );
+      return result;
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.exportBatchRun,
+    wrap(async (request: BatchExportRequest) => {
+      const current = requireStore();
+      const log = getLogService();
+      log.info(
+        'export',
+        `开始多版本导出：${request.targets.length} 个目标 → ${request.outputDir}`,
+        request.targets.map((target) => `${target.edition} ${target.version}`).join('\n'),
+      );
+      const result = await exportEngine.runBatchExport(
+        current,
+        request,
+        getVersionService().data,
+        (target, progress) => {
+          emit({
+            type: 'export:progress',
+            target,
+            done: progress.done,
+            total: progress.total,
+            message: progress.message,
+          });
+        },
+      );
+      log.info(
+        'export',
+        `多版本导出完成：成功 ${result.results.length} / 失败 ${result.failures.length}`,
+        [
+          ...result.results.map(
+            (item) => `${item.target.edition} ${item.target.version} → ${item.outputPath}（${item.fileCount} 个文件）`,
+          ),
+          ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
+        ].join('\n'),
+      );
+      return result;
+    }),
+  );
+
+  // -- diagnostics log -------------------------------------------------------
+
+  ipcMain.handle(
+    IPC.logsList,
+    wrap(async () => getLogService().list()),
+  );
+
+  ipcMain.handle(
+    IPC.logsRead,
+    wrap(async (name: string, maxLines?: number) => getLogService().read(name, maxLines)),
+  );
+
+  ipcMain.handle(
+    IPC.logsClear,
+    wrap(async () => {
+      const removed = await getLogService().clear();
+      return { removed };
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.logsOpenDir,
+    wrap(async () => {
+      const dir = getLogService().directory;
+      await shell.openPath(dir);
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.logsWrite,
+    wrap(async (request: LogWriteRequest) => {
+      getLogService().write(request);
+    }),
+  );
+
+  // -- application updates ---------------------------------------------------
+
+  ipcMain.handle(
+    IPC.updateState,
+    wrap(async () => getUpdateService().state()),
+  );
+
+  ipcMain.handle(
+    IPC.updateCheck,
+    wrap(async () => {
+      const service = getUpdateService();
+      const next = await service.check(true);
+      getLogService().info(
+        'update',
+        next.info?.available
+          ? `手动检查：发现 v${next.info.latestVersion}`
+          : `手动检查：已是最新版本 v${service.current}`,
+      );
+      if (next.info && service.shouldOffer(next.info)) {
+        emit({ type: 'update:available', info: { ...next.info, source: 'github' } });
+      }
+      return next;
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.updateSetPreferences,
+    wrap(async (patch: Partial<UpdatePreferences>) => getUpdateService().setPreferences(patch)),
+  );
+
+  ipcMain.handle(
+    IPC.updateSkip,
+    wrap(async (version: string) => {
+      getLogService().info('update', `用户跳过版本 v${version}`);
+      return getUpdateService().skip(version);
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.updateResetSkip,
+    wrap(async () => getUpdateService().resetSkip()),
+  );
+
+  ipcMain.handle(
+    IPC.updateDownload,
+    wrap(async (info: Parameters<UpdateService['download']>[0]) => {
+      const service = getUpdateService();
+      getLogService().info('update', `开始下载 v${info.latestVersion}`, info.asset?.name ?? '无安装包资产');
+      try {
+        const result = await service.download(info, (progress) => {
+          emit({ type: 'update:progress', progress });
+        });
+        getLogService().info(
+          'update',
+          `更新包下载完成：${result.filePath}`,
+          `SHA-256 ${result.sha256}${result.checksumVerified ? '（已与 SHA256SUMS 核对）' : '（发布页没有校验文件）'}`,
+        );
+        emit({ type: 'update:downloaded', result });
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        getLogService().error('update', '更新包下载失败', message);
+        emit({ type: 'update:error', message });
+        throw error;
+      }
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.updateInstall,
+    wrap(async (filePath: string) => {
+      getLogService().info('update', '启动安装程序', filePath);
+      getUpdateService().install(filePath);
+      // Give the installer a moment to start before closing the current app.
+      setTimeout(() => app.quit(), 900);
+      return true;
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.updateOpenRelease,
+    wrap(async (url: string) => {
+      const target = /^https:\/\/github\.com\/Qiuzhidabaobao\/LingHue\//i.test(url)
+        ? url
+        : 'https://github.com/Qiuzhidabaobao/LingHue/releases';
+      await shell.openExternal(target);
     }),
   );
 
@@ -663,6 +958,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       store = await ProjectStore.open(targetPath);
       attachStoreEvents(store);
       await recordSession(store);
+      scheduleMinecraftReference(store);
       return store.sessionInfo();
     }),
   );
