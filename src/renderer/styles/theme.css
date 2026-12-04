@@ -1,0 +1,334 @@
+/* ---------------------------------------------------------------------------
+   Runtime theme layer.
+
+   `theme.ts` writes the palette variables on <html>; these rules make sure the
+   major surfaces, controls and accent buttons use them, including on a light
+   custom background where legacy hard-coded white text would be unreadable.
+--------------------------------------------------------------------------- */
+
+.lh-app,
+.lh-workspace,
+.lh-launch,
+.lh-modal {
+  background-color: var(--lh-app-bg, #07131d);
+  color: var(--lh-text, #e5e9e8);
+}
+
+.lh-workspace-header,
+.lh-workspace-tabs,
+.lh-workspace-footer,
+.lh-workspace-main,
+.lh-editor-host,
+.lh-doc-view,
+.lh-tex-editor,
+.lh-workspace-sidebar,
+.lh-launch-header,
+.lh-launch-footer {
+  background-color: var(--lh-app-bg, #07131d);
+}
+
+.lh-workspace-footer,
+.lh-launch-footer {
+  border-top-color: var(--lh-sage, #7b8f8c);
+  color: var(--lh-text-weak, #7b8186);
+}
+
+.lh-workspace-editor-tabs,
+.lh-workspace-tabs-left {
+  background-color: transparent;
+}
+
+.lh-workspace-brand-name,
+.lh-launch-brand-name,
+.lh-launch-headline,
+.lh-workspace-footer-brand,
+.lh-workspace-tabs-path,
+.lh-workspace-zoom-value,
+.lh-workspace-editor-tab.active,
+.lh-workspace-extra-tab.active .lh-workspace-extra-label,
+.lh-workspace-view-tab.active,
+.lh-workspace-menu-trigger:hover,
+.lh-workspace-menu-trigger[aria-expanded='true'],
+.lh-workspace-menu-item:hover,
+.lh-workspace-zoom-btn:hover,
+.lh-workspace-zoom-value:hover,
+.lh-workspace-gear:hover,
+.lh-launch-menu-trigger:hover,
+.lh-launch-menu-trigger[aria-expanded='true'],
+.lh-launch-menu-item:hover,
+.lh-launch-view-option.active,
+.lh-launch-version label,
+.lh-launch-recent-title,
+.lh-launch-footer {
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-workspace-menu-trigger,
+.lh-workspace-menu-item,
+.lh-launch-menu-trigger,
+.lh-launch-menu-item,
+.lh-launch-recent,
+.lh-launch-recent *,
+.lh-workspace-tabs-path {
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-workspace-menu-item:hover,
+.lh-launch-menu-item:hover {
+  color: var(--lh-strong-text, #ffffff);
+}
+
+/* Accent surfaces: always use the computed on-accent colour. */
+.lh-workspace-export,
+.lh-launch-btn,
+.lh-launch-dialog-header,
+.lh-launch-dialog-btn,
+.lh-modal-header,
+.lh-modal-close,
+.lh-modal .lh-btn.primary,
+.lh-modal .lh-btn.primary:hover,
+.lh-modal .lh-seg > button.active,
+.lh-ws-tab.active,
+.lh-ws-sidebar-tab.active,
+.lh-tex-rail-btn.active,
+.lh-mtool-btn.active {
+  color: var(--lh-on-accent, #ffffff);
+}
+
+.lh-workspace-export:hover,
+.lh-launch-btn:hover,
+.lh-launch-dialog-btn:hover,
+.lh-modal .lh-btn.primary:hover {
+  background-color: var(--lh-sage-hover, #8a9c99);
+  color: var(--lh-on-accent, #ffffff);
+}
+
+/* Dialog surfaces + controls. */
+.lh-modal,
+.lh-modal-body,
+.lh-modal-footer {
+  background-color: var(--lh-dialog-bg, #04121d);
+  color: var(--lh-text, #e5e9e8);
+}
+
+.lh-modal input:not([type='checkbox']):not([type='range']):not([type='color']),
+.lh-modal select,
+.lh-modal textarea {
+  background-color: var(--lh-dialog-bg, #04121d);
+  border-color: var(--lh-input-border, #405155);
+  color: var(--lh-text, #e5e9e8);
+}
+
+.lh-modal input::placeholder,
+.lh-modal textarea::placeholder {
+  color: var(--lh-text-weak, #8b949c);
+}
+
+.lh-modal .lh-section-title,
+.lh-modal .lh-tab.active,
+.lh-modal .lh-log-file.active,
+.lh-modal .lh-log-file:hover,
+.lh-modal .lh-version-option:hover,
+.lh-modal .lh-update-versions .latest,
+.lh-modal .lh-dialog-note strong {
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-modal .lh-hint,
+.lh-modal .lh-empty-note,
+.lh-modal .lh-log-file-meta {
+  color: var(--lh-text-weak, #8b949c);
+}
+
+.lh-modal .lh-field > span,
+.lh-modal .lh-row > label,
+.lh-modal .lh-check-row,
+.lh-modal .lh-version-option,
+.lh-modal .lh-log-file,
+.lh-modal .lh-table td {
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-modal .lh-dialog-note,
+.lh-modal .lh-update-notes,
+.lh-modal .lh-log-content,
+.lh-modal .lh-version-grid {
+  background-color: var(--lh-panel-2, #08161f);
+  border-color: var(--lh-border, #243239);
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-modal .lh-table th {
+  background-color: var(--lh-panel-2, #08161f);
+  color: var(--lh-text-weak, #8b949c);
+}
+
+.lh-modal .lh-table td {
+  border-bottom-color: var(--lh-border, #243239);
+}
+
+.lh-modal .lh-chip,
+.lh-modal .lh-kbd {
+  border-color: var(--lh-input-border, #405155);
+  color: var(--lh-text-dim, #bdc0c3);
+  background-color: transparent;
+}
+
+.lh-modal .lh-chip.active {
+  border-color: var(--lh-sage, #7b8f8c);
+  color: var(--lh-strong-text, #ffffff);
+  background-color: var(--lh-accent-soft);
+}
+
+/* Workspace side panels / editors use the same tokens. */
+.lh-ws-sidebar,
+.lh-mmodel,
+.lh-tex-editor,
+.lh-project-tree,
+.lh-tree-embedded {
+  background-color: var(--lh-app-bg, #07131d);
+  color: var(--lh-text, #e5e9e8);
+}
+
+.lh-ws-tab,
+.lh-ws-sidebar-tab,
+.lh-mws-tab,
+.lh-mws-subtab {
+  color: var(--lh-text-weak, #8f9a99);
+}
+
+.lh-ws-tab:hover,
+.lh-ws-sidebar-tab:hover,
+.lh-mws-tab:hover,
+.lh-mws-subtab:hover {
+  color: var(--lh-text, #cfd6d5);
+}
+
+.lh-ws-tab.active,
+.lh-ws-sidebar-tab.active,
+.lh-mws-tab.active,
+.lh-mws-subtab.active {
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-mws-empty-title,
+.lh-mws-fp-title,
+.lh-ws-section-title,
+.lh-ws-layers-title {
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-workspace-footer,
+.lh-launch-footer {
+  color: var(--lh-text-weak, #7b8186);
+}
+
+:root[data-theme='light'] .lh-workspace-footer,
+:root[data-theme='light'] .lh-launch-footer {
+  color: #4b5563;
+}
+
+:root[data-theme='light'] .lh-workspace-footer-dirty {
+  color: #8a5a00;
+}
+
+:root[data-theme='light'] .lh-workspace-update-badge,
+:root[data-theme='light'] .lh-launch-update-badge {
+  color: #1f2937;
+  border-color: #9aa7a5;
+  background: #e7efee;
+}
+
+:root[data-theme='light'] .lh-workspace-vlabel,
+:root[data-theme='light'] .lh-launch-vlabel {
+  color: #4b5563;
+}
+
+:root[data-theme='light'] .lh-workspace-tabs-path {
+  color: #6b7280;
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row,
+:root[data-theme='light'] .lh-gallery-tile {
+  color: #374151;
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-count,
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-size,
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-twisty,
+:root[data-theme='light'] .lh-gallery-meta {
+  color: #6b7280;
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-count {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row.selected,
+:root[data-theme='light'] .lh-tree-embedded .lh-gallery-tile.selected {
+  background: var(--lh-accent-soft, rgba(99, 168, 232, 0.18)) !important;
+  color: var(--lh-strong-text, #101214) !important;
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row.selected .lh-tree-label,
+:root[data-theme='light'] .lh-tree-embedded .lh-gallery-tile.selected .lh-gallery-name {
+  color: var(--lh-strong-text, #101214) !important;
+}
+
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row.selected .lh-tree-size,
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row.selected .lh-tree-count,
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-row.selected .lh-tree-twisty {
+  color: var(--lh-sage, #63a8e8);
+}
+
+.lh-ws-sidebar,
+.lh-ws-sidebar *,
+.lh-tex-editor,
+.lh-tex-editor *,
+.lh-mmodel,
+.lh-mmodel * {
+  border-color: var(--lh-border, #243239);
+}
+
+/* Light theme: any remaining white text that sits on a panel (not an accent
+   button) switches to the derived strong/dark colour. */
+:root[data-theme='light'] .lh-workspace-editor-tab.active,
+:root[data-theme='light'] .lh-workspace-extra-tab.active .lh-workspace-extra-label,
+:root[data-theme='light'] .lh-workspace-view-tab.active,
+:root[data-theme='light'] .lh-workspace-menu-trigger:hover,
+:root[data-theme='light'] .lh-workspace-menu-trigger[aria-expanded='true'],
+:root[data-theme='light'] .lh-workspace-menu-item:hover,
+:root[data-theme='light'] .lh-launch-menu-trigger:hover,
+:root[data-theme='light'] .lh-launch-menu-trigger[aria-expanded='true'],
+:root[data-theme='light'] .lh-launch-menu-item:hover,
+:root[data-theme='light'] .lh-ws-tab.active,
+:root[data-theme='light'] .lh-ws-sidebar-tab.active,
+:root[data-theme='light'] .lh-workspace-brand-name,
+:root[data-theme='light'] .lh-launch-brand-name,
+:root[data-theme='light'] .lh-launch-headline,
+:root[data-theme='light'] .lh-workspace-zoom-btn:hover,
+:root[data-theme='light'] .lh-workspace-zoom-value:hover,
+:root[data-theme='light'] .lh-workspace-gear:hover {
+  color: var(--lh-strong-text, #101214);
+}
+
+:root[data-theme='light'] .lh-toast {
+  background-color: var(--lh-panel-2, #f7f7f5);
+  border-color: var(--lh-frame, #c8c2b8);
+  color: var(--lh-text, #1b1e22);
+  box-shadow: var(--lh-shadow);
+}
+
+:root[data-theme='light'] .lh-toast-title {
+  color: var(--lh-strong-text, #101214);
+}
+
+:root[data-theme='light'] .lh-launch-recent-panel,
+:root[data-theme='light'] .lh-launch-recent-head {
+  background-color: var(--lh-panel-2, #ebe6dc);
+}
+
+:root[data-theme='light'] .lh-tree-row:hover,
+:root[data-theme='light'] .lh-launch-recent-row:hover {
+  background-color: var(--lh-hover, #e3ded4);
+}

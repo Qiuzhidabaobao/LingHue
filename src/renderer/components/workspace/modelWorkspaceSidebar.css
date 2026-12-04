@@ -2,8 +2,8 @@
    Model workspace sidebar (元素 / 属性) — design mock 图 1 / 图 2.
 
    The aside is a direct grid child of `.lh-workspace-main` (340px column), so it
-   only owns its inner layout. Palette mirrors the workspace: #07131d background,
-   #243239 rules, #415155 frame, white/grey text.
+   only owns its inner layout. Palette mirrors the workspace: var(--lh-app-bg, #07131d) background,
+   var(--lh-border, #243239) rules, #415155 frame, white/grey text.
 --------------------------------------------------------------------------- */
 
 .lh-workspace-main > .lh-workspace-sidebar.lh-mws {
@@ -13,17 +13,17 @@
 }
 
 .lh-mws {
-  --mws-bg: #07131d;
-  --mws-bg-2: #08161f;
-  --mws-bg-3: #0b1a24;
-  --mws-border: #243239;
+  --mws-bg: var(--lh-app-bg, #07131d);
+  --mws-bg-2: var(--lh-panel-2, #08161f);
+  --mws-bg-3: var(--lh-panel-2, #0b1a24);
+  --mws-border: var(--lh-border, #243239);
   --mws-frame: #415155;
-  --mws-sep: #3d494f;
-  --mws-text: #e5e9e8;
-  --mws-dim: #bdc0c3;
-  --mws-faint: #7b8186;
-  --mws-muted: #8f9a99;
-  --mws-sage: #7b8f8c;
+  --mws-sep: var(--lh-input-border, #3d494f);
+  --mws-text: var(--lh-text, #e5e9e8);
+  --mws-dim: var(--lh-text-dim, #bdc0c3);
+  --mws-faint: var(--lh-text-weak, #7b8186);
+  --mws-muted: var(--lh-text-weak, #8f9a99);
+  --mws-sage: var(--lh-sage, #7b8f8c);
 
   display: flex;
   flex-direction: column;
@@ -96,7 +96,7 @@
 }
 
 .lh-mws-tab:hover {
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
 }
 
 .lh-mws-tab.active {
@@ -181,7 +181,7 @@
 }
 
 .lh-mws-el-row:hover {
-  background: #0b1a24;
+  background: var(--lh-panel-2, #0b1a24);
 }
 
 .lh-mws-el-row.active {
@@ -200,7 +200,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
 }
 
 .lh-mws-el-row.active .lh-mws-el-name {
@@ -256,7 +256,7 @@
   border: 1px solid var(--mws-sep);
   border-radius: 50%;
   background: transparent;
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
@@ -301,7 +301,7 @@
 }
 
 .lh-mws-subtab:hover {
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
 }
 
 .lh-mws-subtab.active {
@@ -631,7 +631,7 @@
 }
 
 .lh-mws-slot:hover {
-  background: #0b1a24;
+  background: var(--lh-panel-2, #0b1a24);
 }
 
 .lh-mws-slot-ref {
@@ -642,7 +642,7 @@
   white-space: nowrap;
   font-family: Consolas, 'Cascadia Mono', monospace;
   font-size: 12px;
-  color: #cfd6d5;
+  color: var(--lh-text, #cfd6d5);
 }
 
 .lh-mws-slot-key {
@@ -685,14 +685,14 @@
 
 .lh-mws-thumb.is-placeholder {
   background: #ffffff;
-  border-color: #8f9a99;
+  border-color: var(--lh-text-weak, #8f9a99);
   border-style: dashed;
 }
 
 .lh-mws-thumb-mark {
   font-family: Consolas, 'Cascadia Mono', monospace;
   font-size: 11px;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
 }
 
 /* ---------- 属性 page ---------- */
@@ -979,7 +979,7 @@
 }
 
 .lh-mws-issue-row:hover {
-  background: #0b1a24;
+  background: var(--lh-panel-2, #0b1a24);
 }
 
 .lh-mws-issue-dot {

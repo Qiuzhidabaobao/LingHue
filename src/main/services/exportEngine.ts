@@ -1,4 +1,6 @@
 import type {
+  BatchExportRequest,
+  BatchExportResult,
   BedrockVersionEntry,
   Edition,
   ExportMode,
@@ -26,11 +28,13 @@ import {
   type JavaModel,
 } from '@shared/model/modelFormat';
 import type { ProjectStore } from './projectStore';
-import { assertSafeRelativePath, resolveWithin, writeFileAtomic } from '../utils/fsx';
+import { assertSafeRelativePath, ensureDir, resolveWithin, writeFileAtomic } from '../utils/fsx';
 import { jsonToBytes, packZip } from '../utils/zip';
 import { convertLangBytes, isLangAssetPath } from './langFile';
 import { isPowerOfTwo, readPngSize, readPngSizeFromFile } from './pngInfo';
 import { strFromU8 } from 'fflate';
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
 
 export interface ExportProgress {
   done: number;
@@ -871,7 +875,15 @@ export async function validateExport(
     skipped: uniqueStrings(plans.flatMap((plan) => plan.skipped)),
     autoIncluded: uniqueStrings(plans.flatMap((plan) => plan.autoIncluded)),
     canExport: !issues.some((issue) => issue.severity === 'error'),
-    counts: plans[0]!.counts,
+    // Multi-version exports validate several targets at once; showing the sum
+    // matches the "N files will be packed" summary across all ZIPs.
+    counts: plans.reduce(
+      (sum, plan) => ({
+        included: sum.included + plan.counts.included,
+        total: sum.total + plan.counts.total,
+      }),
+      { included: 0, total: 0 },
+    ),
   };
 }
 
@@ -946,4 +958,71 @@ export async function runExport(
       size: entry.data.byteLength,
     })),
   };
+}
+
+function safeFileName(value: string): string {
+  return value
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 80);
+}
+
+/** Picks a non-existing `<prefix>-<edition>-<version>[-n].zip` path. */
+async function uniqueOutputPath(dir: string, prefix: string, target: ExportTarget): Promise<string> {
+  const base = `${safeFileName(prefix) || 'LingHue'}-${target.edition}-${safeFileName(target.version) || 'version'}`;
+  for (let index = 0; index < 1000; index++) {
+    const suffix = index === 0 ? '' : `-${index + 1}`;
+    const candidate = path.join(dir, `${base}${suffix}.zip`);
+    try {
+      await fs.access(candidate);
+      continue;
+    } catch {
+      return candidate;
+    }
+  }
+  throw new Error(`无法为 ${target.edition} ${target.version} 生成唯一文件名`);
+}
+
+/**
+ * Multi-version ("batch") export: writes one ZIP per selected target into the
+ * same folder in a single operation. Every target goes through the normal
+ * `runExport` pipeline, so validation, incremental rules and generated
+ * pack.mcmeta / manifest files are identical to a single export.
+ */
+export async function runBatchExport(
+  store: ProjectStore,
+  request: BatchExportRequest,
+  versions: VersionData,
+  onProgress?: (target: ExportTarget, progress: ExportProgress) => void,
+): Promise<BatchExportResult> {
+  if (!request.outputDir || !request.outputDir.trim()) throw new Error('未指定多版本导出文件夹');
+  const targets = request.targets.filter(
+    (target, index, list) =>
+      list.findIndex((item) => item.edition === target.edition && item.version === target.version) === index,
+  );
+  if (targets.length === 0) throw new Error('请至少选择一个导出目标');
+
+  const outputDir = path.resolve(request.outputDir);
+  await ensureDir(outputDir);
+  const prefix = request.namePrefix?.trim() || store.config.name || 'LingHue';
+  const results: ExportResult[] = [];
+  const failures: BatchExportResult['failures'] = [];
+
+  for (const target of targets) {
+    try {
+      const outputPath = await uniqueOutputPath(outputDir, prefix, target);
+      const result = await runExport(
+        store,
+        { target, mode: request.mode, outputPath, force: request.force },
+        versions,
+        (progress) => onProgress?.(target, progress),
+      );
+      results.push(result);
+    } catch (error) {
+      failures.push({ target, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  return { results, failures, outputDir };
 }

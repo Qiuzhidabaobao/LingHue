@@ -4,7 +4,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import {
   baseName,
-  isJsonPath,
+  isJsonLikePath,
   readTextFileContent,
   writeTextFileContent,
 } from '../../utils/textFile';
@@ -52,8 +52,7 @@ function ScalarInput({
 }: {
   value: unknown;
   onChange(next: unknown): void;
-}): React.ReactElement {
-  if (typeof value === 'boolean') {
+}): React.ReactElement {  if (typeof value === 'boolean') {
     return (
       <label className="lh-json-bool">
         <input type="checkbox" checked={value} onChange={(event) => onChange(event.target.checked)} />
@@ -87,6 +86,102 @@ function ScalarInput({
     );
   }
   return <span className="lh-json-null">null</span>;
+}
+
+type NewKeyKind = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
+
+function defaultValueForKind(kind: NewKeyKind): unknown {
+  switch (kind) {
+    case 'number':
+      return 0;
+    case 'boolean':
+      return false;
+    case 'object':
+      return {};
+    case 'array':
+      return [];
+    case 'null':
+      return null;
+    default:
+      return '';
+  }
+}
+
+/** Inline "new config item" form used by object nodes and the JSON root. */
+function AddKeyRow({
+  existing,
+  onAdd,
+}: {
+  existing: string[];
+  onAdd(key: string, value: unknown): void;
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState('');
+  const [kind, setKind] = useState<NewKeyKind>('string');
+  const [error, setError] = useState('');
+
+  const submit = (): void => {
+    const clean = key.trim();
+    if (!clean) {
+      setError('请输入键名');
+      return;
+    }
+    if (existing.includes(clean)) {
+      setError('该键已存在');
+      return;
+    }
+    onAdd(clean, defaultValueForKind(kind));
+    setKey('');
+    setKind('string');
+    setError('');
+    setOpen(false);
+  };
+
+  if (!open) {
+    return (
+      <button type="button" className="lh-json-addkey-btn" onClick={() => setOpen(true)}>
+        ＋ 新建配置项
+      </button>
+    );
+  }
+
+  return (
+    <div className="lh-json-addkey">
+      <input
+        autoFocus
+        className="lh-json-input lh-json-addkey-name"
+        value={key}
+        placeholder="键名，例如 variants"
+        onChange={(event) => {
+          setKey(event.target.value);
+          setError('');
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') submit();
+          if (event.key === 'Escape') setOpen(false);
+        }}
+      />
+      <select
+        className="lh-json-addkey-kind"
+        value={kind}
+        onChange={(event) => setKind(event.target.value as NewKeyKind)}
+      >
+        <option value="string">文本</option>
+        <option value="number">数字</option>
+        <option value="boolean">布尔</option>
+        <option value="object">对象</option>
+        <option value="array">数组</option>
+        <option value="null">null</option>
+      </select>
+      <button type="button" className="lh-json-addkey-confirm" onClick={submit}>
+        添加
+      </button>
+      <button type="button" className="lh-json-addkey-cancel" onClick={() => setOpen(false)}>
+        取消
+      </button>
+      {error && <span className="lh-json-addkey-error">{error}</span>}
+    </div>
+  );
 }
 
 interface JsonFieldProps {
@@ -184,6 +279,12 @@ function JsonField({ label, value, keys, depth, onChange }: JsonFieldProps): Rea
             />
           ),
         )}
+        {!isArrayContainer && (
+          <AddKeyRow
+            existing={Object.keys(objectValue ?? {})}
+            onAdd={(key, value) => onChange([...keys, key], value)}
+          />
+        )}
       </div>
     </section>
   );
@@ -224,7 +325,7 @@ export function JsonFormView(): React.ReactElement {
         cancelled = true;
       };
     }
-    if (!isJsonPath(path)) {
+    if (!isJsonLikePath(path)) {
       setPhase('unsupported');
       setDraft(undefined);
       setRawText('');
@@ -369,16 +470,24 @@ export function JsonFormView(): React.ReactElement {
 
         {phase === 'ready' &&
           (isRecord(draft) ? (
-            Object.entries(draft).map(([key, value]) => (
-              <JsonField
-                key={key}
-                label={key}
-                value={value}
-                keys={[key]}
-                depth={0}
-                onChange={updateAt}
+            <>
+              {Object.entries(draft).map(([key, value]) => (
+                <JsonField
+                  key={key}
+                  label={key}
+                  value={value}
+                  keys={[key]}
+                  depth={0}
+                  onChange={updateAt}
+                />
+              ))}
+              <AddKeyRow
+                existing={Object.keys(draft)}
+                onAdd={(key, value) =>
+                  setDraft((current: unknown) => ({ ...(isRecord(current) ? current : {}), [key]: value }))
+                }
               />
-            ))
+            </>
           ) : Array.isArray(draft) ? (
             <JsonField label="数组" value={draft} keys={[]} depth={0} onChange={updateAt} />
           ) : (

@@ -133,7 +133,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
 }
 
 .lh-model-viewport canvas {
@@ -932,21 +932,21 @@
    =========================================================================== */
 
 .lh-mpanel.lh-mmodel {
-  --bg-0: #07131d;
-  --bg-1: #08161f;
-  --bg-2: #0b1a24;
-  --bg-3: #12242e;
-  --bg-hover: #12262f;
-  --border: #243239;
-  --border-strong: #3d494f;
-  --text: #e5e9e8;
-  --text-dim: #bdc0c3;
-  --text-faint: #7b8186;
-  --accent: #7b8f8c;
-  --accent-strong: #6c817e;
-  --accent-soft: rgba(123, 143, 140, 0.16);
+  --bg-0: var(--lh-app-bg, #07131d);
+  --bg-1: var(--lh-panel-2, #08161f);
+  --bg-2: var(--lh-panel-2, #0b1a24);
+  --bg-3: var(--lh-panel-3, #12242e);
+  --bg-hover: var(--lh-hover, #12262f);
+  --border: var(--lh-border, #243239);
+  --border-strong: var(--lh-input-border, #3d494f);
+  --text: var(--lh-text, #e5e9e8);
+  --text-dim: var(--lh-text-dim, #bdc0c3);
+  --text-faint: var(--lh-text-weak, #7b8186);
+  --accent: var(--lh-sage, #7b8f8c);
+  --accent-strong: var(--lh-accent-strong, #6c817e);
+  --accent-soft: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
 
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
   color: var(--text);
 }
 
@@ -955,7 +955,7 @@
   min-width: 0;
   min-height: 0;
   display: flex;
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
   user-select: none;
 }
 
@@ -970,8 +970,8 @@
   align-items: center;
   gap: 2px;
   padding: 8px 0 10px;
-  background: #07131d;
-  border-right: 1px solid #243239;
+  background: var(--lh-app-bg, #07131d);
+  border-right: 1px solid var(--lh-border, #243239);
   overflow: hidden;
 }
 
@@ -987,17 +987,17 @@
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: #7b8f8c;
+  color: var(--lh-sage, #7b8f8c);
   cursor: pointer;
 }
 
 .lh-mtool-btn:hover:not(:disabled) {
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   background: rgba(123, 143, 140, 0.14);
 }
 
 .lh-mtool-btn.active {
-  color: #eef2f1;
+  color: var(--lh-strong-text, #eef2f1);
   background: rgba(123, 143, 140, 0.2);
   border-color: #35434a;
 }
@@ -1039,7 +1039,7 @@
   width: 22px;
   height: 1px;
   margin: 6px 0;
-  background: #243239;
+  background: var(--lh-border, #243239);
 }
 
 .lh-mtool-spacer {
@@ -1055,7 +1055,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
 }
 
 .lh-mmodel-loading {
@@ -1072,7 +1072,7 @@
 
 .lh-mmodel .lh-spinner {
   border-color: #2c3940;
-  border-top-color: #7b8f8c;
+  border-top-color: var(--lh-sage, #7b8f8c);
 }
 
 .lh-mmodel-notices {
@@ -1094,10 +1094,10 @@
   gap: 8px;
   max-width: 100%;
   padding: 5px 9px;
-  border: 1px solid #243239;
+  border: 1px solid var(--lh-border, #243239);
   border-radius: 4px;
   background: rgba(8, 22, 31, 0.92);
-  color: #bdc0c3;
+  color: var(--lh-text-dim, #bdc0c3);
   font-size: 11.5px;
   line-height: 1.45;
   pointer-events: auto;
@@ -1133,7 +1133,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   font-size: 13.5px;
   letter-spacing: 0.3px;
   cursor: pointer;
@@ -1149,7 +1149,7 @@
 }
 
 .lh-mmodel-issues:not(.has-issues) {
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
 }
 
 .lh-mmodel-issues svg {
@@ -1173,7 +1173,7 @@
 
 .lh-mmodel-loaderror-title {
   font-size: 15px;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-mmodel-loaderror-text {
@@ -1207,38 +1207,38 @@
   flex-direction: column;
   gap: 10px;
   padding: 26px 28px;
-  border: 1px solid #243239;
+  border: 1px solid var(--lh-border, #243239);
   border-radius: 6px;
-  background: #08161f;
-  color: #bdc0c3;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text-dim, #bdc0c3);
 }
 
 .lh-mmodel-blockstate-mark {
   font-size: 26px;
   line-height: 1;
-  color: #7b8f8c;
+  color: var(--lh-sage, #7b8f8c);
 }
 
 .lh-mmodel-blockstate-title {
   font-size: 16px;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-mmodel-blockstate-text {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #bdc0c3;
+  color: var(--lh-text-dim, #bdc0c3);
 }
 
 .lh-mmodel-blockstate-text .lh-mono {
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   font-size: 11.5px;
 }
 
 .lh-mmodel-blockstate-path {
   font-size: 11px;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   word-break: break-all;
 }
 

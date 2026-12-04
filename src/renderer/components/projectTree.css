@@ -97,12 +97,12 @@
   height: 12px;
   object-fit: contain;
   image-rendering: pixelated;
-  background: #e5e9e8;
+  background: var(--lh-text, #e5e9e8);
   border-radius: 1px;
 }
 
 .lh-tree-icon.texture {
-  background: #e5e9e8;
+  background: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-icon.doc {
@@ -294,7 +294,7 @@
 /* ==========================================================================
    Embedded mode (workspace left pane, design image 1)
    WorkspaceTabs owns the top tabs, so this pane is only the tree itself:
-   #07131d background, 22px rows, 12.5px text, 12×12 file markers and bytes.
+   var(--lh-app-bg, #07131d) background, 22px rows, 12.5px text, 12×12 file markers and bytes.
    ========================================================================== */
 
 .lh-tree-embedded {
@@ -303,15 +303,15 @@
   width: 270px;
   min-width: 0;
   max-width: none;
-  background: #07131d;
-  border-right: 1px solid #243239;
-  color: #bdc0c3;
+  background: var(--lh-app-bg, #07131d);
+  border-right: 1px solid var(--lh-border, #243239);
+  color: var(--lh-text-dim, #bdc0c3);
   font-size: 12.5px;
 }
 
 .lh-tree-embedded .lh-sidebar-body {
   padding: 4px 0 12px;
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
 }
 
 .lh-tree-embedded .lh-sidebar-body::-webkit-scrollbar {
@@ -324,9 +324,9 @@
 }
 
 .lh-tree-embedded .lh-sidebar-body::-webkit-scrollbar-thumb {
-  border: 2px solid #07131d;
+  border: 2px solid var(--lh-app-bg, #07131d);
   border-radius: 4px;
-  background: #243239;
+  background: var(--lh-border, #243239);
 }
 
 .lh-tree-embedded .lh-sidebar-body::-webkit-scrollbar-thumb:hover {
@@ -351,16 +351,16 @@
 
 .lh-tree-embedded .lh-tree-row:hover {
   background: rgba(229, 233, 232, 0.055);
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-tree-row.selected {
   background: #182b33;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-tree-row.selected .lh-tree-label {
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-tree-row.muted {
@@ -370,7 +370,7 @@
 /* A selected row must stay legible even when its progress mark is "vanilla". */
 .lh-tree-embedded .lh-tree-row.selected.muted {
   opacity: 1;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-tree-twisty {
@@ -399,7 +399,7 @@
 /* Overlay version folders (1.20.2, 1.21.2 …) read as group headings. */
 .lh-tree-embedded .lh-tree-row.overlay-group {
   margin-top: 3px;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   font-weight: 600;
 }
 
@@ -424,7 +424,7 @@
   background: transparent;
   border-color: transparent;
   padding: 0 2px;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   font-size: 10.5px;
   font-weight: 400;
 }
@@ -457,11 +457,11 @@
 
 .lh-tree-embedded .lh-tree-row.selected .lh-tree-size,
 .lh-tree-embedded .lh-tree-row.selected .lh-tree-count {
-  color: #7b8f8c;
+  color: var(--lh-sage, #7b8f8c);
 }
 
 .lh-tree-embedded .lh-tree-row.selected .lh-tree-twisty {
-  color: #7b8f8c;
+  color: var(--lh-sage, #7b8f8c);
 }
 
 /* ---------- hover toolbar: search / filter / new (keeps API, no extra chrome) ---------- */
@@ -474,7 +474,7 @@
   display: flex;
   gap: 1px;
   padding: 1px;
-  border: 1px solid #243239;
+  border: 1px solid var(--lh-border, #243239);
   border-radius: 4px;
   background: rgba(7, 19, 29, 0.94);
   opacity: 0;
@@ -498,7 +498,7 @@
   border: none;
   border-radius: 3px;
   background: transparent;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
@@ -506,7 +506,7 @@
 
 .lh-tree-mini-btn:hover {
   background: #182b33;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-mini-btn.active {
@@ -519,17 +519,17 @@
   gap: 4px;
   flex-shrink: 0;
   padding: 4px 6px 3px;
-  border-bottom: 1px solid #243239;
+  border-bottom: 1px solid var(--lh-border, #243239);
 }
 
 .lh-tree-embedded-search .lh-tree-search {
   height: 22px;
   min-width: 0;
   padding: 2px 7px;
-  border: 1px solid #243239;
+  border: 1px solid var(--lh-border, #243239);
   border-radius: 3px;
   background: #0a1822;
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   font-size: 12px;
 }
 
@@ -538,7 +538,7 @@
 }
 
 .lh-tree-embedded-search .lh-tree-search:focus {
-  border-color: #7b8f8c;
+  border-color: var(--lh-sage, #7b8f8c);
   box-shadow: none;
 }
 
@@ -548,7 +548,7 @@
   height: 20px;
   margin: 3px 6px 2px;
   padding: 0 8px;
-  border: 1px solid #243239;
+  border: 1px solid var(--lh-border, #243239);
   border-radius: 999px;
   background: #0d1c26;
   color: #e2b455;
@@ -557,7 +557,7 @@
 }
 
 .lh-tree-filter-note:hover {
-  border-color: #7b8f8c;
+  border-color: var(--lh-sage, #7b8f8c);
   color: #f0c877;
 }
 
@@ -576,20 +576,20 @@
   padding: 1px 2px;
   margin-bottom: 3px;
   border-radius: 0;
-  background: #07131d;
-  color: #bdc0c3;
+  background: var(--lh-app-bg, #07131d);
+  color: var(--lh-text-dim, #bdc0c3);
   font-size: 12px;
 }
 
 .lh-tree-embedded .lh-gallery-group-head:hover {
   background: rgba(229, 233, 232, 0.055);
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-gallery-twisty {
   width: 10px;
   font-size: 8px;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
 }
 
 .lh-tree-embedded .lh-gallery-group-label {
@@ -617,33 +617,33 @@
 
 .lh-tree-embedded .lh-gallery-tile:hover {
   background: rgba(229, 233, 232, 0.055);
-  border-color: #243239;
+  border-color: var(--lh-border, #243239);
 }
 
 .lh-tree-embedded .lh-gallery-tile.selected {
   background: #182b33;
-  border-color: #7b8f8c;
+  border-color: var(--lh-sage, #7b8f8c);
 }
 
 .lh-tree-embedded .lh-gallery-thumb-box {
   max-width: 56px;
   border-radius: 1px;
   background: #0d1c26;
-  box-shadow: inset 0 0 0 1px #243239;
+  box-shadow: inset 0 0 0 1px var(--lh-border, #243239);
 }
 
 .lh-tree-embedded .lh-gallery-name {
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   font-size: 10px;
 }
 
 .lh-tree-embedded .lh-gallery-tile.selected .lh-gallery-name {
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-empty-note {
   padding: 16px 10px;
-  color: #7b8186;
+  color: var(--lh-text-weak, #7b8186);
   line-height: 1.7;
 }
 

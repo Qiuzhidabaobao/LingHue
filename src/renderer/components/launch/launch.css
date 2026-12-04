@@ -6,15 +6,15 @@
 --------------------------------------------------------------------------- */
 
 .lh-launch {
-  --lh-launch-bg: #07131d;
-  --lh-launch-border: #243239;
-  --lh-launch-sep: #2c3940;
-  --lh-launch-sage: #7b8f8c;
-  --lh-launch-sage-hover: #8a9c99;
-  --lh-launch-input-border: #3d494f;
-  --lh-launch-text: #e5e9e8;
-  --lh-launch-text-dim: #bdc0c3;
-  --lh-launch-text-weak: #7b8186;
+  --lh-launch-bg: var(--lh-app-bg, #07131d);
+  --lh-launch-border: var(--lh-border, #243239);
+  --lh-launch-sep: var(--lh-border, #2c3940);
+  --lh-launch-sage: var(--lh-sage, #7b8f8c);
+  --lh-launch-sage-hover: var(--lh-sage-hover, #8a9c99);
+  --lh-launch-input-border: var(--lh-input-border, #3d494f);
+  --lh-launch-text: var(--lh-text, #e5e9e8);
+  --lh-launch-text-dim: var(--lh-text-dim, #bdc0c3);
+  --lh-launch-text-weak: var(--lh-text-weak, #7b8186);
 
   position: fixed;
   inset: 0;
@@ -70,7 +70,7 @@
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: 0.2px;
-  color: #eef2f1;
+  color: var(--lh-strong-text, #eef2f1);
   white-space: nowrap;
 }
 
@@ -79,7 +79,7 @@
   font-weight: 400;
   line-height: 1.2;
   letter-spacing: 0.3px;
-  color: #8b949c;
+  color: var(--lh-text-weak, #8b949c);
   white-space: nowrap;
 }
 
@@ -109,7 +109,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #c9d0d0;
+  color: var(--lh-text-dim, #c9d0d0);
   font-size: 15px;
   line-height: 1;
   cursor: pointer;
@@ -144,7 +144,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #c9d0d0;
+  color: var(--lh-text-dim, #c9d0d0);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
@@ -264,7 +264,7 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #c9d0d0;
+  color: var(--lh-text-dim, #c9d0d0);
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
@@ -299,7 +299,7 @@
   font-weight: 400;
   line-height: 1.2;
   letter-spacing: 1px;
-  color: #e9edee;
+  color: var(--lh-text-dim, #e9edee);
 }
 
 .lh-launch-headline {
@@ -308,7 +308,7 @@
   font-weight: 500;
   line-height: 1.15;
   letter-spacing: 6px;
-  color: #ffffff;
+  color: var(--lh-strong-text, #ffffff);
 }
 
 .lh-launch-actions {
@@ -496,7 +496,7 @@
   font-size: 18px;
   font-weight: 600;
   line-height: 1.35;
-  color: #ffffff;
+  color: var(--lh-strong-text, #ffffff);
 }
 
 .lh-launch-card-meta {
@@ -600,7 +600,7 @@
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 50%;
   background: rgba(7, 19, 29, 0.72);
-  color: #e5e9e8;
+  color: var(--lh-text, #e5e9e8);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;

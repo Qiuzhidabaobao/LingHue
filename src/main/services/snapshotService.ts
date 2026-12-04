@@ -61,8 +61,11 @@ export async function createSnapshot(store: ProjectStore, note = ''): Promise<Sn
     totalBytes,
     files,
   };
-  manifest.snapshots.push(record);
+  // Snapshots are a single rolling baseline: the newest one replaces all older
+  // snapshots (and their now-unreferenced blobs) instead of growing forever.
+  manifest.snapshots = [record];
   await store.saveSnapshotManifest(manifest);
+  await garbageCollectBlobs(store, manifest);
   // Snapshot data lives in the container, so the project now differs on disk.
   store.touch();
   return toMeta(record);

@@ -80,6 +80,8 @@ export interface TextureEditorState {
   color: string;
   symmetry: SymmetryMode;
   grid: boolean;
+  /** 3×3 tiled preview; the centre tile is the editable canvas. */
+  tilePreview: boolean;
   magnifier: boolean;
   rectFilled: boolean;
   moveTarget: 'all' | 'active';
@@ -111,6 +113,7 @@ export interface TextureEditorState {
   useColor(hex: string): void;
   setSymmetry(mode: SymmetryMode): void;
   setGrid(value: boolean): void;
+  setTilePreview(value: boolean): void;
   setMagnifier(value: boolean): void;
   setRectFilled(value: boolean): void;
   setMoveTarget(target: 'all' | 'active'): void;
@@ -328,6 +331,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   color: '#6cc07d',
   symmetry: 'off',
   grid: false,
+  tilePreview: false,
   magnifier: true,
   rectFilled: false,
   moveTarget: 'all',
@@ -476,6 +480,10 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   setGrid(value) {
     set({ grid: value });
     persistSettings({ grid: value });
+  },
+
+  setTilePreview(value) {
+    set({ tilePreview: value, fitRequest: useTextureEditorStore.getState().fitRequest + 1 });
   },
 
   setMagnifier(value) {

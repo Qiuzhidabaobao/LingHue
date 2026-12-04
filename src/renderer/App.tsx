@@ -3,10 +3,12 @@ import { LaunchPage } from './components/launch/LaunchPage';
 import { Toasts } from './components/Toasts';
 import { DialogHost } from './components/dialogs/DialogHost';
 import { WorkspaceShell } from './components/workspace/WorkspaceShell';
+import { ProjectScanOverlay } from './components/ProjectScanOverlay';
 import { api, errorMessage } from './api';
-import { applyAccent } from './theme';
+import { applyTheme } from './theme';
 import { useProjectStore } from './store/projectStore';
 import { useUiStore, type PanelId, type WorkspaceEditor } from './store/uiStore';
+import { useUpdateStore } from './store/updateStore';
 
 export default function App(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
@@ -14,13 +16,23 @@ export default function App(): React.ReactElement {
   const panelRequest = useUiStore((s) => s.panelRequest);
   const consumePanelRequest = useUiStore((s) => s.consumePanelRequest);
   const accent = useUiStore((s) => s.accent);
+  const background = useUiStore((s) => s.background);
 
   useEffect(() => {
-    applyAccent(accent);
-  }, [accent]);
+    applyTheme(accent, background);
+  }, [accent, background]);
 
   useEffect(() => {
     void bootstrap();
+    void useUpdateStore.getState().bootstrap();
+    // Fallback for a slow/blocked startup event: if the main-process check has
+    // not reached us after a few seconds, run one silent check ourselves. The
+    // store honours the "跳过此版本" preference for non-manual checks.
+    const timer = window.setTimeout(() => {
+      const update = useUpdateStore.getState();
+      if (update.preferences.autoCheck && !update.info && !update.checking) void update.check(false);
+    }, 6000);
+    return () => window.clearTimeout(timer);
   }, [bootstrap]);
 
   // `requestPanel` already routes legacy dockview panel ids onto workspace
@@ -30,10 +42,11 @@ export default function App(): React.ReactElement {
     consumePanelRequest();
   }, [panelRequest, consumePanelRequest]);
 
-  // Main-process events: menu commands, autosave, project changes.
+  // Main-process events: menu commands, autosave, project changes, updates.
   useEffect(() => {
     const unsubscribe = api.events.subscribe((event) => {
       useProjectStore.getState().handleEvent(event);
+      useUpdateStore.getState().handleEvent(event);
       if (event.type === 'menu') {
         void handleMenu(event.command, event.filePath);
       }
@@ -91,12 +104,14 @@ export default function App(): React.ReactElement {
       setActivePath: (path: string) => useProjectStore.getState().setActivePath(path),
       store: useProjectStore,
       ui: useUiStore,
+      update: useUpdateStore,
     };
   }, []);
 
   return (
     <div className="lh-app">
       {info ? <WorkspaceShell /> : <LaunchPage />}
+      <ProjectScanOverlay />
       <Toasts />
       <DialogHost />
     </div>
@@ -151,6 +166,9 @@ async function handleMenu(command: string, filePath?: string): Promise<void> {
       case 'export':
         if (store.info) ui.setDialog('export', true);
         else ui.notify('warning', '请先打开项目');
+        return;
+      case 'check-update':
+        void useUpdateStore.getState().check(true);
         return;
       default:
         return;

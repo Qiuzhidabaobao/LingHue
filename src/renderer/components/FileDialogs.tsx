@@ -50,10 +50,10 @@ export function ContextMenu({
     top: Math.min(y, window.innerHeight - 260),
     zIndex: 130,
     minWidth: 176,
-    background: 'var(--bg-2)',
-    border: '1px solid var(--border-strong)',
-    borderRadius: 8,
-    boxShadow: 'var(--shadow)',
+    background: '#08161f',
+    border: '1px solid #405155',
+    borderRadius: 6,
+    boxShadow: '0 14px 34px rgba(0, 0, 0, 0.55)',
     padding: '4px 0',
   };
 
@@ -61,7 +61,7 @@ export function ContextMenu({
     <div style={style} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       {items.map((item, index) =>
         item.separator ? (
-          <div key={`sep-${index}`} style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+          <div key={`sep-${index}`} style={{ height: 1, background: '#243239', margin: '4px 0' }} />
         ) : (
           <button
             key={item.label}
@@ -74,16 +74,18 @@ export function ContextMenu({
               padding: '6px 12px',
               background: 'transparent',
               border: 'none',
-              color: item.danger ? 'var(--danger)' : 'var(--text-dim)',
+              color: item.danger ? '#e2686c' : '#bdc0c3',
               fontSize: 12.5,
               cursor: item.disabled ? 'default' : 'pointer',
               opacity: item.disabled ? 0.4 : 1,
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'var(--bg-hover)';
+              e.currentTarget.style.background = '#12262f';
+              e.currentTarget.style.color = item.danger ? '#ff8a8d' : '#ffffff';
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.background = 'transparent';
+              e.currentTarget.style.color = item.danger ? '#e2686c' : '#bdc0c3';
             }}
             onClick={() => {
               onClose();
@@ -202,6 +204,74 @@ export function NewFileDialog({
       </div>
       <div className="lh-hint">
         贴图默认 16×16 透明画布；模型默认 `parent: block/cube_all`，贴图槽指向 `block/&lt;名称&gt;`；创建后自动标记为已修改。
+      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
+export function NewFolderDialog({
+  dir,
+  onClose,
+}: {
+  dir: string;
+  onClose(): void;
+}): React.ReactElement {
+  const [value, setValue] = useState(() => (dir ? `${dir}/new_folder` : 'new_folder'));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async (): Promise<void> => {
+    const target = value.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!target) {
+      setError('请输入文件夹路径');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      if (await useProjectStore.getState().createFolder(target)) onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="新建文件夹"
+      width={540}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="lh-btn ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="lh-btn primary" disabled={busy} onClick={() => void create()}>
+            {busy ? '创建中…' : '创建文件夹'}
+          </button>
+        </>
+      }
+    >
+      <div className="lh-field">
+        <span>文件夹路径（相对项目根目录）</span>
+        <input
+          autoFocus
+          className="lh-mono"
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value.replace(/\\/g, '/'));
+            setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void create();
+          }}
+        />
+      </div>
+      <div className="lh-hint">
+        空文件夹也会显示在项目文件树中。版本兼容里声明的 overlay 目录保存时会自动创建
+        <code> assets/minecraft</code> 等标准子目录。
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
@@ -343,6 +413,7 @@ export function DeleteFileDialog({
 export function useFileMenu(activePath: string | null): {
   openMenu(event: React.MouseEvent, path: string, isDir: boolean): void;
   openNew(dir?: string): void;
+  openNewFolder(dir?: string): void;
   layer: React.ReactNode;
 } {
   const info = useProjectStore((s) => s.info);
@@ -352,6 +423,7 @@ export function useFileMenu(activePath: string | null): {
   const notify = useUiStore((s) => s.notify);
   const [menu, setMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
   const [newDir, setNewDir] = useState<string | null>(null);
+  const [newFolderDir, setNewFolderDir] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
@@ -371,6 +443,7 @@ export function useFileMenu(activePath: string | null): {
     };
     return [
       { label: '新建文件…', onClick: () => setNewDir(dir) },
+      { label: '新建文件夹…', onClick: () => setNewFolderDir(dir) },
       ...(isFile
         ? [
             { label: '重命名…', onClick: () => setRenameTarget(target) },
@@ -398,7 +471,10 @@ export function useFileMenu(activePath: string | null): {
   const layer = (
     <>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
-      {newDir !== null && <NewFileDialog dir={newDir || defaultDirectoryFor(activePath)} onClose={() => setNewDir(null)} />}
+      {newDir !== null && <NewFileDialog dir={newDir} onClose={() => setNewDir(null)} />}
+      {newFolderDir !== null && (
+        <NewFolderDialog dir={newFolderDir} onClose={() => setNewFolderDir(null)} />
+      )}
       {renameTarget && (
         <RenameDialog path={renameTarget} files={files} onClose={() => setRenameTarget(null)} />
       )}
@@ -415,6 +491,9 @@ export function useFileMenu(activePath: string | null): {
     },
     openNew(dir) {
       setNewDir(dir ?? defaultDirectoryFor(activePath));
+    },
+    openNewFolder(dir) {
+      setNewFolderDir(dir ?? defaultDirectoryFor(activePath));
     },
     layer,
   };

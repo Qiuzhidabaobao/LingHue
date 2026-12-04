@@ -111,7 +111,7 @@ describe('snapshotService', () => {
     await expect(store.readFile(C)).rejects.toThrow();
   });
 
-  it('相同内容在不同快照间只保存一个 blob', async () => {
+  it('创建新快照时替换旧快照，并回收不再被引用的内容块', async () => {
     await store.writeFile(A, bytes('identical-content'));
     await store.writeFile(B, bytes('identical-content'));
     const first = await createSnapshot(store, 'first');
@@ -124,16 +124,21 @@ describe('snapshotService', () => {
     const second = await createSnapshot(store, 'second');
 
     blobNames = await fs.readdir(store.blobsDir);
+    // old A content is still referenced by B, so only the new A blob is added.
     expect(blobNames).toHaveLength(3);
 
     const manifest = await store.loadSnapshotManifest();
-    const firstRecord = manifest.snapshots.find((snapshot) => snapshot.id === first.id)!;
-    const secondRecord = manifest.snapshots.find((snapshot) => snapshot.id === second.id)!;
-    expect(new Set(firstRecord.files.map((file) => file.hash)).size).toBe(2);
+    // Rolling baseline: only the newest snapshot survives.
+    expect(manifest.snapshots).toHaveLength(1);
+    expect(manifest.snapshots[0]!.id).toBe(second.id);
+    expect(manifest.snapshots.some((snapshot) => snapshot.id === first.id)).toBe(false);
+
+    const secondRecord = manifest.snapshots[0]!;
     expect(new Set(secondRecord.files.map((file) => file.hash)).size).toBe(3);
-    for (const hash of new Set([...firstRecord.files, ...secondRecord.files].map((file) => file.hash))) {
+    for (const hash of new Set(secondRecord.files.map((file) => file.hash))) {
       expect(await store.hasBlob(hash)).toBe(true);
     }
+    await expect(readSnapshotFile(store, first.id, A)).rejects.toThrow('快照不存在');
   });
 
   it('CSV 带 BOM 且包含路径与状态，HTML 为深色报告并含摘要', async () => {
@@ -180,36 +185,33 @@ describe('snapshotService', () => {
     await expect(exportReport(store, meta.id, 'csv', '   ')).rejects.toThrow('导出路径为空');
   });
 
-  it('删除快照时回收孤立 blob，但保留被其他快照引用的 blob', async () => {
+  it('删除最新快照会回收全部快照 blob，但保留项目文件', async () => {
     await store.writeFile(A, bytes('A-v1'));
     await store.writeFile(B, bytes('B-v1'));
     await store.writeFile(C, bytes('shared-content'));
-    const first = await createSnapshot(store, 'first');
+    await createSnapshot(store, 'first');
 
     await store.writeFile(A, bytes('A-v2'));
     await store.writeFile(B, bytes('B-v2'));
     const second = await createSnapshot(store, 'second');
 
     const manifest = await store.loadSnapshotManifest();
-    const secondRecord = manifest.snapshots.find((snapshot) => snapshot.id === second.id)!;
-    const secondHashes = new Set(secondRecord.files.map((file) => file.hash));
-    // A-v1, B-v1, shared-content, pack.mcmeta, A-v2, B-v2
-    expect(await fs.readdir(store.blobsDir)).toHaveLength(6);
+    expect(manifest.snapshots).toHaveLength(1);
+    // A-v2, B-v2, shared-content, pack.mcmeta
+    expect(await fs.readdir(store.blobsDir)).toHaveLength(4);
 
     // An orphan blob (e.g. left by an interrupted snapshot) is collected, while
-    // every blob referenced by a remaining snapshot survives.
+    // every blob referenced by the remaining snapshot survives.
     await fs.writeFile(path.join(store.blobsDir, 'orphan-hash'), bytes('orphan'));
     expect(await garbageCollectBlobs(store)).toBe(1);
 
-    await deleteSnapshot(store, first.id);
-    const remainingBlobs = await fs.readdir(store.blobsDir);
-    expect(new Set(remainingBlobs)).toEqual(secondHashes);
-    for (const hash of secondHashes) expect(await store.hasBlob(hash)).toBe(true);
-    expect(text(await store.readBlob(secondRecord.files.find((file) => file.path === C)!.hash))).toBe(
-      'shared-content',
-    );
+    await deleteSnapshot(store, second.id);
+    expect(await fs.readdir(store.blobsDir)).toHaveLength(0);
+    await expect(diffSnapshot(store, second.id)).rejects.toThrow('快照不存在');
 
-    const afterDelete = await diffSnapshot(store, second.id);
-    expect(afterDelete.counts).toEqual({ added: 0, modified: 0, deleted: 0, unchanged: 4 });
+    // Deleting the baseline never touches the project's own files.
+    expect(text(await store.readFile(A))).toBe('A-v2');
+    expect(text(await store.readFile(B))).toBe('B-v2');
+    expect(text(await store.readFile(C))).toBe('shared-content');
   });
 });

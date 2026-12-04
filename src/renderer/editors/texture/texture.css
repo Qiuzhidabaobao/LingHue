@@ -3,19 +3,19 @@
 /* The workspace shell paints its own background; the editor keeps the
    launch-page palette so the rail / canvas / sidebar read as one surface. */
 .lh-tex-editor {
-  --bg-0: #07131d;
-  --bg-1: #07131d;
-  --bg-2: #08161f;
-  --bg-3: #12242e;
-  --bg-hover: #12262f;
-  --border: #243239;
-  --border-strong: #3d494f;
-  --text: #e5e9e8;
-  --text-dim: #bdc0c3;
-  --text-faint: #7b8186;
-  --accent: #7b8f8c;
-  --accent-strong: #6c817e;
-  --accent-soft: rgba(123, 143, 140, 0.16);
+  --bg-0: var(--lh-app-bg, #07131d);
+  --bg-1: var(--lh-app-bg, #07131d);
+  --bg-2: var(--lh-panel-2, #08161f);
+  --bg-3: var(--lh-panel-3, #12242e);
+  --bg-hover: var(--lh-hover, #12262f);
+  --border: var(--lh-border, #243239);
+  --border-strong: var(--lh-input-border, #3d494f);
+  --text: var(--lh-text, #e5e9e8);
+  --text-dim: var(--lh-text-dim, #bdc0c3);
+  --text-faint: var(--lh-text-weak, #7b8186);
+  --accent: var(--lh-sage, #7b8f8c);
+  --accent-strong: var(--lh-accent-strong, #6c817e);
+  --accent-soft: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
 
   width: 100%;
   min-width: 0;
@@ -90,7 +90,7 @@
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: #8f9a99;
+  color: var(--lh-text-weak, #8f9a99);
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -117,7 +117,7 @@
 }
 
 .lh-tex-rail-save {
-  color: #bdc0c3;
+  color: var(--lh-text-dim, #bdc0c3);
 }
 
 .lh-tex-rail-dirty {
@@ -143,7 +143,7 @@
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: #8f9a99;
+  color: var(--lh-text-weak, #8f9a99);
   cursor: pointer;
 }
 
@@ -248,12 +248,19 @@
   bottom: 10px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(7, 19, 29, 0.85);
+  background: color-mix(in srgb, var(--lh-app-bg, #07131d) 88%, transparent);
   border: 1px solid var(--border);
   font-size: 11px;
   color: var(--text-dim);
   pointer-events: none;
   z-index: 2;
+}
+
+.lh-tex-stage-badge-tile {
+  top: 10px;
+  bottom: auto;
+  border-color: var(--lh-sage, #7b8f8c);
+  color: var(--lh-sage, #7b8f8c);
 }
 
 .lh-tex-magnifier {
@@ -282,7 +289,7 @@
   height: 122px;
   image-rendering: pixelated;
   border-radius: 4px;
-  background: #07131d;
+  background: var(--lh-app-bg, #07131d);
 }
 
 .lh-tex-magnifier span {

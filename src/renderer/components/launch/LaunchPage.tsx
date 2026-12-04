@@ -3,6 +3,7 @@ import type { HomePreferences, HomeState, RecentProjectEntry, RecentView } from 
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { useUpdateStore } from '../../store/updateStore';
 import { createSampleProject } from '../../utils/sampleProject';
 import { LaunchHeader } from './LaunchHeader';
 import { RecentProjects } from './RecentProjects';
@@ -24,6 +25,8 @@ export function LaunchPage(): React.ReactElement {
   const appInfo = useProjectStore((s) => s.appInfo);
   const notify = useUiStore((s) => s.notify);
   const setDialog = useUiStore((s) => s.setDialog);
+  const updateInfo = useUpdateStore((s) => s.info);
+  const openUpdateDialog = useUpdateStore((s) => s.openDialog);
   const [home, setHome] = useState<HomeState | null>(null);
   const [appVersion, setAppVersion] = useState('');
   const [openingPath, setOpeningPath] = useState<string | null>(null);
@@ -175,6 +178,11 @@ export function LaunchPage(): React.ReactElement {
       </main>
 
       <footer className="lh-launch-footer">
+        {updateInfo?.available && (
+          <button type="button" className="lh-launch-update-badge" onClick={openUpdateDialog}>
+            发现新版本 v{updateInfo.latestVersion} · 查看
+          </button>
+        )}
         {appVersion ? `LingHue·Texture maker ${appVersion}` : 'LingHue·Texture maker'}
       </footer>
     </div>

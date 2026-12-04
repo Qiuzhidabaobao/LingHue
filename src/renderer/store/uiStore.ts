@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { applyAccent, readStoredAccent } from '../theme';
+import { applyAccent, applyTheme, readStoredAccent, readStoredBackground } from '../theme';
 
 /**
  * Legacy dockview panel ids. Kept so older callers (smoke script, model editor,
@@ -49,6 +49,7 @@ export type DialogName =
   | 'export'
   | 'snapshot'
   | 'settings'
+  | 'projectSettings'
   | 'newProject'
   | 'openProject'
   | 'importPack'
@@ -105,6 +106,9 @@ interface UiState {
   /** UI accent colour (persisted in localStorage; default = original emerald). */
   accent: string;
   setAccent(value: string): void;
+  /** Custom app background colour; text contrast follows it automatically. */
+  background: string;
+  setBackground(value: string): void;
 }
 
 let notificationId = 1;
@@ -152,6 +156,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     export: false,
     snapshot: false,
     settings: false,
+    projectSettings: false,
     newProject: false,
     openProject: false,
     importPack: false,
@@ -207,6 +212,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   setAccent(value) {
     applyAccent(value);
     set({ accent: value });
+  },
+
+  background: readStoredBackground(),
+  setBackground(value) {
+    applyTheme(get().accent, value);
+    set({ background: value });
   },
 }));
 

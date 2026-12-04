@@ -2,6 +2,7 @@
 
 一款桌面端 Minecraft 材质包制作工具：内置像素绘制器、快照回滚、原版对照与绘制队列，
 一个项目导出 Java 版 + 基岩版双版本兼容包，并支持 Java 方块模型 / blockstate 的 3D 可视化编辑。
+启动时自动检查 GitHub 新版本，多版本导出可一次生成多个游戏版本的 ZIP。
 
 > **项目文件夹 = Java 材质包文件夹**：根目录就是 `pack.mcmeta` + `assets/`，放进
 > `.minecraft/resourcepacks` 后改完贴图按 `F3+T` 即可热重载 —— 不用导出、不用打包。
@@ -31,14 +32,14 @@
 
 | 里程碑 | 能力 |
 |---|---|
-| M1 | Electron 骨架、IPC 白名单、**目录式项目（即 Java 材质包）**、`pack.mcmeta` 自动同步、文件树、状态栏、旧版 `.mcproj` 自动迁移 |
-| M2 | Canvas 2D 像素绘制器：铅笔/橡皮/填充/取色/直线/矩形/移动、最近邻缩放、撤销重做、多图层、调色板、对称、动画帧编辑、原版并排/叠加/闪烁对照 |
-| M3 | Java + 基岩导出引擎：`pack_format` 查表、1.13 路径改名、lang 格式转换、`terrain_texture.json`、`flipbook_textures.json`、基岩 `manifest.json`、增量/全量、校验报告 |
-| M4 | 内容寻址快照、三态文件对比树、单文件恢复/整体回滚、CSV/HTML 差异报告 |
-| M5 | **导入现有材质包（文件夹 / zip / jar）**、原版 jar 参考索引、依次绘制队列、三态进度看板 |
+| M1 | Electron 骨架、IPC 白名单、**目录式项目（即 Java 材质包）**、`pack.mcmeta` 自动同步、文件树（含空文件夹/新建文件夹）、状态栏、旧版 `.mcproj` 自动迁移 |
+| M2 | Canvas 2D 像素绘制器：铅笔/橡皮/填充/取色/直线/矩形/移动、最近邻缩放、撤销重做、多图层、调色板、对称、动画帧编辑、原版并排/叠加/闪烁对照、**3×3 连续贴图视图** |
+| M3 | Java + 基岩导出引擎：`pack_format` 查表、1.13 路径改名、lang 格式转换、`terrain_texture.json`、`flipbook_textures.json`、基岩 `manifest.json`、增量/全量、校验报告、**一次批量导出多个版本** |
+| M4 | 内容寻址快照（**只保留最新一份，自动回收旧 blob**）、三态文件对比树、单文件恢复/整体回滚、CSV/HTML 差异报告 |
+| M5 | **导入现有材质包（文件夹 / zip / jar）**、原版 jar 参考索引（**打开项目后自动从 Mojang 官方源下载**）、依次绘制队列、三态进度看板 |
 | M6 | 单张/平铺/动画播放/3D 方块预览（three.js） |
 | M7 | 方块模型与 blockstate 编辑：JSON 往返、表单面板、3D 视口、TransformControls 拖拽（1/16 吸附 + 撤销联动）、引用校验 |
-| M8 | 版本数据在线热更新（内置表兜底）、图层/调色板/对称等高级编辑、**一键热测试**、**Minecraft 多版本兼容（supported_formats + overlays）** |
+| M8 | 版本数据在线热更新（内置表兜底）、图层/调色板/对称等高级编辑、**一键热测试**、**项目级多版本兼容（自动创建 overlay 目录）**、**启动检查 GitHub 更新**、**设置内日志中心**、**自定义主题背景与自动对比文字** |
 
 ### 多版本兼容（Minecraft 原生方案）
 
@@ -58,6 +59,36 @@
   贴图可正常识别、编辑。
 - 导出 Java 包时保留 `overlays` 与 `supported_formats`；基岩版会丢弃 overlay 并在报告中说明。
 - 目标版本切换时只更新 `pack_format`，不会破坏多版本配置。
+- 导出弹窗 → **多版本批量**：勾选多个 Java / 基岩版本并选择输出文件夹，一次生成多个独立 ZIP；
+  可用「按兼容范围选择」自动勾选 `supported_formats` 覆盖的版本，同名文件会追加序号而不是覆盖。
+- 版本兼容设置已移动到 **项目 → 项目设置**（只影响当前项目）；保存 overlay 时会自动创建
+  `<目录>/assets/minecraft/{textures,models,blockstates,lang}`，空文件夹会显示在文件树中。
+- 文件树支持右键 / 工具栏 **新建文件夹**。
+
+### 主题与外观
+
+- 外观支持自定义 **强调色** 与 **背景色**（深色 / 浅色预设或取色器）。
+- 文字颜色按背景亮度自动选择深色/浅色，保证浅色背景下也清晰可读。
+- 选择会持久化到 `localStorage`，下次启动自动应用。
+
+### 快速编辑
+
+- 点击 blockstate 的 `.json` 会自动切到 **json表单**；任意对象（含根节点）都可「＋ 新建配置项」。
+- **pack.mcmeta** 同样在 `json表单` 中打开，可直接编辑 `pack_format`、`supported_formats`、
+  `overlays`、`description` 与自定义字段；保存后自动同步项目状态和 overlay 目录。
+- 贴图工具栏的 **连续贴图** 按钮提供 3×3 平铺预览，只有中间方块可绘制，便于检查接缝。
+- 打开 / 新建 / 导入项目时显示扫描加载动画；后台从 **Mojang 官方下载源** 获取与目标 Java 版本
+  匹配的原版客户端 jar（优先项目目标版本，找不到用官方最新 release），缓存后导入原版参考资源，
+  不阻塞项目打开；失败只写日志。
+
+### 快照与更新
+
+- **快照只保留最新一份**：作为增量导出与文件对比的滚动基准，创建/更新时替换旧快照并回收旧内容块，
+  项目内 `.linghue/snapshots/` 不会无限增长。
+- **启动检查更新**：启动后自动读取 GitHub Releases（失败静默写日志）；发现新版本可立即更新
+  （下载 → SHA-256 校验 → 启动安装程序）、暂不更新或跳过该版本。设置 → 更新 可手动检查与恢复。
+- **设置 → 日志**：主进程 / 渲染进程的警告、错误与关键操作按天写入用户数据目录的 `logs/`，
+  可在应用内搜索、筛选、复制、打开文件夹与清空。
 
 ## 项目结构
 
@@ -110,19 +141,23 @@ npm run github:push  # 发布到 GitHub（需要 token，见 docs/版本管理.m
 
 ```
 src/
-├── main/          Electron 主进程：窗口、IPC 白名单、项目目录、快照、导入、导出、热测试、版本数据
-│   ├── services/  projectStore / snapshotService / referenceService / packImporter / hotInstall / exportEngine / versionService
-│   └── utils/     fsx（路径安全、原子写）/ hash（blake3）/ zip（fflate）
+├── main/          Electron 主进程：窗口、IPC 白名单、项目目录、快照、导入、导出、热测试、版本数据、日志、更新
+│   ├── services/  projectStore / snapshotService / referenceService / packImporter / hotInstall /
+│   │              exportEngine / versionService / homeService / logService / updateService / minecraftService
+│   └── utils/     fsx（路径安全、原子写）/ hash（blake3）/ zip（fflate）/ thumbnail
 ├── preload/       contextBridge 白名单 API（window.api）
-├── shared/        双端共享类型、版本表、路径映射、动画 mcmeta、模型格式
-└── renderer/      React 界面：dockview 停靠、文件树、属性栏、贴图/模型/预览/对比/队列面板
+├── shared/        双端共享类型、版本表、路径映射、动画 mcmeta、模型格式、主题调色板
+└── renderer/      React 界面：启动页、工作区（贴图 / 模型 / JSON / 文本 / 预览 / 对比 / 队列）、弹窗与设置
 ```
 
-- **进程边界**：文件读写、ZIP、哈希、导出打包、网络都在主进程完成；渲染进程只通过
-  `window.api` 的 IPC 白名单访问，`contextIsolation` 开启，渲染进程不直接碰 fs。
+- **进程边界**：文件读写、ZIP、哈希、导出打包、网络（更新检查/下载、版本数据）都在主进程完成；
+  渲染进程只通过 `window.api` 的 IPC 白名单访问，`contextIsolation` 开启，渲染进程不直接碰 fs。
+- **网络**：更新检查与下载使用 Electron `net.fetch`（遵循系统代理与证书），安装包落地后校验 SHA-256；
+  版本数据在线源不可用时静默回退内置表。
 - **写入策略**：每次编辑直接落盘（所以热测试能立刻生效），单个文件用临时文件 + rename 原子写；
-  需要“后悔药”时用快照（内容寻址、去重）。
-- **快照与对比**：快照基准 + 三态差异 + 单文件/整体回滚；导出前可自动快照。
+  需要“后悔药”时用快照（内容寻址、只保留最新、自动 GC）。
+- **快照与对比**：最新快照基准 + 三态差异 + 单文件/整体回滚；导出前可自动快照。
+- **日志**：主进程统一写入按天滚动的文本日志，渲染进程 warn/error 与未捕获异常经 IPC 汇总到同一处。
 
 ## 测试
 
@@ -135,7 +170,8 @@ npm test
 
 ## 已知取舍
 
-- 项目直接在工作目录内修改（实时生效），大项目的快照首次保存会占用较多磁盘；可随时删除旧快照回收 blob。
+- 项目直接在工作目录内修改（实时生效），大项目的快照首次保存会占用较多磁盘；快照只保留最新一份，
+  旧内容块会在下次更新快照时自动回收。
 - 基岩版首版只做贴图 + 语言，声音/实体映射为二期（D7）；基岩导出自动丢弃 `models/`、`blockstates/`（D9）。
 - 首版模型编辑只支持方块模型，物品模型后置。
 - 版本数据在线源不可用时静默使用内置表（R2）。

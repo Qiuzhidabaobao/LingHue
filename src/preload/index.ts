@@ -3,16 +3,20 @@ import { IPC } from '@shared/ipcChannels';
 import type { LingHueApi } from './api';
 import type {
   AppEvent,
+  BatchExportRequest,
   CreateProjectOptions,
   ExportMode,
   ExportRequest,
   ExportTarget,
   HomePreferences,
+  LogWriteRequest,
   PackImportRequest,
   ProgressState,
   ProjectConfig,
   ReferenceSourceKind,
   SaveFileOptions,
+  UpdateInfo,
+  UpdatePreferences,
 } from '@shared/types';
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
@@ -47,6 +51,7 @@ const api: LingHueApi = {
     renameFile: (from, to) => invoke(IPC.projectRenameFile, from, to),
     updateConfig: (patch: Partial<ProjectConfig>) => invoke(IPC.projectUpdateConfig, patch),
     updatePackMeta: (meta) => invoke(IPC.projectUpdatePackMeta, meta),
+    createFolder: (path: string) => invoke(IPC.projectCreateFolder, path),
     setProgress: (path: string, state: ProgressState) => invoke(IPC.projectSetProgress, path, state),
     setProgressBulk: (entries) => invoke(IPC.projectSetProgressBulk, entries),
   },
@@ -63,6 +68,24 @@ const api: LingHueApi = {
   exportPack: {
     validate: (targets: ExportTarget[], mode: ExportMode) => invoke(IPC.exportValidate, targets, mode),
     run: (request: ExportRequest) => invoke(IPC.exportRun, request),
+    runBatch: (request: BatchExportRequest) => invoke(IPC.exportBatchRun, request),
+  },
+  logs: {
+    list: () => invoke(IPC.logsList),
+    read: (name: string, maxLines?: number) => invoke(IPC.logsRead, name, maxLines),
+    clear: () => invoke(IPC.logsClear),
+    openDir: () => invoke(IPC.logsOpenDir),
+    write: (request: LogWriteRequest) => invoke(IPC.logsWrite, request),
+  },
+  update: {
+    state: () => invoke(IPC.updateState),
+    check: () => invoke(IPC.updateCheck),
+    setPreferences: (patch: Partial<UpdatePreferences>) => invoke(IPC.updateSetPreferences, patch),
+    skip: (version: string) => invoke(IPC.updateSkip, version),
+    resetSkip: () => invoke(IPC.updateResetSkip),
+    download: (info: UpdateInfo) => invoke(IPC.updateDownload, info),
+    install: (filePath: string) => invoke(IPC.updateInstall, filePath),
+    openRelease: (url: string) => invoke(IPC.updateOpenRelease, url),
   },
   reference: {
     import: (kind: ReferenceSourceKind, sourcePath: string) => invoke(IPC.referenceImport, kind, sourcePath),
