@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AppEvent,
   AppInfo,
+  CreateProjectOptions,
   FileEntry,
   HotInstallResult,
   PackImportRequest,
@@ -40,7 +41,7 @@ interface ProjectState {
   lastSavedAt: string | null;
 
   bootstrap(): Promise<void>;
-  createProject(dirPath: string, name: string): Promise<boolean>;
+  createProject(dirPath: string, name: string, options?: CreateProjectOptions): Promise<boolean>;
   openProject(dirPath: string): Promise<boolean>;
   importPack(request: PackImportRequest): Promise<boolean>;
   installHot(mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult | null>;
@@ -90,10 +91,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }
   },
 
-  async createProject(dirPath, name) {
+  async createProject(dirPath, name, options) {
     set({ loading: true, error: null });
     try {
-      const info = await api.project.create(dirPath, name);
+      const info = await api.project.create(dirPath, name, options);
       set({ info, activePath: pickInitialFile(info.files), snapshots: [], referenceFiles: [] });
       notify('success', '项目已创建', info.filePath);
       return true;

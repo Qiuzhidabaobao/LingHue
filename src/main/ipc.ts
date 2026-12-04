@@ -4,9 +4,11 @@ import path from 'node:path';
 import { IPC } from '@shared/ipcChannels';
 import type {
   AppEvent,
+  CreateProjectOptions,
   ExportMode,
   ExportRequest,
   ExportTarget,
+  HomePreferences,
   HotInstallResult,
   PackImportRequest,
   ProgressState,
@@ -14,15 +16,18 @@ import type {
   ReferenceSourceKind,
   SaveFileOptions,
 } from '@shared/types';
-import type { PackMeta } from '@shared/packmeta';
-import { ProjectStore, defaultProjectConfig } from './services/projectStore';
+import type { PackFormatRange, PackMeta } from '@shared/packmeta';
+import { withSupportedFormats } from '@shared/packmeta';
+import { ProjectStore } from './services/projectStore';
 import * as snapshots from './services/snapshotService';
 import * as reference from './services/referenceService';
 import * as exportEngine from './services/exportEngine';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
 import { VersionService } from './services/versionService';
+import { HomeService } from './services/homeService';
 import { pathExists } from './utils/fsx';
+import { packThumbnail } from './utils/thumbnail';
 
 /** Default `resourcepacks` folder of the vanilla launcher, if present. */
 function detectResourcePacksDir(): string | null {
@@ -43,14 +48,9 @@ function detectResourcePacksDir(): string | null {
   return null;
 }
 
-function defaultJavaPackFormat(): number {
-  const target = defaultProjectConfig('x').settings.exportTargets.find((entry) => entry.edition === 'java')?.version;
-  const entry = target ? getVersionService().findJava(target) : undefined;
-  return entry?.packFormat ?? 46;
-}
-
 let store: ProjectStore | null = null;
 let versionService: VersionService | null = null;
+let homeService: HomeService | null = null;
 let getWindow: () => BrowserWindow | null = () => null;
 const detachers: Array<() => void> = [];
 
@@ -63,9 +63,17 @@ export function getVersionService(): VersionService {
   return versionService;
 }
 
+export function getHomeService(): HomeService {
+  if (!homeService) throw new Error('启动页服务尚未初始化');
+  return homeService;
+}
+
 export async function initServices(): Promise<void> {
-  versionService = new VersionService(app.getPath('userData'));
+  const userDataDir = app.getPath('userData');
+  versionService = new VersionService(userDataDir);
   await versionService.load();
+  homeService = new HomeService(userDataDir);
+  await homeService.load();
 }
 
 function emit(event: AppEvent): void {
@@ -117,6 +125,33 @@ async function closeCurrent(): Promise<void> {
   }
 }
 
+/**
+ * Adds the currently open project to the launch page's recent list. Failure is
+ * logged only: a broken recent list must never block opening a project.
+ */
+async function recordSession(target: ProjectStore): Promise<void> {
+  try {
+    const info = await target.sessionInfo();
+    const prefs = getHomeService().state().preferences;
+    const exportTargets = info.config.settings.exportTargets;
+    const javaVersion =
+      exportTargets.find((entry) => entry.edition === 'java')?.version ?? prefs.defaultJavaVersion;
+    const bedrockVersion =
+      exportTargets.find((entry) => entry.edition === 'bedrock')?.version ?? prefs.defaultBedrockVersion;
+    await getHomeService().record({
+      path: info.filePath,
+      name: info.config.name,
+      javaVersion,
+      bedrockVersion,
+      packFormat: info.packFormat,
+      fileCount: info.files.length,
+      thumbnail: packThumbnail(info.filePath),
+    });
+  } catch (err) {
+    console.error('[home] 记录最近项目失败：', err);
+  }
+}
+
 const wrap = <T>(fn: (...args: never[]) => Promise<T>) => {
   return async (_event: Electron.IpcMainInvokeEvent, ...args: unknown[]): Promise<T> => {
     try {
@@ -131,6 +166,20 @@ const wrap = <T>(fn: (...args: never[]) => Promise<T>) => {
     }
   };
 };
+
+/**
+ * Normalizes the new-project dialog's compatibility range. Both bounds must be
+ * finite numbers; anything else is treated as "no explicit range".
+ */
+function normalizeSupportedFormats(
+  value: CreateProjectOptions['supportedFormats'],
+): PackFormatRange | null {
+  if (!value || typeof value !== 'object') return null;
+  const { min, max } = value;
+  if (typeof min !== 'number' || !Number.isFinite(min)) return null;
+  if (typeof max !== 'number' || !Number.isFinite(max)) return null;
+  return { min: Math.min(min, max), max: Math.max(min, max) };
+}
 
 export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   getWindow = windowGetter;
@@ -236,10 +285,45 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.projectCreate,
-    wrap(async (dirPath: string, name: string) => {
+    wrap(async (dirPath: string, name: string, options: CreateProjectOptions = {}) => {
       await closeCurrent();
-      store = await ProjectStore.create(dirPath, name, defaultJavaPackFormat());
+      const prefs = getHomeService().state().preferences;
+      const javaVersion = options.javaVersion?.trim() || prefs.defaultJavaVersion;
+      const bedrockVersion = options.bedrockVersion?.trim() || prefs.defaultBedrockVersion;
+      const packFormat = getVersionService().findJava(javaVersion)?.packFormat ?? 46;
+      store = await ProjectStore.create(dirPath, name, packFormat);
+
+      // New projects start with the launch-page target versions so the first
+      // export matches what the user picked on the welcome screen, and keep the
+      // description the user typed in the dialog.
+      const description = options.description?.trim() ?? '';
+      const packDescription = description || `${name} — made with LingHue`;
+      await store.updateConfig({
+        description,
+        java: { description: packDescription },
+        settings: {
+          ...store.config.settings,
+          exportTargets: [
+            { edition: 'java', version: javaVersion },
+            { edition: 'bedrock', version: bedrockVersion },
+          ],
+        },
+      });
+
+      // An explicit compatibility range is written to pack.mcmeta together with
+      // the effective description; without a range nothing is added.
+      const supportedFormats = normalizeSupportedFormats(options.supportedFormats);
+      if (supportedFormats || description) {
+        const meta = withSupportedFormats(store.packMeta, supportedFormats);
+        await store.updatePackMeta({
+          ...meta,
+          pack: { ...meta.pack, description: packDescription },
+        });
+      }
+
+      store.markClean();
       attachStoreEvents(store);
+      await recordSession(store);
       return store.sessionInfo();
     }),
   );
@@ -250,6 +334,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       await closeCurrent();
       store = await ProjectStore.open(dirPath);
       attachStoreEvents(store);
+      await recordSession(store);
       return store.sessionInfo();
     }),
   );
@@ -262,6 +347,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
       });
       attachStoreEvents(store);
+      await recordSession(store);
       return store.sessionInfo();
     }),
   );
@@ -302,6 +388,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const current = requireStore();
       await current.saveAs(filePath);
       updateWindowTitle(current);
+      await recordSession(current);
       return current.sessionInfo();
     }),
   );
@@ -528,6 +615,26 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   );
 
   ipcMain.handle(
+    IPC.homeGet,
+    wrap(async () => getHomeService().state()),
+  );
+
+  ipcMain.handle(
+    IPC.homeSetPreferences,
+    wrap(async (patch: Partial<HomePreferences>) => getHomeService().setPreferences(patch ?? {})),
+  );
+
+  ipcMain.handle(
+    IPC.homeRemoveRecent,
+    wrap(async (target: string) => getHomeService().removeRecent(target)),
+  );
+
+  ipcMain.handle(
+    IPC.homeClearRecents,
+    wrap(async () => getHomeService().clearRecents()),
+  );
+
+  ipcMain.handle(
     IPC.shellOpenPath,
     wrap(async (target: string) => {
       await shell.openPath(target);
@@ -555,6 +662,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       await closeCurrent();
       store = await ProjectStore.open(targetPath);
       attachStoreEvents(store);
+      await recordSession(store);
       return store.sessionInfo();
     }),
   );

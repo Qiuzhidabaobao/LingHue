@@ -50,6 +50,11 @@ export const IPC = {
   versionsGet: 'versions:get',
   versionsUpdate: 'versions:update',
 
+  homeGet: 'home:get',
+  homeSetPreferences: 'home:set-preferences',
+  homeRemoveRecent: 'home:remove-recent',
+  homeClearRecents: 'home:clear-recents',
+
   shellOpenPath: 'shell:open-path',
   shellOpenExternal: 'shell:open-external',
   shellShowItem: 'shell:show-item',

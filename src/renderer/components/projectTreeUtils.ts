@@ -36,6 +36,17 @@ export function directoryOf(path: string): string {
   return index > 0 ? normalized.slice(0, index) : '';
 }
 
+/**
+ * Compact file size for tree rows (design ref: raw byte count for small files).
+ * `FileEntry.size` is always in bytes.
+ */
+export function formatTreeFileSize(size: number | null | undefined): string {
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '';
+  if (size < 1024) return String(Math.round(size));
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Drops the noisy `assets/minecraft/` prefix and shortens very deep paths. */
 export function shortenGroupLabel(dir: string, maxLength = 44): string {
   if (!dir) return '(pack 根目录)';

@@ -4,12 +4,15 @@ import { mapExportPath } from '@shared/export/pathMap';
 import { api, toBytes } from '../api';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
-import { useFileMenu } from './FileDialogs';
+import type { FileView } from '../store/uiStore';
+import { ContextMenu, useFileMenu } from './FileDialogs';
+import type { MenuItem } from './FileDialogs';
 import {
   GALLERY_PAGE_SIZE,
   collectTextureEntries,
   fileNameOf,
   findOverlayForPath,
+  formatTreeFileSize,
   galleryPageCount,
   groupTextureEntries,
   hasMoreGalleryItems,
@@ -122,6 +125,50 @@ function Thumb({ path, source }: { path: string; source: 'project' | 'reference'
 }
 
 /**
+ * Embedded tree file marker: a 12×12 square that renders the real thumbnail
+ * when the file is a texture and a muted placeholder for other file kinds.
+ * Loading is viewport-gated so opening a pack does not read hundreds of PNGs.
+ */
+function TreeFileIcon({
+  path,
+  source,
+  texture,
+}: {
+  path: string;
+  source: 'project' | 'reference';
+  texture: boolean;
+}): React.ReactElement {
+  const boxRef = useRef<HTMLSpanElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => cachedThumb(path, source) !== null);
+  useEffect(() => {
+    if (!texture || visible) return undefined;
+    const node = boxRef.current;
+    if (!node) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [texture, visible]);
+  if (!texture) return <span className="lh-tree-icon doc" aria-hidden />;
+  return (
+    <span className="lh-tree-icon texture" ref={boxRef}>
+      {visible && <ThumbImage path={path} source={source} className="lh-tree-icon-img" />}
+    </span>
+  );
+}
+
+/**
  * Larger gallery tile thumbnail. Reuses the shared blob-URL cache and only
  * starts reading the file once the tile approaches the sidebar viewport.
  */
@@ -170,6 +217,13 @@ const PROGRESS_LABEL: Record<ProgressState, string> = {
 type FilterState = 'all' | ProgressState;
 type TreeView = 'list' | 'gallery';
 
+const FILTER_LABEL: Record<FilterState, string> = {
+  all: '全部',
+  todo: '未开始',
+  modified: '已修改',
+  vanilla: '沿用',
+};
+
 const VIEW_STORAGE_KEY = 'lh.projectTree.view';
 
 function readStoredView(): TreeView {
@@ -189,7 +243,19 @@ function storeView(view: TreeView): void {
   }
 }
 
-export function ProjectTree(): React.ReactElement {
+/**
+ * `fileView` lives in uiStore and is written by WorkspaceTabs. The standalone
+ * tree (no `embedded` prop) reuses the same slice for its own tab buttons.
+ */
+export interface ProjectTreeProps {
+  /**
+   * Embedded in the workspace shell: the top tabs / search / view switch are
+   * owned by WorkspaceTabs, so only the tree body and hover tools are rendered.
+   */
+  embedded?: boolean;
+}
+
+export function ProjectTree({ embedded = false }: ProjectTreeProps): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const referenceFiles = useProjectStore((s) => s.referenceFiles);
   const activePath = useProjectStore((s) => s.activePath);
@@ -197,17 +263,26 @@ export function ProjectTree(): React.ReactElement {
   const versions = useProjectStore((s) => s.versions);
   const requestPanel = useUiStore((s) => s.requestPanel);
 
-  const [tab, setTab] = useState<'project' | 'reference'>('project');
+  const fileView = useUiStore((s) => s.fileView);
+  const setFileView = useUiStore((s) => s.setFileView);
+  const isProject = fileView === 'project';
+
   const [bedrockView, setBedrockView] = useState(false);
   const [filter, setFilter] = useState<FilterState>('all');
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const expandedInitialised = useRef(false);
   const fileMenu = useFileMenu(activePath);
 
   const [view, setView] = useState<TreeView>(readStoredView);
   const [galleryPage, setGalleryPage] = useState(1);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+
+  // Embedded mode keeps the (design-image-1) top of the pane clean; search and
+  // filter stays reachable through a hover toolbar so no capability is lost.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const bedrockTarget = info?.config.settings.exportTargets.find((t) => t.edition === 'bedrock')?.version ?? '1.21.0';
 
@@ -225,17 +300,17 @@ export function ProjectTree(): React.ReactElement {
   const progress = info?.config.progress ?? {};
 
   const visibleFiles = useMemo(() => {
-    const source = tab === 'project' ? info?.files ?? [] : referenceFiles;
+    const source = isProject ? info?.files ?? [] : referenceFiles;
     return source.filter((file) => {
       if (query && !file.path.toLowerCase().includes(query.toLowerCase())) return false;
-      if (tab === 'project' && filter !== 'all') {
+      if (isProject && filter !== 'all') {
         const state = progress[file.path]?.state ?? 'todo';
         if (state !== filter) return false;
       }
       if (bedrockPaths && !bedrockPaths.has(file.path)) return false;
       return true;
     });
-  }, [info?.files, referenceFiles, tab, query, filter, progress, bedrockPaths]);
+  }, [info?.files, referenceFiles, isProject, query, filter, progress, bedrockPaths]);
 
   const tree = useMemo(() => buildTree(visibleFiles, bedrockPaths), [visibleFiles, bedrockPaths]);
 
@@ -254,7 +329,7 @@ export function ProjectTree(): React.ReactElement {
   }, [tree]);
 
   /** Overlays only describe the project pack; the reference tab has no overlays. */
-  const overlays = tab === 'project' ? info?.overlays : null;
+  const overlays = isProject ? info?.overlays : null;
 
   const galleryEntries = useMemo(
     () => collectTextureEntries(visibleFiles, bedrockPaths),
@@ -270,30 +345,83 @@ export function ProjectTree(): React.ReactElement {
   // Any filter/tab/view change starts the gallery from the first page again.
   useEffect(() => {
     setGalleryPage(1);
-  }, [query, filter, tab, bedrockView, view, info?.filePath]);
+  }, [query, filter, fileView, bedrockView, view, info?.filePath]);
 
-  // Expand the first three directory levels once files arrive.
+  // Expand the first directory levels once files arrive. Embedded mode goes one
+  // level deeper because every overlay folder adds a level before `assets`;
+  // huge packs fall back to the shallow default to keep the tree snappy.
+  // Expansion sets are kept per (project, project/reference view) so toggling
+  // the workspace tabs does not collapse the other side.
+  const expandedViews = useRef<Map<string, Set<string>>>(new Map());
+  const expandedProject = useRef<string | null>(null);
+  const activeExpandKey = useRef<string | null>(null);
   useEffect(() => {
-    if (expandedInitialised.current || visibleFiles.length === 0) return;
-    expandedInitialised.current = true;
+    if (visibleFiles.length === 0) return;
+    const projectKey = info?.filePath ?? '';
+    if (expandedProject.current !== projectKey) {
+      expandedProject.current = projectKey;
+      expandedViews.current = new Map();
+      activeExpandKey.current = null;
+    }
+    const viewKey = `${projectKey}:${fileView}`;
+    const saved = expandedViews.current.get(viewKey);
+    if (saved) {
+      if (activeExpandKey.current !== viewKey) {
+        activeExpandKey.current = viewKey;
+        setExpanded(new Set(saved));
+      }
+      return;
+    }
+    const maxDepth = embedded ? (visibleFiles.length > 1200 ? 3 : 5) : 3;
     const next = new Set<string>();
     const walk = (node: TreeNode, depth: number): void => {
       for (const child of node.children) {
-        if (child.dir && depth < 3) {
+        if (child.dir && depth < maxDepth) {
           next.add(child.path);
           walk(child, depth + 1);
         }
       }
     };
     walk(tree, 0);
-    setExpanded(next);
-  }, [tree, visibleFiles.length]);
+    expandedViews.current.set(viewKey, next);
+    activeExpandKey.current = viewKey;
+    setExpanded(new Set(next));
+  }, [tree, visibleFiles.length, embedded, fileView, info?.filePath]);
+
+  // The embedded tree no longer has a persistent search input: Ctrl+F (outside
+  // form fields) reveals it, Escape closes it.
+  useEffect(() => {
+    if (!embedded) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        const target = event.target as HTMLElement | null;
+        const editing =
+          target?.tagName === 'INPUT' ||
+          target?.tagName === 'TEXTAREA' ||
+          target?.tagName === 'SELECT' ||
+          target?.isContentEditable === true;
+        if (editing) return;
+        event.preventDefault();
+        setSearchOpen(true);
+      } else if (event.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [embedded]);
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
 
   const toggle = (path: string): void => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
+      const viewKey = `${info?.filePath ?? ''}:${fileView}`;
+      expandedViews.current.set(viewKey, new Set(next));
       return next;
     });
   };
@@ -313,10 +441,9 @@ export function ProjectTree(): React.ReactElement {
     storeView(next);
   };
 
-  // Reset pagination synchronously so the gallery never flashes a stale page.
-  const changeTab = (next: 'project' | 'reference'): void => {
-    setTab(next);
+  const changeFileView = (next: FileView): void => {
     setGalleryPage(1);
+    setFileView(next);
   };
 
   const changeQuery = (next: string): void => {
@@ -350,58 +477,84 @@ export function ProjectTree(): React.ReactElement {
     return result;
   }, [info?.files, progress]);
 
+  // Geometry per design image 1: 14px indent steps, files sit exactly at their
+  // parent folder's indent (icon takes the twisty slot) in embedded mode.
+  const rowBase = embedded ? 12 : 4;
+  const indentPerLevel = embedded ? 14 : 12;
+  const fileRowPadding = (depth: number): number =>
+    rowBase + depth * indentPerLevel + (embedded ? 0 : 12);
+
   const renderNodes = (node: TreeNode, depth: number): React.ReactNode[] => {
     const rows: React.ReactNode[] = [];
     for (const child of node.children) {
       if (child.dir) {
         const open = expanded.has(child.path);
         const overlay = depth === 0 ? findOverlayForPath(child.path, overlays) : null;
+        const count = fileCounts.get(child.path) ?? 0;
         rows.push(
           <div
             key={`d:${child.path}`}
-            className="lh-tree-row"
-            style={{ paddingLeft: 4 + depth * 12 }}
+            className={`lh-tree-row lh-tree-dir${overlay ? ' overlay-group' : ''}`}
+            style={{ paddingLeft: rowBase + depth * indentPerLevel }}
             onClick={() => toggle(child.path)}
             onContextMenu={(event) => fileMenu.openMenu(event, child.path, true)}
             title={overlay ? `${child.path}\n${overlayTooltip(overlay)}` : child.path}
           >
-            <span className="lh-tree-twisty">{open ? '▼' : '▶'}</span>
-            <span style={{ color: 'var(--gold)', fontSize: 11 }}>{open ? '▾' : '▸'}</span>
+            <span className={`lh-tree-twisty${open ? ' open' : ''}`} aria-hidden>
+              {open ? '▾' : '▸'}
+            </span>
             <span className="lh-tree-label">{child.name}</span>
             {overlay && (
               <span className="lh-tree-badge overlay" title={overlayTooltip(overlay)}>
                 {overlayBadgeText(overlay)}
               </span>
             )}
-            <span className="lh-tree-badge">{fileCounts.get(child.path) ?? 0}</span>
+            <span className="lh-tree-count" title={`${count} 个文件`}>
+              {count}
+            </span>
           </div>,
         );
         if (open) rows.push(...renderNodes(child, depth + 1));
       } else if (child.file) {
         const file = child.file;
         const state = progress[file.path]?.state ?? 'todo';
-        const isActive = tab === 'project' && activePath === file.path;
+        const isActive = activePath === file.path;
         const isTexture = /\.png$/i.test(file.path);
         rows.push(
           <div
             key={`f:${file.path}`}
-            className={`lh-tree-row ${isActive ? 'selected' : ''} ${state === 'vanilla' && tab === 'project' ? 'muted' : ''}`}
-            style={{ paddingLeft: 4 + depth * 12 + 12 }}
-            title={`${file.path}\n${tab === 'project' ? PROGRESS_LABEL[state] : '原版参考'}`}
+            className={`lh-tree-row lh-tree-file ${isActive ? 'selected' : ''} ${
+              state === 'vanilla' && isProject ? 'muted' : ''
+            }`}
+            style={{ paddingLeft: fileRowPadding(depth) }}
+            title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
             onClick={() => {
-              if (tab === 'project') openFile(file);
+              if (isProject) openFile(file);
               else setActivePath(file.path);
             }}
             onContextMenu={(event) => {
-              if (tab === 'project') fileMenu.openMenu(event, file.path, false);
+              if (isProject) fileMenu.openMenu(event, file.path, false);
             }}
           >
-            <span className="lh-tree-twisty" />
-            {isTexture ? <Thumb path={file.path} source={tab === 'project' ? 'project' : 'reference'} /> : <span style={{ width: 16 }} />}
-            <span className="lh-tree-label">{child.name}</span>
-            {tab === 'project' && state !== 'todo' && (
-              <span className={`lh-tree-badge ${state}`}>{PROGRESS_LABEL[state]}</span>
+            {embedded ? (
+              <TreeFileIcon path={file.path} source={isProject ? 'project' : 'reference'} texture={isTexture} />
+            ) : (
+              <>
+                <span className="lh-tree-twisty" aria-hidden />
+                {isTexture ? (
+                  <Thumb path={file.path} source={isProject ? 'project' : 'reference'} />
+                ) : (
+                  <span style={{ width: 16 }} />
+                )}
+              </>
             )}
+            <span className="lh-tree-label">{child.name}</span>
+            {isProject && state !== 'todo' && (
+              <span className={`lh-tree-badge ${state}`} title={PROGRESS_LABEL[state]}>
+                {embedded ? (state === 'modified' ? '改' : '原') : PROGRESS_LABEL[state]}
+              </span>
+            )}
+            {embedded && <span className="lh-tree-size">{formatTreeFileSize(file.size)}</span>}
           </div>,
         );
       }
@@ -413,7 +566,7 @@ export function ProjectTree(): React.ReactElement {
     if (galleryEntries.length === 0) {
       return (
         <div className="lh-empty-note">
-          {tab === 'reference'
+          {!isProject
             ? referenceFiles.length === 0
               ? '尚未导入原版包。\n工具栏 → 原版对照导入后，可在这里按原版目录浏览。'
               : '当前筛选范围内没有 .png 贴图。\n清除搜索或切换筛选试试。'
@@ -457,21 +610,21 @@ export function ProjectTree(): React.ReactElement {
                 <div className="lh-gallery-grid">
                   {group.items.map((item) => {
                     const state = progress[item.path]?.state ?? 'todo';
-                    const isActive = tab === 'project' && activePath === item.path;
-                    const showProgress = tab === 'project' && state !== 'todo';
+                    const isActive = activePath === item.path;
+                    const showProgress = isProject && state !== 'todo';
                     const activate = (): void => {
-                      if (tab === 'project') openPath(item.path);
+                      if (isProject) openPath(item.path);
                       else setActivePath(item.path);
                     };
                     return (
                       <div
                         key={item.path}
                         className={`lh-gallery-tile${isActive ? ' selected' : ''}${
-                          tab === 'project' && state === 'vanilla' ? ' muted' : ''
+                          isProject && state === 'vanilla' ? ' muted' : ''
                         }`}
                         role="button"
                         tabIndex={0}
-                        title={`${item.displayPath}\n${tab === 'project' ? PROGRESS_LABEL[state] : '原版参考'}`}
+                        title={`${item.displayPath}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
                         onClick={activate}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
@@ -480,10 +633,10 @@ export function ProjectTree(): React.ReactElement {
                           }
                         }}
                         onContextMenu={(event) => {
-                          if (tab === 'project') fileMenu.openMenu(event, item.path, false);
+                          if (isProject) fileMenu.openMenu(event, item.path, false);
                         }}
                       >
-                        <LazyGalleryThumb path={item.path} source={tab === 'project' ? 'project' : 'reference'} />
+                        <LazyGalleryThumb path={item.path} source={isProject ? 'project' : 'reference'} />
                         {showProgress && (
                           <span className={`lh-gallery-flag ${state}`} title={PROGRESS_LABEL[state]}>
                             {state === 'modified' ? '改' : '原'}
@@ -511,91 +664,194 @@ export function ProjectTree(): React.ReactElement {
     );
   };
 
+  const toolsMenuItems: MenuItem[] = [
+    ...(isProject
+      ? ([
+          { label: `${filter === 'all' ? '●' : '○'} 全部文件`, onClick: () => changeFilter('all') },
+          { label: `${filter === 'todo' ? '●' : '○'} 未开始`, onClick: () => changeFilter('todo') },
+          { label: `${filter === 'modified' ? '●' : '○'} 已修改`, onClick: () => changeFilter('modified') },
+          { label: `${filter === 'vanilla' ? '●' : '○'} 沿用原版`, onClick: () => changeFilter('vanilla') },
+          { label: '', separator: true, onClick: () => undefined },
+        ] satisfies MenuItem[])
+      : []),
+    { label: `${view === 'list' ? '●' : '○'} 列表视图`, onClick: () => changeView('list') },
+    { label: `${view === 'gallery' ? '●' : '○'} 缩略图墙`, onClick: () => changeView('gallery') },
+    ...(isProject
+      ? [
+          { label: '', separator: true, onClick: () => undefined },
+          {
+            label: `${bedrockView ? '●' : '○'} 基岩导出路径`,
+            onClick: () => changeBedrockView(!bedrockView),
+          } satisfies MenuItem,
+          { label: '新建文件…', onClick: () => fileMenu.openNew() } satisfies MenuItem,
+        ]
+      : []),
+  ];
+
+  const showEmbeddedSearch = embedded && (searchOpen || query.length > 0);
+
   return (
-    <div className="lh-sidebar">
-      <div className="lh-sidebar-header">
-        <div className="lh-tabs">
-          <button className={`lh-tab ${tab === 'project' ? 'active' : ''}`} onClick={() => changeTab('project')}>
-            项目
-          </button>
-          <button
-            className={`lh-tab ${tab === 'reference' ? 'active' : ''}`}
-            onClick={() => changeTab('reference')}
-            title={info?.reference ? info.reference.sourcePath ?? '' : '未导入原版包'}
-          >
-            原版 {referenceFiles.length > 0 ? `(${referenceFiles.length})` : ''}
-          </button>
+    <div ref={rootRef} className={`lh-sidebar${embedded ? ' lh-tree-embedded' : ''}`}>
+      {!embedded && (
+        <div className="lh-sidebar-header">
+          <div className="lh-tabs">
+            <button className={`lh-tab ${isProject ? 'active' : ''}`} onClick={() => changeFileView('project')}>
+              项目
+            </button>
+            <button
+              className={`lh-tab ${!isProject ? 'active' : ''}`}
+              onClick={() => changeFileView('reference')}
+              title={info?.reference ? info.reference.sourcePath ?? '' : '未导入原版包'}
+            >
+              原版 {referenceFiles.length > 0 ? `(${referenceFiles.length})` : ''}
+            </button>
+          </div>
+          {isProject && (
+            <label
+              className="lh-hint"
+              style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
+              title="按导出到基岩版时的路径显示"
+            >
+              <input type="checkbox" checked={bedrockView} onChange={(e) => changeBedrockView(e.target.checked)} />
+              基岩
+            </label>
+          )}
+          {isProject && (
+            <button
+              className="lh-btn icon sm"
+              title="新建文件（右键文件树也可操作）"
+              onClick={() => fileMenu.openNew()}
+            >
+              ＋
+            </button>
+          )}
         </div>
-        {tab === 'project' && (
-          <label
-            className="lh-hint"
-            style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
-            title="按导出到基岩版时的路径显示"
-          >
-            <input type="checkbox" checked={bedrockView} onChange={(e) => changeBedrockView(e.target.checked)} />
-            基岩
-          </label>
-        )}
-        {tab === 'project' && (
-          <button
-            className="lh-btn icon sm"
-            title="新建文件（右键文件树也可操作）"
-            onClick={() => fileMenu.openNew()}
-          >
-            ＋
-          </button>
-        )}
-      </div>
-      <div className="lh-tree-controls">
-        <div className="lh-tree-search-row">
-          <input
-            className="lh-tree-search"
-            placeholder="搜索路径…"
-            value={query}
-            onChange={(e) => changeQuery(e.target.value)}
-          />
-          <div className="lh-view-switch" role="group" aria-label="文件视图切换">
+      )}
+
+      {embedded ? (
+        <>
+          <div className="lh-tree-mini-tools" role="toolbar" aria-label="文件树工具">
             <button
               type="button"
-              className={`lh-view-option ${view === 'list' ? 'active' : ''}`}
-              title="列表视图：保留目录树、展开折叠与右键菜单"
-              onClick={() => changeView('list')}
+              className={`lh-tree-mini-btn${searchOpen || query ? ' active' : ''}`}
+              title="搜索路径（Ctrl+F）"
+              onClick={() => setSearchOpen((open) => !open)}
             >
-              列表
+              ⌕
             </button>
             <button
               type="button"
-              className={`lh-view-option ${view === 'gallery' ? 'active' : ''}`}
-              title="缩略图视图：按目录浏览当前筛选范围内的贴图"
-              onClick={() => changeView('gallery')}
+              className={`lh-tree-mini-btn${filter !== 'all' || view === 'gallery' ? ' active' : ''}`}
+              title="筛选与视图"
+              onClick={(event) => setToolsMenu({ x: event.clientX, y: event.clientY })}
             >
-              缩略图
+              ⋯
             </button>
+            {isProject && (
+              <button type="button" className="lh-tree-mini-btn" title="新建文件…" onClick={() => fileMenu.openNew()}>
+                ＋
+              </button>
+            )}
           </div>
+          {showEmbeddedSearch && (
+            <div className="lh-tree-embedded-search">
+              <input
+                ref={searchInputRef}
+                className="lh-tree-search"
+                placeholder="搜索路径…"
+                value={query}
+                onChange={(e) => changeQuery(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setSearchOpen(false);
+                    if (query) changeQuery('');
+                    event.stopPropagation();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="lh-tree-mini-btn"
+                title="关闭搜索"
+                onClick={() => {
+                  setSearchOpen(false);
+                  changeQuery('');
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          {isProject && filter !== 'all' && (
+            <button
+              type="button"
+              className="lh-tree-filter-note"
+              title="清除筛选"
+              onClick={() => changeFilter('all')}
+            >
+              筛选：{FILTER_LABEL[filter]} ✕
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="lh-tree-controls">
+          <div className="lh-tree-search-row">
+            <input
+              className="lh-tree-search"
+              placeholder="搜索路径…"
+              value={query}
+              onChange={(e) => changeQuery(e.target.value)}
+            />
+            <div className="lh-view-switch" role="group" aria-label="文件视图切换">
+              <button
+                type="button"
+                className={`lh-view-option ${view === 'list' ? 'active' : ''}`}
+                title="列表视图：保留目录树、展开折叠与右键菜单"
+                onClick={() => changeView('list')}
+              >
+                列表
+              </button>
+              <button
+                type="button"
+                className={`lh-view-option ${view === 'gallery' ? 'active' : ''}`}
+                title="缩略图视图：按目录浏览当前筛选范围内的贴图"
+                onClick={() => changeView('gallery')}
+              >
+                缩略图
+              </button>
+            </div>
+          </div>
+          {isProject && (
+            <div className="lh-chip-row">
+              <span className={`lh-chip ${filter === 'all' ? 'active' : ''}`} onClick={() => changeFilter('all')}>
+                全部 {info?.files.length ?? 0}
+              </span>
+              <span className={`lh-chip ${filter === 'todo' ? 'active' : ''}`} onClick={() => changeFilter('todo')}>
+                未开始 {counts.todo}
+              </span>
+              <span
+                className={`lh-chip ${filter === 'modified' ? 'active' : ''}`}
+                onClick={() => changeFilter('modified')}
+              >
+                已修改 {counts.modified}
+              </span>
+              <span
+                className={`lh-chip ${filter === 'vanilla' ? 'active' : ''}`}
+                onClick={() => changeFilter('vanilla')}
+              >
+                沿用 {counts.vanilla}
+              </span>
+            </div>
+          )}
         </div>
-        {tab === 'project' && (
-          <div className="lh-chip-row">
-            <span className={`lh-chip ${filter === 'all' ? 'active' : ''}`} onClick={() => changeFilter('all')}>
-              全部 {info?.files.length ?? 0}
-            </span>
-            <span className={`lh-chip ${filter === 'todo' ? 'active' : ''}`} onClick={() => changeFilter('todo')}>
-              未开始 {counts.todo}
-            </span>
-            <span className={`lh-chip ${filter === 'modified' ? 'active' : ''}`} onClick={() => changeFilter('modified')}>
-              已修改 {counts.modified}
-            </span>
-            <span className={`lh-chip ${filter === 'vanilla' ? 'active' : ''}`} onClick={() => changeFilter('vanilla')}>
-              沿用 {counts.vanilla}
-            </span>
-          </div>
-        )}
-      </div>
+      )}
+
       <div className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}>
         {view === 'gallery' ? (
           renderGallery()
         ) : visibleFiles.length === 0 ? (
           <div className="lh-empty-note">
-            {tab === 'reference'
+            {!isProject
               ? '尚未导入原版包。\n工具栏 → 原版对照导入后，可在这里按原版目录浏览。'
               : info?.files.length === 0
                 ? '项目里还没有文件。\n用画布新建贴图，或从原版包复制贴图进来。'
@@ -605,25 +861,37 @@ export function ProjectTree(): React.ReactElement {
           renderNodes(tree, 0)
         )}
       </div>
-      <div style={{ borderTop: '1px solid var(--border)', padding: '5px 8px', display: 'flex', gap: 6 }}>
-        <button
-          className="lh-btn sm ghost"
-          style={{ flex: 1 }}
-          disabled={!info}
-          onClick={() => useUiStore.getState().requestPanel('queue')}
-        >
-          绘制队列
-        </button>
-        <button
-          className="lh-btn sm ghost"
-          style={{ flex: 1 }}
-          disabled={!info}
-          onClick={() => useUiStore.getState().requestPanel('preview')}
-        >
-          预览
-        </button>
-      </div>
+
+      {!embedded && (
+        <div style={{ borderTop: '1px solid var(--border)', padding: '5px 8px', display: 'flex', gap: 6 }}>
+          <button
+            className="lh-btn sm ghost"
+            style={{ flex: 1 }}
+            disabled={!info}
+            onClick={() => useUiStore.getState().requestPanel('queue')}
+          >
+            绘制队列
+          </button>
+          <button
+            className="lh-btn sm ghost"
+            style={{ flex: 1 }}
+            disabled={!info}
+            onClick={() => useUiStore.getState().requestPanel('preview')}
+          >
+            预览
+          </button>
+        </div>
+      )}
+
       {fileMenu.layer}
+      {toolsMenu && (
+        <ContextMenu
+          x={toolsMenu.x}
+          y={toolsMenu.y}
+          items={toolsMenuItems}
+          onClose={() => setToolsMenu(null)}
+        />
+      )}
     </div>
   );
 }
