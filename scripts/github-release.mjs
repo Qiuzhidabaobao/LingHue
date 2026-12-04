@@ -68,7 +68,11 @@ async function api(method, endpoint, token, body, { allow404 = false } = {}) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (response.ok) return response.json();
+  if (response.ok) {
+    // DELETE endpoints return 204 with an empty body.
+    if (response.status === 204) return null;
+    return response.json();
+  }
   if (allow404 && response.status === 404) return null;
   throw new Error(`${method} ${endpoint} → ${response.status}: ${(await response.text()).slice(0, 500)}`);
 }
