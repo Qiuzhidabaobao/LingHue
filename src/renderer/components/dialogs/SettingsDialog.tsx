@@ -316,7 +316,9 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
   const preferences = useUpdateStore((s) => s.preferences);
   const lastCheckedAt = useUpdateStore((s) => s.lastCheckedAt);
   const checking = useUpdateStore((s) => s.checking);
+  const downloading = useUpdateStore((s) => s.downloading);
   const check = useUpdateStore((s) => s.check);
+  const backgroundDownload = useUpdateStore((s) => s.backgroundDownload);
   const setAutoCheck = useUpdateStore((s) => s.setAutoCheck);
   const resetSkip = useUpdateStore((s) => s.resetSkip);
   const openDialog = useUpdateStore((s) => s.openDialog);
@@ -365,6 +367,16 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
             查看更新
           </button>
         )}
+        {info?.available && info.asset && (
+          <button
+            className="lh-btn ghost"
+            disabled={downloading}
+            onClick={() => void backgroundDownload()}
+            title="在后台下载安装包，不退出当前软件；下次启动会自动安装"
+          >
+            {downloading ? '后台下载中…' : '后台更新'}
+          </button>
+        )}
         <button className="lh-btn ghost" onClick={() => void openRelease()}>
           打开发布页面
         </button>
@@ -387,8 +399,9 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
         更新方式
       </div>
       <div className="lh-hint">
-        「立即更新」会把安装包下载到用户数据目录，校验 SHA-256 后启动 NSIS 安装程序并退出当前版本。
-        如果只想稍后处理，关闭弹窗即可；选择「跳过此版本」则下次启动不再提示该版本。
+        启动时会先检查用户数据目录 <code>updates</code> 是否有新版本安装包：有则直接安装，没有才检查 GitHub。
+        「立即更新」会下载、校验 SHA-256 后启动 NSIS 安装程序并退出当前版本；
+        「后台更新」只下载安装包（默认保存到用户数据目录），不打断当前使用，下次启动自动安装。
       </div>
     </>
   );

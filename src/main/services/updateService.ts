@@ -135,16 +135,18 @@ function normalizePreferences(raw: unknown): UpdatePreferences {
   };
 }
 
-function normalizeInfo(raw: unknown): UpdateInfo | null {
+function normalizeInfo(raw: unknown, currentVersion: string): UpdateInfo | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Partial<UpdateInfo>;
   if (typeof value.latestVersion !== 'string' || typeof value.currentVersion !== 'string') return null;
-  const available = compareVersions(value.latestVersion, value.currentVersion) > 0;
+  const latestVersion = trimVersion(value.latestVersion);
+  const current = trimVersion(currentVersion);
+  const available = compareVersions(latestVersion, current) > 0;
   return {
     available,
-    currentVersion: value.currentVersion,
-    latestVersion: value.latestVersion,
-    releaseUrl: typeof value.releaseUrl === 'string' ? value.releaseUrl : `${RELEASES_PAGE_URL}/tag/v${value.latestVersion}`,
+    currentVersion: current,
+    latestVersion,
+    releaseUrl: typeof value.releaseUrl === 'string' ? value.releaseUrl : `${RELEASES_PAGE_URL}/tag/v${latestVersion}`,
     notes: typeof value.notes === 'string' ? value.notes : '',
     publishedAt: typeof value.publishedAt === 'string' ? value.publishedAt : '',
     asset: value.asset && typeof value.asset === 'object' ? (value.asset as UpdateAsset) : null,
@@ -206,7 +208,7 @@ export class UpdateService {
     try {
       const raw = JSON.parse(await fs.readFile(this.statePath, 'utf8')) as Partial<UpdateFile>;
       this.stateValue = {
-        info: normalizeInfo(raw.info),
+        info: normalizeInfo(raw.info, this.currentVersion),
         preferences: normalizePreferences(raw.preferences),
         lastCheckedAt: typeof raw.lastCheckedAt === 'string' ? raw.lastCheckedAt : null,
       };
@@ -404,6 +406,32 @@ export class UpdateService {
       message: '下载完成，可以开始安装',
     });
     return { filePath: finalPath, version: info.latestVersion, bytes: received, sha256, checksumVerified };
+  }
+
+  /**
+   * Scans the default download directory (`<userData>/updates`) for an installer
+   * newer than the running app. The startup check installs it before contacting
+   * GitHub, so a background download is picked up on the next launch.
+   */
+  async findNewerLocalInstaller(): Promise<{ filePath: string; version: string } | null> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.updatesDir);
+    } catch {
+      return null;
+    }
+    let best: { filePath: string; version: string } | null = null;
+    for (const name of names) {
+      if (!/\.exe$/i.test(name) || /blockmap/i.test(name)) continue;
+      const match = /(\d+\.\d+\.\d+(?:\.\d+)?)/.exec(name);
+      if (!match) continue;
+      const version = match[1]!;
+      if (compareVersions(version, this.currentVersion) <= 0) continue;
+      if (!best || compareVersions(version, best.version) > 0) {
+        best = { filePath: path.join(this.updatesDir, name), version };
+      }
+    }
+    return best;
   }
 
   /** Starts the NSIS installer detached; the caller quits the app afterwards. */

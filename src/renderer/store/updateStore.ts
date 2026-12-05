@@ -31,6 +31,7 @@ interface UpdateStoreState {
   openDialog(): void;
   closeDialog(): void;
   download(): Promise<void>;
+  backgroundDownload(): Promise<void>;
   install(): Promise<void>;
   openRelease(): Promise<void>;
 }
@@ -146,6 +147,28 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
 
   closeDialog() {
     set({ open: false });
+  },
+
+  async backgroundDownload() {
+    const info = get().info;
+    if (!info) return;
+    if (!info.asset) {
+      notify('warning', '该版本没有 Windows 安装包', '可以打开发布页面手动下载');
+      return;
+    }
+    if (get().downloading) return;
+    // Close the modal immediately: the download runs in the main process and
+    // never blocks editing, exporting or any other app feature.
+    set({ downloading: true, error: null, downloaded: null, progress: null, open: false });
+    notify('info', '已转入后台下载', `v${info.latestVersion} · 安装包默认保存到用户数据目录 updates`);
+    try {
+      const result = await api.update.download(info);
+      set({ downloading: false, downloaded: result, progress: null });
+      notify('success', '后台更新包下载完成', `下次启动会自动安装：${result.filePath}`);
+    } catch (err) {
+      set({ downloading: false, progress: null, error: errorMessage(err) });
+      notify('error', '后台下载更新失败', errorMessage(err));
+    }
   },
 
   async download() {

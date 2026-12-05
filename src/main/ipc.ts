@@ -136,12 +136,12 @@ export async function initServices(): Promise<void> {
   const userDataDir = app.getPath('userData');
   logService = new LogService(userDataDir);
   await logService.init();
-  logService.info('app', `LingHue ${app.getVersion()} 启动`, `Electron ${process.versions.electron} · ${process.platform}`);
+  logService.info('app', `LingHue ${APP_VERSION} 启动`, `Electron ${process.versions.electron} · ${process.platform}`);
   versionService = new VersionService(userDataDir);
   await versionService.load();
   homeService = new HomeService(userDataDir);
   await homeService.load();
-  updateService = new UpdateService(userDataDir, app.getVersion(), (input, init) => net.fetch(input, init));
+  updateService = new UpdateService(userDataDir, APP_VERSION, (input, init) => net.fetch(input, init));
   await updateService.load();
 }
 
@@ -169,6 +169,26 @@ export async function refreshVersionDataInBackground(): Promise<void> {
  */
 export async function runStartupUpdateCheck(): Promise<void> {
   if (!updateService) return;
+  // A background-downloaded installer is the fastest and most reliable path:
+  // install it before spending time on the GitHub API.
+  if (app.isPackaged) {
+    try {
+      const local = await updateService.findNewerLocalInstaller();
+      if (local) {
+        getLogService().info(
+          'update',
+          `发现本地新版本安装包 v${local.version}`,
+          local.filePath,
+        );
+        updateService.install(local.filePath);
+        setTimeout(() => app.quit(), 900);
+        return;
+      }
+    } catch (error) {
+      getLogService().warn('update', '本地更新包启动失败，继续检查 GitHub', String(error));
+    }
+  }
+
   const state = updateService.state();
   if (!state.preferences.autoCheck) return;
   try {
@@ -180,7 +200,7 @@ export async function runStartupUpdateCheck(): Promise<void> {
     } else if (info?.available) {
       getLogService().info('update', `发现新版本 v${info.latestVersion}，但用户已跳过该版本`);
     } else {
-      getLogService().info('update', `已是最新版本 v${info?.latestVersion ?? app.getVersion()}`);
+      getLogService().info('update', `已是最新版本 v${info?.latestVersion ?? APP_VERSION}`);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
