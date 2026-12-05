@@ -181,7 +181,7 @@
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 4px 0 14px;
+  padding: 0 14px;
   border: 1px solid var(--lh-launch-input-border);
   border-radius: 22px;
 }
@@ -228,17 +228,39 @@
   width: 110px;
 }
 
-.lh-launch-export {
-  width: 68px;
+/* Launch-page 热测试 + 导出 mirror the workspace's segmented action group. */
+.lh-launch-header-actions {
+  display: inline-flex;
+  align-items: stretch;
   height: 32px;
-  margin-left: 6px;
-  padding: 0;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--lh-launch-input-border);
+  border-radius: 9px;
+  background: transparent;
+}
+
+.lh-launch-hot,
+.lh-launch-export {
+  height: 100%;
+  padding: 0 16px;
   border: 0;
-  border-radius: 8px;
+  background: transparent;
+  color: var(--lh-launch-text);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lh-launch-hot:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lh-launch-export {
+  border-left: 1px solid var(--lh-launch-input-border);
   background: var(--lh-launch-sage);
   color: #ffffff;
-  font-size: 14px;
-  cursor: pointer;
 }
 
 .lh-launch-export:hover:not(:disabled) {
@@ -246,8 +268,8 @@
 }
 
 /* Disabled at launch: keep the sage fill from the design, mute the label. */
+.lh-launch-hot:disabled,
 .lh-launch-export:disabled {
-  background: var(--lh-launch-sage);
   color: #445350;
   opacity: 1;
   cursor: default;

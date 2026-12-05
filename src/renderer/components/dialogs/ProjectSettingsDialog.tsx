@@ -91,12 +91,19 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
           <div className="lh-hint" style={{ wordBreak: 'break-all' }}>
             项目文件夹（材质包根目录）：{info.filePath}
             <br />
-            <code>pack.mcmeta</code>：pack_format {info.packFormat}
+            <code>pack.mcmeta</code>：pack_format {info.packFormat} · 材质包版本{' '}
+            <strong>{info.config.packVersion}</strong> · 游戏版本{' '}
+            {info.packMeta.pack.game_version ?? '—'}
             {info.supportedFormats
               ? ` · 支持范围 ${info.supportedFormats.min}–${info.supportedFormats.max}`
               : ' · 未启用多版本范围'}
             <br />
             文件 {info.files.length} 个 · 文件夹 {info.directories.length} 个 · 快照 {info.snapshotCount} 个
+          </div>
+          <div className="lh-hint">
+            材质包版本采用 <code>v主版本.次版本</code> 方案；没有版本号的项目从{' '}
+            <code>v1.0</code> 开始。每次创建或更新快照后次版本自动 +1，并同步写入{' '}
+            <code>pack.mcmeta</code> 的 <code>version</code> / <code>game_version</code> 字段。
           </div>
           <div className="lh-row">
             <button className="lh-btn ghost sm" onClick={() => void api.shell.showItemInFolder(info.filePath)}>

@@ -1,7 +1,21 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { BedrockVersionEntry, JavaVersionEntry, VersionData, VersionUpdateResult } from '@shared/types';
+import type {
+  BedrockVersionEntry,
+  JavaVersionEntry,
+  PathReplacement,
+  PathTransform,
+  VersionAdapter,
+  VersionData,
+  VersionUpdateResult,
+} from '@shared/types';
 import { BUILTIN_BEDROCK_VERSIONS, BUILTIN_JAVA_VERSIONS, BUILTIN_PATH_TRANSFORMS, BUILTIN_VERSION_DATA } from '@shared/data/versions';
+import {
+  BUILTIN_VERSION_ADAPTERS,
+  mergeVersionAdapters,
+  parseVersionAdapterList,
+} from '@shared/data/versionAdapters';
+import { compareVersionIds } from '@shared/export/versionOrder';
 import { ensureDir, pathExists, writeFileAtomic } from '../utils/fsx';
 
 /** Community data sources evaluated for M8 (§4.2 / R2). */
@@ -10,25 +24,21 @@ export const VERSION_DATA_SOURCES = [
   'https://cdn.jsdelivr.net/gh/misode/mcmeta@summary/versions/data.json',
 ];
 
+/**
+ * Online version-adaptation rules (plain JSON only, never executable code).
+ * This repository file lets future Mojang format changes ship as data instead
+ * of requiring a new LingHue build. The jsDelivr mirror is used when raw
+ * GitHub is unreachable.
+ */
+export const VERSION_ADAPTER_SOURCES = [
+  'https://raw.githubusercontent.com/Qiuzhidabaobao/LingHue/main/version-adapters.json',
+  'https://cdn.jsdelivr.net/gh/Qiuzhidabaobao/LingHue@main/version-adapters.json',
+];
+
 const FETCH_TIMEOUT_MS = 8000;
 
-export function compareVersionIds(a: string, b: string): number {
-  const pa = a.split(/[^0-9]+/).filter(Boolean).map(Number);
-  const pb = b.split(/[^0-9]+/).filter(Boolean).map(Number);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i++) {
-    const va = pa[i] ?? -1;
-    const vb = pb[i] ?? -1;
-    if (va !== vb) return va - vb;
-  }
-  return 0;
-}
-
-function isJavaEntry(value: unknown): value is JavaVersionEntry {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Partial<JavaVersionEntry>;
-  return typeof v.id === 'string' && typeof v.packFormat === 'number' && typeof v.order === 'number';
-}
+// Re-exported for callers/tests that used to import the local implementation.
+export { compareVersionIds };
 
 function isBedrockEntry(value: unknown): value is BedrockVersionEntry {
   if (!value || typeof value !== 'object') return false;
@@ -36,20 +46,172 @@ function isBedrockEntry(value: unknown): value is BedrockVersionEntry {
   return typeof v.id === 'string' && Array.isArray(v.version) && typeof v.order === 'number';
 }
 
+/**
+ * Parses one Java entry from our own remote schema. Only `id` + `packFormat`
+ * are required so an online update can announce a future release before the
+ * app knows anything else; unknown capability fields are sanitized by
+ * `normalizeJavaVersionEntry` and the order is filled in by `mergeVersionData`.
+ */
+function parseJavaVersionEntry(value: unknown): JavaVersionEntry | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const id = typeof record.id === 'string' ? record.id.trim() : '';
+  if (!id || typeof record.packFormat !== 'number' || !Number.isFinite(record.packFormat)) return null;
+  const entry: JavaVersionEntry = {
+    id,
+    label: typeof record.label === 'string' && record.label ? record.label : id,
+    packFormat: record.packFormat,
+    langFormat:
+      record.langFormat === 'legacy' || record.langFormat === 'json'
+        ? record.langFormat
+        : compareVersionIds(id, '1.13') >= 0
+          ? 'json'
+          : 'legacy',
+    order: typeof record.order === 'number' && Number.isFinite(record.order) ? record.order : 0,
+  };
+  if (typeof record.packMetaSchema === 'string') {
+    entry.packMetaSchema = record.packMetaSchema as JavaVersionEntry['packMetaSchema'];
+  }
+  if (typeof record.itemModelFormat === 'string') {
+    entry.itemModelFormat = record.itemModelFormat as JavaVersionEntry['itemModelFormat'];
+  }
+  if (typeof record.adapterNotes === 'string') entry.adapterNotes = record.adapterNotes;
+  return normalizeJavaVersionEntry(entry);
+}
+
+/** Drops invalid optional capability fields from an untrusted Java entry. */
+export function normalizeJavaVersionEntry(entry: JavaVersionEntry): JavaVersionEntry {
+  const next: JavaVersionEntry = { ...entry };
+  if (next.packMetaSchema !== 'legacy' && next.packMetaSchema !== 'min_max') delete next.packMetaSchema;
+  if (next.itemModelFormat !== 'legacy' && next.itemModelFormat !== 'items') delete next.itemModelFormat;
+  if (typeof next.adapterNotes !== 'string' || !next.adapterNotes.trim()) delete next.adapterNotes;
+  if (typeof next.label !== 'string' || !next.label) next.label = next.id;
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Path transform rules (stable built-in schema + bidirectional/range support)
+// ---------------------------------------------------------------------------
+
+const REPLACEMENT_TYPES = new Set<PathReplacement['type']>(['prefix', 'exact', 'suffix']);
+
+function normalizeReplacement(value: unknown): PathReplacement | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const type = record.type;
+  if (typeof type !== 'string' || !REPLACEMENT_TYPES.has(type as PathReplacement['type'])) return null;
+  if (typeof record.from !== 'string' || typeof record.to !== 'string') return null;
+  return { type: type as PathReplacement['type'], from: record.from, to: record.to };
+}
+
+/**
+ * Validates and normalizes one remote path-transform rule. A rule needs at
+ * least one version bound (`maxVersion` for down rules, `minVersion` for up
+ * rules) and a non-empty replacement list.
+ */
+export function normalizePathTransform(value: unknown): PathTransform | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const id = typeof record.id === 'string' ? record.id.trim() : '';
+  if (!id) return null;
+  const minVersion = typeof record.minVersion === 'string' && record.minVersion.trim() ? record.minVersion.trim() : undefined;
+  const maxVersion = typeof record.maxVersion === 'string' && record.maxVersion.trim() ? record.maxVersion.trim() : undefined;
+  if (!minVersion && !maxVersion) return null;
+  const direction =
+    record.direction === 'down' || record.direction === 'up' || record.direction === 'both'
+      ? record.direction
+      : undefined;
+  if (!Array.isArray(record.replacements)) return null;
+  const replacements = record.replacements
+    .map(normalizeReplacement)
+    .filter((replacement): replacement is PathReplacement => replacement !== null);
+  if (replacements.length === 0) return null;
+  const description =
+    typeof record.description === 'string' && record.description.trim() ? record.description : id;
+  return {
+    id,
+    description,
+    ...(minVersion ? { minVersion } : {}),
+    ...(maxVersion ? { maxVersion } : {}),
+    ...(direction ? { direction } : {}),
+    replacements,
+  };
+}
+
+/** Parses a remote `pathTransforms` array, returning null when unusable. */
+export function parsePathTransforms(raw: unknown): PathTransform[] | null {
+  if (!Array.isArray(raw)) return null;
+  // An explicitly empty list means "no remote transforms"; it is not an error.
+  if (raw.length === 0) return [];
+  const transforms = raw
+    .map(normalizePathTransform)
+    .filter((transform): transform is PathTransform => transform !== null);
+  return transforms.length > 0 ? transforms : null;
+}
+
+/** Merges transforms by id (later rules win field-by-field, replacements included). */
+export function mergePathTransforms(base: PathTransform[], extra: PathTransform[] | undefined): PathTransform[] {
+  const byId = new Map<string, PathTransform>();
+  for (const transform of base) byId.set(transform.id, transform);
+  for (const transform of extra ?? []) {
+    const normalized = normalizePathTransform(transform);
+    if (!normalized) continue;
+    const existing = byId.get(normalized.id);
+    byId.set(normalized.id, existing ? { ...existing, ...normalized } : normalized);
+  }
+  return [...byId.values()];
+}
+
+// ---------------------------------------------------------------------------
+// Remote version / adapter payloads
+// ---------------------------------------------------------------------------
+
+export interface RemoteVersionAdapterPayload {
+  javaAdapters: VersionAdapter[];
+  pathTransforms: PathTransform[] | null;
+  source?: string;
+}
+
+/** Parses the standalone `version-adapters.json` rule file. */
+export function parseVersionAdapterPayload(raw: unknown): RemoteVersionAdapterPayload | null {
+  const javaAdapters = parseVersionAdapterList(raw);
+  let pathTransforms: PathTransform[] | null = null;
+  let source: string | undefined;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    pathTransforms = parsePathTransforms(record.pathTransforms);
+    if (typeof record.source === 'string' && record.source.trim()) source = record.source.trim();
+  }
+  if ((!javaAdapters || javaAdapters.length === 0) && (!pathTransforms || pathTransforms.length === 0)) {
+    return null;
+  }
+  return {
+    javaAdapters: javaAdapters ?? [],
+    pathTransforms,
+    ...(source ? { source } : {}),
+  };
+}
+
 /** Accepts either our own schema or misode/mcmeta's version summary. */
 export function parseRemoteVersionData(raw: unknown): Partial<VersionData> | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (Array.isArray(obj.java) && Array.isArray(obj.bedrock)) {
+    const adapters = parseVersionAdapterList(obj.javaAdapters ?? obj.adapters);
+    const java = (obj.java as unknown[])
+      .map(parseJavaVersionEntry)
+      .filter((entry): entry is JavaVersionEntry => entry !== null);
+    java.forEach((entry, index) => {
+      if (!entry.order) entry.order = index + 1;
+    });
     return {
       formatVersion: typeof obj.formatVersion === 'number' ? obj.formatVersion : 1,
       updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
       source: typeof obj.source === 'string' ? obj.source : 'remote',
-      java: (obj.java as unknown[]).filter(isJavaEntry),
+      java,
       bedrock: (obj.bedrock as unknown[]).filter(isBedrockEntry),
-      pathTransforms: Array.isArray(obj.pathTransforms)
-        ? (obj.pathTransforms as VersionData['pathTransforms'])
-        : BUILTIN_PATH_TRANSFORMS,
+      pathTransforms: parsePathTransforms(obj.pathTransforms) ?? BUILTIN_PATH_TRANSFORMS,
+      ...(adapters ? { javaAdapters: adapters } : {}),
     };
   }
   // mcmeta shape: { data: [{ id, pack_version: { resource, data }, ... }] } or a bare array.
@@ -84,7 +246,10 @@ export function parseRemoteVersionData(raw: unknown): Partial<VersionData> | nul
 
 export function mergeVersionData(base: VersionData, remote: Partial<VersionData>, source: string): VersionData {
   const javaById = new Map(base.java.map((v) => [v.id, v]));
-  for (const entry of remote.java ?? []) javaById.set(entry.id, { ...javaById.get(entry.id), ...entry });
+  for (const entry of remote.java ?? []) {
+    const existing = javaById.get(entry.id);
+    javaById.set(entry.id, normalizeJavaVersionEntry({ ...existing, ...entry } as JavaVersionEntry));
+  }
   const java = [...javaById.values()].sort((a, b) => compareVersionIds(a.id, b.id));
   java.forEach((entry, index) => {
     entry.order = index + 1;
@@ -97,13 +262,19 @@ export function mergeVersionData(base: VersionData, remote: Partial<VersionData>
     entry.order = index + 1;
   });
 
+  // Capability switches come from the built-in adapter table plus any online
+  // overrides; path transforms keep working in both directions.
+  const baseAdapters = base.javaAdapters?.length ? base.javaAdapters : BUILTIN_VERSION_ADAPTERS;
+  const javaAdapters = mergeVersionAdapters(baseAdapters, remote.javaAdapters);
+
   return {
     formatVersion: Math.max(base.formatVersion, remote.formatVersion ?? 1),
     updatedAt: new Date().toISOString(),
     source,
     java,
     bedrock,
-    pathTransforms: remote.pathTransforms?.length ? remote.pathTransforms : base.pathTransforms,
+    pathTransforms: mergePathTransforms(base.pathTransforms, remote.pathTransforms),
+    javaAdapters,
   };
 }
 
@@ -137,7 +308,11 @@ export class VersionService {
           this.dataValue = {
             ...BUILTIN_VERSION_DATA,
             ...raw,
-            pathTransforms: raw.pathTransforms?.length ? raw.pathTransforms : BUILTIN_PATH_TRANSFORMS,
+            java: raw.java.map(normalizeJavaVersionEntry),
+            // Cached files written by older builds have no adapters; the
+            // built-in table keeps capability resolution working.
+            javaAdapters: mergeVersionAdapters(BUILTIN_VERSION_ADAPTERS, raw.javaAdapters),
+            pathTransforms: mergePathTransforms(BUILTIN_PATH_TRANSFORMS, raw.pathTransforms),
           };
         }
       }
@@ -155,7 +330,7 @@ export class VersionService {
     return this.dataValue.bedrock.find((v) => v.id === versionId);
   }
 
-  private async fetchSource(url: string): Promise<Partial<VersionData>> {
+  private async fetchJson(url: string): Promise<unknown> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -164,38 +339,80 @@ export class VersionService {
         headers: { 'user-agent': 'LingHue/0.1 (texture pack authoring tool)' },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const json: unknown = await response.json();
-      const parsed = parseRemoteVersionData(json);
-      if (!parsed) throw new Error('远端数据格式无法识别');
-      return parsed;
+      return (await response.json()) as unknown;
     } finally {
       clearTimeout(timer);
     }
   }
 
+  private async fetchSource(url: string): Promise<Partial<VersionData>> {
+    const parsed = parseRemoteVersionData(await this.fetchJson(url));
+    if (!parsed) throw new Error('远端数据格式无法识别');
+    return parsed;
+  }
+
+  private async fetchAdapters(url: string): Promise<RemoteVersionAdapterPayload> {
+    const parsed = parseVersionAdapterPayload(await this.fetchJson(url));
+    if (!parsed) throw new Error('远端适配规则格式无法识别');
+    return parsed;
+  }
+
   async update(force = false): Promise<VersionUpdateResult> {
     const errors: string[] = [];
+
+    let remote: Partial<VersionData> | null = null;
+    let versionSource = '';
     for (const url of VERSION_DATA_SOURCES) {
       try {
-        const remote = await this.fetchSource(url);
-        this.dataValue = mergeVersionData(BUILTIN_VERSION_DATA, remote, url);
-        await ensureDir(path.dirname(this.cachePath));
-        await writeFileAtomic(this.cachePath, JSON.stringify(this.dataValue, null, 2));
-        for (const listener of this.listeners) listener(this.dataValue);
-        return {
-          updated: true,
-          source: url,
-          versionCount: this.dataValue.java.length,
-        };
+        remote = await this.fetchSource(url);
+        versionSource = url;
+        break;
       } catch (err) {
         errors.push(`${url}: ${(err as Error).message}`);
         if (!force) break;
       }
     }
+
+    // Adapter rules are fetched independently: a failure here must never stop
+    // a version-table update (and vice versa).
+    let adapters: RemoteVersionAdapterPayload | null = null;
+    let adapterSource = '';
+    for (const url of VERSION_ADAPTER_SOURCES) {
+      try {
+        adapters = await this.fetchAdapters(url);
+        adapterSource = url;
+        break;
+      } catch (err) {
+        errors.push(`${url}: ${(err as Error).message}`);
+      }
+    }
+
+    if (!remote && !adapters) {
+      return {
+        updated: false,
+        source: 'builtin',
+        error: errors.join(' | ') || '所有版本数据源均不可用，继续使用内置表',
+      };
+    }
+
+    const mergedRemote: Partial<VersionData> = {
+      ...(remote ?? {}),
+      ...(adapters
+        ? {
+            javaAdapters: [...(remote?.javaAdapters ?? []), ...adapters.javaAdapters],
+            pathTransforms: [...(remote?.pathTransforms ?? []), ...(adapters.pathTransforms ?? [])],
+          }
+        : {}),
+    };
+    const source = versionSource || adapterSource || 'builtin';
+    this.dataValue = mergeVersionData(BUILTIN_VERSION_DATA, mergedRemote, source);
+    await ensureDir(path.dirname(this.cachePath));
+    await writeFileAtomic(this.cachePath, JSON.stringify(this.dataValue, null, 2));
+    for (const listener of this.listeners) listener(this.dataValue);
     return {
-      updated: false,
-      source: 'builtin',
-      error: errors.join(' | ') || '所有版本数据源均不可用，继续使用内置表',
+      updated: true,
+      source,
+      versionCount: this.dataValue.java.length,
     };
   }
 }
@@ -205,4 +422,5 @@ export const BUILTIN_VERSIONS = {
   java: BUILTIN_JAVA_VERSIONS,
   bedrock: BUILTIN_BEDROCK_VERSIONS,
   transforms: BUILTIN_PATH_TRANSFORMS,
+  adapters: BUILTIN_VERSION_ADAPTERS,
 };

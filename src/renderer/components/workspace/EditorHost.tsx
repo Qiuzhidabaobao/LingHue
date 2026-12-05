@@ -4,8 +4,10 @@ import { PreviewPanelBody } from '../../editors/preview/PreviewPanelBody';
 import { QueueBoard } from '../queue/QueueBoard';
 import { DiffView } from '../diff/DiffView';
 import { useUiStore } from '../../store/uiStore';
+import { useProjectStore } from '../../store/projectStore';
 import { JsonFormView } from './JsonFormView';
 import { TextView } from './TextView';
+import { ReferenceView } from './ReferenceView';
 
 /**
  * Switches the workspace centre column between editors.
@@ -17,8 +19,26 @@ import { TextView } from './TextView';
 export function EditorHost(): React.ReactElement {
   const activeEditor = useUiStore((s) => s.activeEditor);
   const diffSnapshotId = useUiStore((s) => s.diffSnapshotId);
+  const activeSource = useProjectStore((s) => s.activeSource);
+  const referenceMode = activeSource === 'reference';
 
   const textureVisible = activeEditor === 'texture' || activeEditor === 'animation';
+
+  // Vanilla/reference files are read-only and must never be routed through the
+  // project editors (they read the project source tree). The texture editor
+  // stays mounted but hidden so its module-level draft survives.
+  if (referenceMode) {
+    return (
+      <section className="lh-editor-host" aria-label="编辑器">
+        <div className="lh-editor-host-layer is-hidden">
+          <TextureEditor focus="paint" />
+        </div>
+        <div className="lh-editor-host-layer">
+          <ReferenceView />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="lh-editor-host" aria-label="编辑器">
@@ -59,6 +79,12 @@ export function EditorHost(): React.ReactElement {
       {activeEditor === 'diff' && (
         <div className="lh-editor-host-layer">
           <DiffView snapshotId={diffSnapshotId ?? undefined} />
+        </div>
+      )}
+
+      {activeEditor === 'reference' && (
+        <div className="lh-editor-host-layer">
+          <ReferenceView />
         </div>
       )}
     </section>

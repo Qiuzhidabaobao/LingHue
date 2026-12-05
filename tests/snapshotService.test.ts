@@ -51,6 +51,11 @@ describe('snapshotService', () => {
     await store.writeFile(B, bytes('B-v1'));
     await store.writeFile(C, bytes('C-v1'));
     const meta = await createSnapshot(store, '初始快照');
+    expect(meta.packVersion).toBe('v1.1');
+    expect(store.config.packVersion).toBe('v1.1');
+    const mcmeta = JSON.parse(await fs.readFile(path.join(store.filePath, 'pack.mcmeta'), 'utf8'));
+    expect(mcmeta.pack.version).toBe('v1.1');
+    expect(mcmeta.pack.game_version).toBe('1.21.4');
     // 3 textures + pack.mcmeta (always snapshotted so format changes roll back too)
     expect(meta.fileCount).toBe(4);
 
@@ -115,6 +120,7 @@ describe('snapshotService', () => {
     await store.writeFile(A, bytes('identical-content'));
     await store.writeFile(B, bytes('identical-content'));
     const first = await createSnapshot(store, 'first');
+    expect(first.packVersion).toBe('v1.1');
 
     let blobNames = await fs.readdir(store.blobsDir);
     // identical-content + pack.mcmeta
@@ -122,6 +128,7 @@ describe('snapshotService', () => {
 
     await store.writeFile(A, bytes('new-content'));
     const second = await createSnapshot(store, 'second');
+    expect(second.packVersion).toBe('v1.2');
 
     blobNames = await fs.readdir(store.blobsDir);
     // old A content is still referenced by B, so only the new A blob is added.

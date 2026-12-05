@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useUiStore } from '../../../store/uiStore';
-import { useQueueStore } from '../../../store/queueStore';
+import { navigateQueue } from '../../../queue/queueNavigation';
 import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
 
 const TOOL_KEYS: Record<string, EditorTool> = {
@@ -78,17 +78,17 @@ export function useTextureShortcuts(): void {
       }
       if (key === 's') {
         event.preventDefault();
-        useQueueStore.getState().skip();
+        void navigateQueue('skip');
         return;
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        useQueueStore.getState().prev();
+        void navigateQueue('prev');
         return;
       }
       if (event.key === 'ArrowRight') {
         event.preventDefault();
-        useQueueStore.getState().next();
+        void navigateQueue('next');
         return;
       }
       if (event.key === '-' || event.key === '_') {

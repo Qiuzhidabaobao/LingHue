@@ -7,10 +7,12 @@ export interface CustomScopeDialogProps {
   selected: string[];
   onApply(selected: string[]): void;
   onClose(): void;
+  /** False when the queue folder is not `textures` (models / lang / …). */
+  texturesOnly?: boolean;
 }
 
 function groupLabel(directory: string): string {
-  if (!directory) return '（贴图根目录）';
+  if (!directory) return '（根目录）';
   const relative = displayTexturePath(directory);
   return relative === '.' ? '（贴图根目录）' : relative;
 }
@@ -21,11 +23,15 @@ export function CustomScopeDialog({
   selected,
   onApply,
   onClose,
+  texturesOnly = true,
 }: CustomScopeDialogProps): React.ReactElement {
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState<Set<string>>(() => new Set(selected));
 
-  const groups = useMemo(() => groupPathsByDirectory(textures, query), [textures, query]);
+  const groups = useMemo(
+    () => groupPathsByDirectory(textures, query, { texturesOnly }),
+    [textures, query, texturesOnly],
+  );
   const visiblePaths = useMemo(() => groups.flatMap((group) => group.paths), [groups]);
   const visibleSelected = useMemo(
     () => visiblePaths.filter((path) => draft.has(path)).length,
@@ -66,7 +72,7 @@ export function CustomScopeDialog({
 
   return (
     <Modal
-      title="自定义勾选贴图"
+      title="自定义勾选队列项"
       width={720}
       onClose={onClose}
       footer={
@@ -112,7 +118,7 @@ export function CustomScopeDialog({
 
       <div className="lh-qb-check-list">
         {groups.length === 0 ? (
-          <div className="lh-empty-note">没有匹配的贴图。</div>
+          <div className="lh-empty-note">没有匹配的文件。</div>
         ) : (
           groups.map((group) => {
             const checked = group.paths.filter((path) => draft.has(path)).length;

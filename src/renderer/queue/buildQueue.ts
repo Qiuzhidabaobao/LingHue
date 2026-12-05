@@ -1,9 +1,17 @@
 import type { FileEntry, ProgressState } from '@shared/types';
+import {
+  TEXTURE_EXTENSION,
+  compareQueuePaths,
+  normalizeDirectoryPrefix,
+} from '@shared/drawQueue';
 
 /**
  * Pure queue / progress helpers shared by the drawing queue store, the queue
  * board UI and the unit tests. No React, no DOM, no IPC: everything here is a
  * deterministic function over plain data.
+ *
+ * Path prefix / ordering helpers live in `@shared/drawQueue` because the main
+ * process needs them too; they are re-exported here for existing callers.
  */
 
 export type QueueScope = 'all' | 'todo' | 'directory' | 'custom';
@@ -11,15 +19,9 @@ export type QueueScope = 'all' | 'todo' | 'directory' | 'custom';
 /** Minimal progress shape accepted by the helpers (matches ProjectConfig.progress). */
 export type ProgressMap = Readonly<Record<string, { state: ProgressState } | undefined>>;
 
-/**
- * Relevant asset categories. A queue only ever contains textures, but the same
- * prefix normalisation is handy for the custom picker / directory suggestions.
- */
-const RELEVANT_CATEGORIES = ['textures', 'lang', 'models', 'blockstates'] as const;
-
 const TEXTURE_PREFIX = /^assets\/[^/]+\/textures\//;
 
-export const TEXTURE_EXTENSION = /\.png$/i;
+export { TEXTURE_EXTENSION, compareQueuePaths, normalizeDirectoryPrefix } from '@shared/drawQueue';
 
 /** Returns the drawing state for a path, defaulting to `todo` (unmarked = todo). */
 export function progressStateOf(progress: ProgressMap, path: string): ProgressState {
@@ -34,24 +36,8 @@ export function progressStateOf(progress: ProgressMap, path: string): ProgressSt
  *
  * Returns an empty string for an empty prefix.
  */
-export function normalizeDirectoryPrefix(directory: string | null | undefined): string {
-  let value = (directory ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-  if (!value) return '';
-  const lower = value.toLowerCase();
-  const isBareCategory = RELEVANT_CATEGORIES.some(
-    (category) => lower === category || lower.startsWith(`${category}/`),
-  );
-  if (!lower.startsWith('assets/') && isBareCategory) {
-    value = `assets/minecraft/${value}`;
-  }
-  if (!value.endsWith('/')) value += '/';
-  return value;
-}
-
-/** Deterministic path ordering (independent of the host locale). */
-export function compareQueuePaths(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+// `normalizeDirectoryPrefix` / `compareQueuePaths` / `TEXTURE_EXTENSION` are
+// re-exported from `@shared/drawQueue` (single implementation for main+renderer).
 
 function toPath(value: FileEntry | string): string {
   return typeof value === 'string' ? value : value.path;
@@ -157,11 +143,16 @@ export interface DirectoryGroup {
 }
 
 /** Groups texture paths by directory for the custom selection dialog. */
-export function groupPathsByDirectory(paths: readonly string[], query = ''): DirectoryGroup[] {
+export function groupPathsByDirectory(
+  paths: readonly string[],
+  query = '',
+  options: { texturesOnly?: boolean } = {},
+): DirectoryGroup[] {
   const needle = query.trim().toLowerCase();
+  const texturesOnly = options.texturesOnly !== false;
   const groups = new Map<string, string[]>();
   for (const path of paths) {
-    if (!TEXTURE_EXTENSION.test(path)) continue;
+    if (texturesOnly && !TEXTURE_EXTENSION.test(path)) continue;
     if (needle && !path.toLowerCase().includes(needle)) continue;
     const index = path.lastIndexOf('/');
     const directory = index > 0 ? path.slice(0, index) : '';

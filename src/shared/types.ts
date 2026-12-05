@@ -38,6 +38,45 @@ export interface TextureProgressEntry {
   updatedAt: ISODate;
 }
 
+// ---------------------------------------------------------------------------
+// Drawing queue (§4.5), persisted inside the project config
+// ---------------------------------------------------------------------------
+
+/** How the queue items were picked when the queue was generated. */
+export type DrawQueueScope = 'all' | 'todo' | 'directory' | 'custom';
+
+/** Where the queue came from: the imported vanilla pack or project files only. */
+export interface DrawQueueSource {
+  kind: 'reference' | 'project';
+  /** Imported reference pack path (identifier); set when `kind` is `reference`. */
+  referencePath?: string;
+  referenceImportedAt?: ISODate;
+  /** Asset folder the queue was generated from (`textures`, `models`, …). */
+  folder: string;
+  /** Scope used for generation. */
+  scope: DrawQueueScope;
+  /** Directory prefix for `directory` scope. */
+  directory?: string;
+}
+
+/**
+ * The project's single persisted drawing queue. Stored in
+ * `.linghue/project.json` through `ProjectConfig.drawQueue`; regenerating a
+ * queue replaces this object instead of appending to it.
+ */
+export interface DrawQueue {
+  /** Queue item paths (project-relative POSIX paths), in draw order. */
+  items: string[];
+  /** Current position within `items`. */
+  index: number;
+  createdAt: ISODate;
+  /** Reference folder the queue was generated from (default `textures`). */
+  compareFolder: string;
+  /** Whether the progress row is shown at the top of the file tree. */
+  visibleInTree: boolean;
+  source: DrawQueueSource;
+}
+
 export interface ProjectSettings {
   autoSnapshotBeforeExport: boolean;
   autosaveIntervalSeconds: number;
@@ -53,10 +92,42 @@ export interface ProjectSettings {
   recentColors: string[];
 }
 
+/** Editor tab id persisted with the project's last session. */
+export type ProjectEditorView =
+  | 'texture'
+  | 'animation'
+  | 'model'
+  | 'json'
+  | 'text'
+  | 'preview'
+  | 'queue'
+  | 'diff'
+  | 'reference';
+
+export interface ProjectUiState {
+  /** Last opened project/reference file. */
+  activePath: string | null;
+  activeSource: 'project' | 'reference';
+  expandedProject: string[];
+  expandedReference: string[];
+  /** True once the user's tree expansion has been intentionally saved. */
+  expandedInitialized: boolean;
+  /** Project / reference side tab. */
+  fileView: 'project' | 'reference';
+  /** List/tree or thumbnail gallery. */
+  treeView: 'list' | 'gallery';
+  /** Collapsed gallery group directories. */
+  collapsedGalleryDirs: string[];
+  /** Last active centre editor tab. */
+  activeEditor: ProjectEditorView;
+}
+
 export interface ProjectConfig {
   formatVersion: number;
   name: string;
   description: string;
+  /** Resource-pack semantic version, e.g. `v1.0`; incremented by snapshots. */
+  packVersion: string;
   createdAt: ISODate;
   updatedAt: ISODate;
   java: JavaPackConfig;
@@ -64,6 +135,10 @@ export interface ProjectConfig {
   settings: ProjectSettings;
   /** Drawing progress marks keyed by canonical asset path (§4.5). */
   progress: Record<string, TextureProgressEntry>;
+  /** Persisted drawing queue (one per project, replaced on regeneration). */
+  drawQueue?: DrawQueue;
+  /** Last UI position / tree expansion restored on open. */
+  uiState?: ProjectUiState;
 }
 
 export interface FileEntry {
@@ -83,6 +158,8 @@ export interface SnapshotMeta {
   note: string;
   fileCount: number;
   totalBytes: number;
+  /** Resource-pack version active after the bump (new snapshots only). */
+  packVersion?: string;
 }
 
 export interface SnapshotRecord extends SnapshotMeta {
@@ -144,9 +221,29 @@ export interface ReferenceSummary {
   readable: boolean;
 }
 
+/** Result of copying vanilla/reference files into the project source tree. */
+export interface ReferenceCopyResult {
+  copied: string[];
+  /** Existing project files left untouched because `overwrite` was false. */
+  skipped: string[];
+  overwritten: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Version data (§4.2)
 // ---------------------------------------------------------------------------
+
+/** `pack.mcmeta` schema used by a Java version (1.21.9+ switched to min/max). */
+export type PackMetaSchema = 'legacy' | 'min_max';
+
+/** Item model definition format (`models/item/*.json` vs 1.21.4+ `items/*.json`). */
+export type ItemModelFormat = 'legacy' | 'items';
+
+/**
+ * Serialized shape of `min_format` / `max_format`:
+ * `number` writes `69`, `pair` writes `[69, 0]` (both are accepted by 1.21.9+).
+ */
+export type PackMetaFormatStyle = 'number' | 'pair';
 
 export interface JavaVersionEntry {
   id: string;
@@ -155,6 +252,30 @@ export interface JavaVersionEntry {
   langFormat: 'legacy' | 'json';
   /** Monotonic ordering of release versions. */
   order: number;
+  /**
+   * Explicit pack.mcmeta schema for this version. Optional and backwards
+   * compatible: when absent the shared resolver derives it from the version
+   * order and the built-in/online adapter rules.
+   */
+  packMetaSchema?: PackMetaSchema;
+  /** Explicit item model format for this version (1.21.4+ uses `items/`). */
+  itemModelFormat?: ItemModelFormat;
+  /** Human-readable note shown by validation/export hints. */
+  adapterNotes?: string;
+}
+
+/**
+ * One "capability switch" in the version table. Built-in entries cover the
+ * known Mojang format changes; the online `version-adapters.json` source can
+ * add or override entries without shipping a new app build.
+ */
+export interface VersionAdapter {
+  version: string;
+  packMetaSchema?: PackMetaSchema;
+  itemModelFormat?: ItemModelFormat;
+  /** Optional output style for min_format/max_format (future format changes). */
+  packMetaFormatStyle?: PackMetaFormatStyle;
+  notes?: string;
 }
 
 export interface BedrockVersionEntry {
@@ -174,8 +295,22 @@ export interface PathReplacement {
 export interface PathTransform {
   id: string;
   description: string;
-  /** Transform applies when exporting to a version whose order <= this version id. */
-  maxVersion: string;
+  /**
+   * Down rules apply when exporting to a version whose order <= this version.
+   * Kept optional so high-version (`minVersion`/`up`) rules can omit it.
+   */
+  maxVersion?: string;
+  /**
+   * Up rules apply when exporting to a version whose order >= this version.
+   * Used for renames introduced by newer Minecraft releases.
+   */
+  minVersion?: string;
+  /**
+   * `down` (default when only maxVersion is set) rewrites modern → old,
+   * `up` (default when only minVersion is set) rewrites old → new, `both`
+   * keeps the rule active inside [minVersion, maxVersion].
+   */
+  direction?: 'down' | 'up' | 'both';
   replacements: PathReplacement[];
 }
 
@@ -186,6 +321,8 @@ export interface VersionData {
   java: JavaVersionEntry[];
   bedrock: BedrockVersionEntry[];
   pathTransforms: PathTransform[];
+  /** Data-driven version capability switches (built-in + online overrides). */
+  javaAdapters?: VersionAdapter[];
 }
 
 export interface VersionUpdateResult {
@@ -227,12 +364,29 @@ export interface ExportValidation {
   counts: { included: number; total: number };
 }
 
+/**
+ * Precomputed added/modified paths for the change report. The export dialog
+ * fills this before it creates the "自动快照" (which replaces the rolling
+ * baseline), so the TXT still describes what changed in this version.
+ */
+export interface ChangeReportBaseline {
+  added: string[];
+  modified: string[];
+}
+
 export interface ExportRequest {
   target: ExportTarget;
   mode: ExportMode;
   outputPath?: string;
   /** Export even when validation reports errors. */
   force?: boolean;
+  /**
+   * Also write a human-readable change report TXT next to the exported archive.
+   * The report is generated from the project's latest snapshot manifest.
+   */
+  includeChangeReport?: boolean;
+  /** Overrides the snapshot-manifest comparison (see above). */
+  changeReportBaseline?: ChangeReportBaseline;
 }
 
 /** One-click export of several game versions into the same folder. */
@@ -245,6 +399,10 @@ export interface BatchExportRequest {
   force?: boolean;
   /** File-name prefix, defaults to the project name. */
   namePrefix?: string;
+  /** Also write one change report TXT into `outputDir` (de-duplicated). */
+  includeChangeReport?: boolean;
+  /** Overrides the snapshot-manifest comparison (see above). */
+  changeReportBaseline?: ChangeReportBaseline;
 }
 
 export interface BatchExportFailure {
@@ -256,6 +414,10 @@ export interface BatchExportResult {
   results: ExportResult[];
   failures: BatchExportFailure[];
   outputDir: string;
+  /** Change report TXT written into `outputDir` (one per folder). */
+  changeReportPath?: string | null;
+  /** Report generation error; the archives themselves still succeeded. */
+  changeReportError?: string;
 }
 
 export interface ExportFileReport {
@@ -274,6 +436,10 @@ export interface ExportResult {
   skipped: string[];
   autoIncluded: string[];
   files: ExportFileReport[];
+  /** Path of the generated change report TXT (only when requested). */
+  changeReportPath?: string | null;
+  /** Report generation error; the archive itself still succeeded. */
+  changeReportError?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -287,6 +453,10 @@ export interface AppInfo {
   node: string;
   platform: string;
   userDataPath: string;
+  /** Electron's default userData folder (used by "恢复默认位置"). */
+  defaultUserDataPath: string;
+  /** True when the current userData folder was customised. */
+  customDataDir: boolean;
   appName: string;
   /** `%USERPROFILE%\Documents`, used as the default new-project location. */
   documentsPath: string;
@@ -294,6 +464,24 @@ export interface AppInfo {
   minecraftResourcePacksDir: string | null;
   /** Folder holding per-day diagnostic log files. */
   logsPath: string;
+}
+
+export interface DataDirChangeResult {
+  dataDir: string;
+  defaultDataDir: string;
+  copied: string[];
+  failed: string[];
+}
+
+/** Outcome of the About-page “join QQ group” action. */
+export interface QqGroupResult {
+  group: string;
+  /** Whether a running QQ process was detected. */
+  running: boolean;
+  /** Whether the mqqapi join page was opened. */
+  opened: boolean;
+  /** Whether the group number was copied to the clipboard. */
+  copied: boolean;
 }
 
 export interface HotInstallResult {

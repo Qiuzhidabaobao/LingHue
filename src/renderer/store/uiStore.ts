@@ -16,13 +16,14 @@ export type WorkspaceEditor =
   | 'text'
   | 'preview'
   | 'queue'
-  | 'diff';
+  | 'diff'
+  | 'reference';
 
 /** Which side of the project tree is shown on the left. */
 export type FileView = 'project' | 'reference';
 
 /** Extra editors are opened on demand and rendered as closable trailing tabs. */
-export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = ['preview', 'queue', 'diff'];
+export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = ['preview', 'queue', 'diff', 'reference'];
 
 export function isExtraEditor(view: WorkspaceEditor): boolean {
   return EXTRA_WORKSPACE_EDITORS.includes(view);

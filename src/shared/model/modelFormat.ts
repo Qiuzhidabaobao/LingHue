@@ -44,6 +44,8 @@ export interface ModelElement {
   to: Vec3;
   rotation?: ElementRotation;
   shade?: boolean;
+  /** Minecraft 1.21.4+ element-level minimum light level (0–15). */
+  light_emission?: number;
   faces: Partial<Record<FaceName, ModelFace>>;
   name?: string;
   /** Unknown element-level JSON fields kept for round-trip. */
@@ -244,7 +246,7 @@ export class ModelParseError extends Error {
 }
 
 const MODEL_ROOT_KEYS = ['parent', 'textures', 'elements', 'display', 'ambientocclusion', 'gui_light'];
-const ELEMENT_KEYS = ['from', 'to', 'rotation', 'shade', 'faces', 'name'];
+const ELEMENT_KEYS = ['from', 'to', 'rotation', 'shade', 'light_emission', 'faces', 'name'];
 const FACE_KEYS = ['uv', 'texture', 'cullface', 'rotation', 'tintindex'];
 const ROTATION_KEYS = ['origin', 'axis', 'angle', 'rescale'];
 const DISPLAY_KEYS = ['rotation', 'translation', 'scale'];
@@ -363,6 +365,19 @@ export function parseModelJson(raw: unknown): JavaModel {
         }
       }
       if (typeof el.shade === 'boolean') result.shade = el.shade;
+      if (el.light_emission !== undefined) {
+        if (
+          typeof el.light_emission !== 'number' ||
+          !Number.isInteger(el.light_emission) ||
+          el.light_emission < 0 ||
+          el.light_emission > 15
+        ) {
+          throw new ModelParseError(
+            `elements[${index}].light_emission 必须是 0–15 的整数`,
+          );
+        }
+        result.light_emission = el.light_emission;
+      }
       if (typeof el.name === 'string') result.name = el.name;
       if (el.faces !== undefined) {
         if (!isPlainObject(el.faces)) throw new ModelParseError(`elements[${index}].faces 必须是对象`);
@@ -518,6 +533,8 @@ function elementToJson(element: ModelElement): Record<string, unknown> {
   if (element.rotation) out.rotation = rotationToJson(element.rotation);
   if (typeof element.shade === 'boolean') out.shade = element.shade;
   else delete out.shade;
+  if (typeof element.light_emission === 'number') out.light_emission = element.light_emission;
+  else delete out.light_emission;
   if (element.name !== undefined) out.name = element.name;
   else delete out.name;
   const faces: Record<string, unknown> = {};
@@ -902,7 +919,7 @@ export function resolveFaceTexture(faceTexture: string, textures: Record<string,
 
 export interface ModelIssue {
   code: string;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
   message: string;
   path?: string;
 }
@@ -1079,6 +1096,14 @@ export function validateModelDoc(input: ModelDocValidationInput): ModelDocIssue[
         message: `贴图槽 ${slot} 的贴图不在项目/参考包内（可能由游戏原版提供）：${resolved}`,
       });
     }
+  }
+
+  if (textures.particle === undefined) {
+    issues.push({
+      code: 'model.particle-default',
+      severity: 'info',
+      message: '当前模型未指定破坏粒子，将使用游戏默认方式。',
+    });
   }
 
   (model.elements ?? []).forEach((element, index) => {

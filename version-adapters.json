@@ -1,0 +1,18 @@
+{
+  "formatVersion": 1,
+  "updatedAt": "2026-12-05T00:00:00.000Z",
+  "source": "https://github.com/Qiuzhidabaobao/LingHue",
+  "javaAdapters": [
+    {
+      "version": "1.21.4",
+      "itemModelFormat": "items",
+      "notes": "1.21.4 起物品模型拆分为 assets/<命名空间>/items/<id>.json（物品使用哪个模型）与 models/item/<id>.json（模型本体）。"
+    },
+    {
+      "version": "1.21.9",
+      "packMetaSchema": "min_max",
+      "notes": "1.21.9 起 pack.mcmeta 使用 min_format / max_format，不再使用 pack_format / supported_formats。"
+    }
+  ],
+  "pathTransforms": []
+}

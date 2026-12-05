@@ -1,31 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProgressState, ReferenceSourceKind } from '@shared/types';
-import { api, errorMessage, toBytes } from '../../api';
 import {
-  countProgress,
-  displayTexturePath,
-  filterBoardFiles,
-  listTextureDirectories,
-  normalizeDirectoryPrefix,
-  type QueueScope,
-} from '../../queue/buildQueue';
+  buildDrawQueueBoardItems,
+  computeQueueProgress,
+  filterDrawQueueBoardItems,
+  isQueueItemInFolder,
+  listCompareFolders,
+  normalizeCompareFolder,
+} from '@shared/drawQueue';
+import { api, errorMessage } from '../../api';
+import { displayTexturePath, normalizeDirectoryPrefix, type QueueScope } from '../../queue/buildQueue';
 import { useProjectStore } from '../../store/projectStore';
-import { useQueueStore } from '../../store/queueStore';
+import { flushDrawQueue, useQueueStore } from '../../store/queueStore';
 import { useUiStore } from '../../store/uiStore';
+import { openEditorForPath } from '../../utils/openFile';
 import { CustomScopeDialog } from './CustomScopeDialog';
-import { ProgressTable } from './ProgressTable';
+import { ProgressTable, displayBoardPath } from './ProgressTable';
 import './QueueBoard.css';
 
 const SCOPE_OPTIONS: Array<[QueueScope, string]> = [
-  ['all', '全部贴图'],
-  ['todo', '只看未开始'],
+  ['all', '全部'],
+  ['todo', '只看未完成'],
   ['directory', '指定目录'],
   ['custom', '自定义勾选'],
 ];
 
 const SCOPE_LABEL: Record<QueueScope, string> = {
-  all: '全部贴图',
-  todo: '只看未开始',
+  all: '全部',
+  todo: '只看未完成',
   directory: '指定目录',
   custom: '自定义勾选',
 };
@@ -42,12 +44,25 @@ const SOURCE_LABEL: Record<ReferenceSourceKind, string> = {
   folder: '解包文件夹',
 };
 
+/** Rendering cap for the queue list (vanilla packs can contain thousands). */
+const QUEUE_LIST_LIMIT = 400;
+
 type StateFilter = 'all' | ProgressState;
 
 function formatImportedAt(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function formatCreatedAt(value: string | null): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function folderLabel(folder: string): string {
+  return folder === 'textures' ? 'textures（贴图）' : folder;
 }
 
 /** Drawing queue + three-state progress board (§4.5). */
@@ -58,7 +73,8 @@ export function QueueBoard(): React.ReactElement {
   const setActivePath = useProjectStore((s) => s.setActivePath);
   const setProgress = useProjectStore((s) => s.setProgress);
   const importReference = useProjectStore((s) => s.importReference);
-  const refresh = useProjectStore((s) => s.refresh);
+  const copyReference = useProjectStore((s) => s.copyReference);
+  const reference = info?.reference ?? null;
 
   const notify = useUiStore((s) => s.notify);
   const requestPanel = useUiStore((s) => s.requestPanel);
@@ -68,6 +84,10 @@ export function QueueBoard(): React.ReactElement {
   const scope = useQueueStore((s) => s.scope);
   const directory = useQueueStore((s) => s.directory);
   const customSelected = useQueueStore((s) => s.customSelected);
+  const compareFolder = useQueueStore((s) => s.compareFolder);
+  const visibleInTree = useQueueStore((s) => s.visibleInTree);
+  const createdAt = useQueueStore((s) => s.createdAt);
+  const source = useQueueStore((s) => s.source);
   const build = useQueueStore((s) => s.build);
   const openQueueItem = useQueueStore((s) => s.open);
   const next = useQueueStore((s) => s.next);
@@ -76,6 +96,8 @@ export function QueueBoard(): React.ReactElement {
   const setScope = useQueueStore((s) => s.setScope);
   const setDirectory = useQueueStore((s) => s.setDirectory);
   const setCustomSelected = useQueueStore((s) => s.setCustomSelected);
+  const setCompareFolder = useQueueStore((s) => s.setCompareFolder);
+  const setVisibleInTree = useQueueStore((s) => s.setVisibleInTree);
   const syncIndexToActive = useQueueStore((s) => s.syncIndexToActive);
 
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
@@ -87,32 +109,58 @@ export function QueueBoard(): React.ReactElement {
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const queueListRef = useRef<HTMLDivElement>(null);
 
-  const textureFiles = useMemo(
-    () => (info ? info.files.filter((file) => /\.png$/i.test(file.path)) : []),
-    [info],
-  );
-  const texturePaths = useMemo(() => textureFiles.map((file) => file.path), [textureFiles]);
-  const texturePathSet = useMemo(() => new Set(texturePaths), [texturePaths]);
+  const projectFiles = info?.files ?? [];
   const progress = info?.config.progress ?? {};
-  const counts = useMemo(() => countProgress(textureFiles, progress), [textureFiles, progress]);
-  const total = textureFiles.length;
-  const handled = counts.modified + counts.vanilla;
-  const percent = total === 0 ? 0 : Math.round((handled / total) * 100);
-  const filteredFiles = useMemo(
-    () => filterBoardFiles(textureFiles, progress, stateFilter, query),
-    [textureFiles, progress, stateFilter, query],
-  );
-  const directoryOptions = useMemo(() => listTextureDirectories(texturePaths), [texturePaths]);
+
   const referencePaths = useMemo(
     () => new Set(referenceFiles.map((file) => file.path.toLowerCase())),
     [referenceFiles],
   );
-  const reference = info?.reference ?? null;
+
+  const boardItems = useMemo(
+    () => buildDrawQueueBoardItems(queue, projectFiles, referenceFiles, progress),
+    [queue, projectFiles, referenceFiles, progress],
+  );
+  const boardByPath = useMemo(() => new Map(boardItems.map((item) => [item.path, item])), [boardItems]);
+  const counts = useMemo(() => {
+    const result: Record<ProgressState, number> = { todo: 0, modified: 0, vanilla: 0 };
+    for (const item of boardItems) result[item.state] += 1;
+    return result;
+  }, [boardItems]);
+  const summary = useMemo(
+    () => computeQueueProgress(queue, projectFiles, progress),
+    [queue, projectFiles, progress],
+  );
+  const filteredItems = useMemo(
+    () => filterDrawQueueBoardItems(boardItems, stateFilter, query),
+    [boardItems, stateFilter, query],
+  );
+  const folderOptions = useMemo(
+    () => listCompareFolders(referenceFiles.length > 0 ? referenceFiles : projectFiles),
+    [referenceFiles, projectFiles],
+  );
+  const directoryOptions = useMemo(() => {
+    const suffix = `/${compareFolder}`.toLowerCase();
+    return (info?.directories ?? [])
+      .filter((dir) => dir.toLowerCase().includes(suffix) || dir.toLowerCase() === compareFolder.toLowerCase())
+      .slice(0, 200);
+  }, [info?.directories, compareFolder]);
+
+  /** All reference (or project) paths under the selected comparison folder. */
+  const candidatePaths = useMemo(() => {
+    const files = referenceFiles.length > 0 ? referenceFiles : projectFiles;
+    return files
+      .map((file) => file.path)
+      .filter((path) => isQueueItemInFolder(path, compareFolder))
+      .slice(0, 20000);
+  }, [referenceFiles, projectFiles, compareFolder]);
+
   const currentQueuePath = queue[index] ?? null;
-  const activeTexturePath = activePath && texturePathSet.has(activePath) ? activePath : null;
-  const targetPath = activeTexturePath ?? currentQueuePath ?? null;
-  const targetIsInReference = Boolean(targetPath && referencePaths.has(targetPath.toLowerCase()));
+  const targetPath =
+    activePath && queue.includes(activePath) ? activePath : currentQueuePath ?? activePath ?? null;
+  const targetInReference = Boolean(targetPath && referencePaths.has(targetPath.toLowerCase()));
   const queuePosition = queue.length === 0 ? 0 : Math.min(index + 1, queue.length);
+  const visibleQueue = queue.slice(0, QUEUE_LIST_LIMIT);
 
   // §4.5-7: keep the queue highlight in sync with the file tree / canvas.
   useEffect(() => {
@@ -156,6 +204,7 @@ export function QueueBoard(): React.ReactElement {
   const handleRescanReference = async (): Promise<void> => {
     setActionBusy('rescan');
     try {
+      const { refresh } = useProjectStore.getState();
       await refresh();
       const fresh = useProjectStore.getState().info?.reference ?? null;
       if (!fresh?.available) {
@@ -181,26 +230,31 @@ export function QueueBoard(): React.ReactElement {
 
   const handleCopyFromReference = async (): Promise<void> => {
     if (!targetPath) {
-      notify('warning', '请先选择一张贴图');
+      notify('warning', '请先选择队列中的一项');
       return;
     }
     if (!reference?.available) {
-      notify('warning', '尚未导入原版包', '先导入原版 jar / zip / 文件夹，再复制同路径贴图');
+      notify('warning', '尚未导入原版包', '先导入原版 jar / zip / 文件夹，再复制同路径文件');
       return;
     }
-    if (!targetIsInReference) {
-      notify('warning', '原版包中没有同路径文件', displayTexturePath(targetPath));
+    if (!targetInReference) {
+      notify('warning', '原版包中没有同路径文件', displayBoardPath(targetPath));
       return;
     }
     setActionBusy('copy');
     try {
-      const bytes = toBytes(await api.reference.readFile(targetPath));
-      await api.project.writeFile(targetPath, bytes);
-      setActivePath(targetPath);
-      await setProgress(targetPath, 'modified');
-      notify('success', '已复制原版贴图', displayTexturePath(targetPath));
+      const result = await copyReference([targetPath], { overwrite: false });
+      if (!result) return;
+      if (result.copied.length === 0) {
+        notify('info', '项目内已有该文件', displayBoardPath(targetPath));
+      } else {
+        notify('success', '已从原版新建当前文件', displayBoardPath(targetPath));
+      }
+      setActivePath(targetPath, 'project');
+      useUiStore.getState().setFileView('project');
+      openEditorForPath(targetPath);
     } catch (err) {
-      notify('error', '复制原版贴图失败', errorMessage(err));
+      notify('error', '复制原版文件失败', errorMessage(err));
     } finally {
       setActionBusy(null);
     }
@@ -208,13 +262,13 @@ export function QueueBoard(): React.ReactElement {
 
   const handleMarkVanilla = async (): Promise<void> => {
     if (!targetPath) {
-      notify('warning', '请先选择一张贴图');
+      notify('warning', '请先选择队列中的一项');
       return;
     }
     setActionBusy('vanilla');
     try {
       await setProgress(targetPath, 'vanilla');
-      notify('success', '已标记沿用原版', displayTexturePath(targetPath));
+      notify('success', '已标记沿用原版', displayBoardPath(targetPath));
     } catch (err) {
       notify('error', '标记失败', errorMessage(err));
     } finally {
@@ -223,17 +277,17 @@ export function QueueBoard(): React.ReactElement {
   };
 
   const handleBatch = async (state: ProgressState): Promise<void> => {
-    if (filteredFiles.length === 0) {
-      notify('warning', '当前筛选没有贴图');
+    if (filteredItems.length === 0) {
+      notify('warning', '当前筛选没有队列项目');
       return;
     }
     const label = STATE_LABEL[state];
-    if (!window.confirm(`将当前筛选的 ${filteredFiles.length} 项全部标记为「${label}」？`)) return;
+    if (!window.confirm(`将当前筛选的 ${filteredItems.length} 项全部标记为「${label}」？`)) return;
     setActionBusy(`batch:${state}`);
     try {
-      await api.project.setProgressBulk(filteredFiles.map((file) => ({ path: file.path, state })));
-      await refresh();
-      notify('success', `已标记 ${filteredFiles.length} 项`, label);
+      await api.project.setProgressBulk(filteredItems.map((item) => ({ path: item.path, state })));
+      await useProjectStore.getState().refresh();
+      notify('success', `已标记 ${filteredItems.length} 项`, label);
     } catch (err) {
       notify('error', '批量标记失败', errorMessage(err));
     } finally {
@@ -243,7 +297,9 @@ export function QueueBoard(): React.ReactElement {
 
   const handleOpenCustom = (): void => {
     setScope('custom');
-    if (customSelected.length === 0 && texturePaths.length > 0) setCustomSelected(texturePaths);
+    if (customSelected.length === 0 && candidatePaths.length > 0) {
+      setCustomSelected(candidatePaths.slice(0, 4000));
+    }
     setCustomOpen(true);
   };
 
@@ -253,34 +309,49 @@ export function QueueBoard(): React.ReactElement {
     setCustomOpen(false);
   };
 
-  const handleGenerate = (): void => {
+  const handleGenerate = async (): Promise<void> => {
     if (!info) return;
     if (scope === 'directory' && !normalizeDirectoryPrefix(directory)) {
       notify('warning', '请先输入目录前缀', '例如：assets/minecraft/textures/block/');
       return;
     }
     if (scope === 'custom' && customSelected.length === 0) {
-      notify('warning', '请先在自定义勾选中选择贴图');
+      notify('warning', '请先在自定义勾选中选择文件');
       return;
     }
-    build(scope, directory, customSelected);
+    const wasEmpty = queue.length === 0;
+    const count = build(scope, directory, customSelected);
+    // Generation overwrites the persisted queue (never appends).
+    const saved = await flushDrawQueue();
     const state = useQueueStore.getState();
-    if (state.queue.length === 0) {
-      notify('warning', '该范围没有可绘制的贴图');
+    if (!saved) {
+      notify('warning', '队列已生成，但保存到项目失败', '重新打开项目后可能读取到旧队列');
+    }
+    if (count === 0) {
+      notify(
+        'warning',
+        `「${folderLabel(state.compareFolder)}」范围内没有可加入队列的文件`,
+        reference?.available ? '可换一个文件夹或范围再生成。' : '项目内没有对应文件；导入原版包后可按原版生成。',
+      );
       return;
     }
     if (!activePath || !state.queue.includes(activePath)) {
-      state.open(0);
-      // Keep the board visible while stepping through the queue; the canvas
-      // still receives the active file through setActivePath.
+      // Keep the board visible after generation; clicking a row (or the editor
+      // toolbar) opens the matching editor. Generation itself never writes to
+      // the project, so vanilla-only items are copied only when opened.
       requestPanel('queue');
     }
-    notify('success', '绘制队列已生成', `${state.queue.length} 张 · ${SCOPE_LABEL[scope]}`);
+    notify(
+      'success',
+      wasEmpty ? '绘制队列已生成' : '绘制队列已重新生成',
+      `${count} 项 · ${folderLabel(state.compareFolder)} · ${SCOPE_LABEL[scope]}${reference?.available ? '' : ' · 未导入原版包，仅用项目文件'}`,
+    );
   };
 
   const handleQueueOpen = (position: number): void => {
+    // Opening a queue row switches to the editor that fits the item type
+    // (texture / model / json); the queue stays reachable through its tab.
     openQueueItem(position);
-    requestPanel('queue');
   };
 
   const handleNext = (): void => {
@@ -318,7 +389,7 @@ export function QueueBoard(): React.ReactElement {
   const renderReferenceSection = (): React.ReactElement => (
     <div className="lh-qb-section">
       <div className="lh-qb-section-head">
-        <span className="lh-qb-section-title">原版包</span>
+        <span className="lh-qb-section-title">原版包（队列默认对比来源）</span>
         {reference && (
           <span className={`lh-chip ${reference.readable ? 'active' : ''}`}>
             {reference.readable ? '可读' : '不可读'}
@@ -349,7 +420,8 @@ export function QueueBoard(): React.ReactElement {
         </div>
       ) : (
         <div className="lh-hint">
-          尚未导入原版包。导入后可按同路径复制原版贴图，或用「标记沿用原版」跳过重绘。
+          尚未导入原版包：队列只能使用项目内已有文件。导入后即可按原版 <span className="lh-mono">textures</span>{' '}
+          等文件夹生成队列。
         </div>
       )}
       <div className="lh-row" style={{ flexWrap: 'wrap', gap: 6 }}>
@@ -357,9 +429,9 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm primary"
           disabled={!targetPath || Boolean(actionBusy)}
           onClick={() => void handleCopyFromReference()}
-          title="把原版包中同路径的贴图字节复制到项目，并标记为已修改"
+          title="把原版包中同路径的文件复制到项目，并标记为已修改"
         >
-          {actionBusy === 'copy' ? '复制中…' : '从原版新建当前贴图'}
+          {actionBusy === 'copy' ? '复制中…' : '从原版新建当前项目文件'}
         </button>
         <button
           className="lh-btn sm ghost"
@@ -370,8 +442,8 @@ export function QueueBoard(): React.ReactElement {
           标记沿用原版
         </button>
         <span className="lh-hint">
-          当前：{targetPath ? displayTexturePath(targetPath) : '未选择'}
-          {targetPath && reference ? (targetIsInReference ? ' · 原版包内有同路径文件' : ' · 原版包内无同路径文件') : ''}
+          当前：{targetPath ? displayBoardPath(targetPath) : '未选择'}
+          {targetPath && reference ? (targetInReference ? ' · 原版包内有同路径文件' : ' · 原版包内无同路径文件') : ''}
         </span>
       </div>
     </div>
@@ -384,6 +456,15 @@ export function QueueBoard(): React.ReactElement {
           绘制队列
         </span>
         <span className="lh-qb-counter">{queue.length > 0 ? `${queuePosition} / ${queue.length}` : '—'}</span>
+        <span className="lh-qb-visibility" title="队列存在时，在文件树顶部显示「绘制进度 NN%」">
+          <input
+            type="checkbox"
+            checked={visibleInTree}
+            disabled={queue.length === 0}
+            onChange={(event) => setVisibleInTree(event.target.checked)}
+          />
+          文件树进度行
+        </span>
         <div className="lh-toolbar-spacer" />
         <span className="lh-hint">导入原版</span>
         {(['jar', 'zip', 'folder'] as const).map((kind) => (
@@ -418,27 +499,36 @@ export function QueueBoard(): React.ReactElement {
             <div>尚未打开项目</div>
             <div className="lh-hint">打开或新建项目后，可在这里选择范围、生成依次绘制队列，并用三态看板跟踪进度。</div>
           </div>
-        ) : textureFiles.length === 0 ? (
-          <>
-            <div className="lh-empty-note">
-              项目里还没有贴图。
-              <br />
-              导入原版包后，可用「从原版新建当前贴图」把原版贴图复制到项目；也可以在文件树中新建贴图后再回到队列。
-            </div>
-            {renderReferenceSection()}
-          </>
         ) : (
           <>
             <div className="lh-qb-section">
               <div className="lh-qb-section-head">
-                <span className="lh-qb-section-title">1. 绘制范围</span>
-                <span className="lh-hint">共 {total} 张贴图</span>
+                <span className="lh-qb-section-title">1. 队列来源与范围</span>
+                <span className="lh-hint">{compareFolderHint(compareFolder, reference?.available ?? false)}</span>
                 <div className="lh-toolbar-spacer" />
-                <button className="lh-btn sm primary" onClick={handleGenerate}>
-                  生成队列
+                <button className="lh-btn sm primary" onClick={() => void handleGenerate()}>
+                  {queue.length > 0 ? '重新生成队列' : '生成队列'}
                 </button>
               </div>
-              <div className="lh-row" style={{ flexWrap: 'wrap' }}>
+              <div className="lh-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <label className="lh-hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  对比文件夹
+                  <select
+                    className="lh-select lh-qb-folder"
+                    value={normalizeCompareFolder(compareFolder)}
+                    onChange={(event) => setCompareFolder(event.target.value)}
+                    title="从原版包已有文件夹中选择；默认 textures 只取 PNG 贴图"
+                  >
+                    {!folderOptions.includes(normalizeCompareFolder(compareFolder)) && (
+                      <option value={normalizeCompareFolder(compareFolder)}>{compareFolder}</option>
+                    )}
+                    {folderOptions.map((folder) => (
+                      <option key={folder} value={folder}>
+                        {folderLabel(folder)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <div className="lh-seg">
                   {SCOPE_OPTIONS.map(([value, label]) => (
                     <button
@@ -453,35 +543,40 @@ export function QueueBoard(): React.ReactElement {
                     </button>
                   ))}
                 </div>
-                {scope === 'directory' && (
-                  <input
-                    className="lh-qb-directory-input"
-                    list="lh-qb-directory-options"
-                    placeholder="assets/minecraft/textures/block/"
-                    value={directory}
-                    onChange={(event) => setDirectory(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') handleGenerate();
-                    }}
-                  />
-                )}
                 {scope === 'custom' && (
                   <button className="lh-btn sm ghost" onClick={handleOpenCustom}>
                     编辑勾选（{customSelected.length}）
                   </button>
                 )}
               </div>
-              {scope === 'todo' && <div className="lh-hint">队列只包含尚未标记的贴图，已修改 / 沿用原版会被排除。</div>}
               {scope === 'directory' && (
-                <div className="lh-hint">
-                  按路径前缀匹配（自动补成以 / 结尾）；可直接从下拉建议选择目录，如 block / item / gui。
-                </div>
+                <input
+                  className="lh-qb-directory-input"
+                  list="lh-qb-directory-options"
+                  placeholder="assets/minecraft/textures/block/"
+                  value={directory}
+                  onChange={(event) => setDirectory(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void handleGenerate();
+                  }}
+                />
               )}
               <datalist id="lh-qb-directory-options">
                 {directoryOptions.map((option) => (
-                  <option key={option} value={option} />
+                  <option key={option} value={`${option}/`} />
                 ))}
               </datalist>
+              <div className="lh-hint">
+                {reference?.available
+                  ? `默认使用已导入的原版包作为对比来源：从「${compareFolder}」中取文件；项目中已有同路径文件的项会直接算作已完成。`
+                  : '尚未导入原版包：队列只能用项目内文件生成；导入原版后可生成包含缺失贴图的队列。'}
+              </div>
+              {scope === 'todo' && (
+                <div className="lh-hint">只包含尚未完成的项（未标记且项目中不存在）；已修改 / 沿用原版 / 项目已有会被排除。</div>
+              )}
+              {scope === 'directory' && (
+                <div className="lh-hint">按路径前缀匹配（自动补成以 / 结尾）；可从下拉建议选择目录。</div>
+              )}
             </div>
 
             <div className="lh-qb-section">
@@ -505,27 +600,50 @@ export function QueueBoard(): React.ReactElement {
                   {currentQueuePath ? displayTexturePath(currentQueuePath) : '—'}
                 </span>
               </div>
+              <div className="lh-qb-meta">
+                <span>生成于：{formatCreatedAt(createdAt)}</span>
+                <span>来源：{source?.kind === 'reference' ? '原版包' : '项目文件'}</span>
+                <span>文件夹：{compareFolder}</span>
+                {source?.referencePath && (
+                  <span className="lh-qb-wrap" title={source.referencePath}>
+                    参考包：{source.referencePath}
+                  </span>
+                )}
+              </div>
               <div className="lh-qb-queue-list" ref={queueListRef}>
                 {queue.length === 0 ? (
-                  <div className="lh-empty-note">选择上方范围后点击「生成队列」。</div>
+                  <div className="lh-empty-note">选择上方来源与范围后点击「生成队列」；生成后再次进入会保留队列与当前进度。</div>
                 ) : (
-                  queue.map((path, position) => {
-                    const state = progress[path]?.state ?? 'todo';
+                  visibleQueue.map((path, position) => {
+                    const item = boardByPath.get(path);
+                    const state = item?.state ?? 'todo';
+                    const projectDone = Boolean(item?.completed) && state === 'todo';
                     return (
                       <button
                         key={path}
                         className={`lh-qb-queue-item ${position === index ? 'current' : ''}`}
                         onClick={() => handleQueueOpen(position)}
-                        title={`${path}\n${STATE_LABEL[state]}`}
+                        title={`${path}\n${STATE_LABEL[state]}${
+                          projectDone ? '（项目内已有，计入已完成）' : ''
+                        }${item && !item.inProject ? '\n项目中尚未创建（仅原版）' : ''}`}
                       >
                         <span className="lh-qb-queue-num">
                           {position + 1}/{queue.length}
                         </span>
-                        <span className="lh-qb-queue-path">{displayTexturePath(path)}</span>
-                        <span className={`lh-qb-dot ${state}`} title={STATE_LABEL[state]} />
+                        <span className="lh-qb-queue-path">{displayBoardPath(path)}</span>
+                        {item && !item.inProject && <span className="lh-qb-missing-flag">仅原版</span>}
+                        <span
+                          className={`lh-qb-dot ${projectDone ? 'completed' : state}`}
+                          title={projectDone ? '项目内已有（已完成）' : STATE_LABEL[state]}
+                        />
                       </button>
                     );
                   })
+                )}
+                {queue.length > QUEUE_LIST_LIMIT && (
+                  <div className="lh-qb-queue-more">
+                    仅显示前 {QUEUE_LIST_LIMIT} 项（共 {queue.length} 项）；用进度看板的搜索缩小范围。
+                  </div>
                 )}
               </div>
               <div className="lh-hint">快捷键：← 上一项 · → 下一项 · S 跳过（不改变进度；点击本面板后生效）。</div>
@@ -537,31 +655,25 @@ export function QueueBoard(): React.ReactElement {
               <div className="lh-qb-section-head">
                 <span className="lh-qb-section-title">3. 进度看板</span>
                 <span className="lh-hint">
-                  已处理 {handled} / {total} · {percent}%
+                  已完成 {summary.completed} / {summary.total} · {summary.percent}%
                 </span>
                 <div className="lh-toolbar-spacer" />
                 <input
                   className="lh-qb-search"
-                  placeholder="搜索贴图路径…"
+                  placeholder="搜索队列路径…"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </div>
               <div className="lh-progress-track">
-                <div className="lh-progress-fill" style={{ width: `${percent}%` }} />
+                <div className="lh-progress-fill" style={{ width: `${summary.percent}%` }} />
               </div>
               <div className="lh-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <div className="lh-chip-row">
-                  <span
-                    className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => setStateFilter('all')}
-                  >
-                    全部 {total}
+                  <span className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`} onClick={() => setStateFilter('all')}>
+                    全部 {queue.length}
                   </span>
-                  <span
-                    className={`lh-chip ${stateFilter === 'todo' ? 'active' : ''}`}
-                    onClick={() => setStateFilter('todo')}
-                  >
+                  <span className={`lh-chip ${stateFilter === 'todo' ? 'active' : ''}`} onClick={() => setStateFilter('todo')}>
                     未开始 {counts.todo}
                   </span>
                   <span
@@ -580,26 +692,32 @@ export function QueueBoard(): React.ReactElement {
                 <div className="lh-toolbar-spacer" />
                 <button
                   className="lh-btn sm ghost"
-                  disabled={filteredFiles.length === 0 || Boolean(actionBusy)}
+                  disabled={filteredItems.length === 0 || Boolean(actionBusy)}
                   onClick={() => void handleBatch('todo')}
-                  title={`把当前筛选的 ${filteredFiles.length} 项标记为未开始`}
+                  title={`把当前筛选的 ${filteredItems.length} 项标记为未开始`}
                 >
                   全部标记未开始
                 </button>
                 <button
                   className="lh-btn sm ghost"
-                  disabled={filteredFiles.length === 0 || Boolean(actionBusy)}
+                  disabled={filteredItems.length === 0 || Boolean(actionBusy)}
                   onClick={() => void handleBatch('vanilla')}
-                  title={`把当前筛选的 ${filteredFiles.length} 项标记为沿用原版`}
+                  title={`把当前筛选的 ${filteredItems.length} 项标记为沿用原版`}
                 >
                   全部标记沿用原版
                 </button>
               </div>
               <ProgressTable
-                files={filteredFiles}
-                progress={progress}
+                items={filteredItems}
                 activePath={activePath}
-                onOpen={(path) => setActivePath(path)}
+                onOpen={(path) => {
+                  const position = queue.indexOf(path);
+                  if (position >= 0) handleQueueOpen(position);
+                  else {
+                    setActivePath(path);
+                    openEditorForPath(path);
+                  }
+                }}
                 onChangeState={(path, state) => void setProgress(path, state)}
               />
             </div>
@@ -609,12 +727,19 @@ export function QueueBoard(): React.ReactElement {
 
       {customOpen && (
         <CustomScopeDialog
-          textures={texturePaths}
+          textures={candidatePaths}
           selected={customSelected}
+          texturesOnly={compareFolder.split('/')[0] === 'textures'}
           onApply={handleApplyCustom}
           onClose={() => setCustomOpen(false)}
         />
       )}
     </div>
   );
+}
+
+/** Short description of the reference source used for generation. */
+function compareFolderHint(folder: string, hasReference: boolean): string {
+  if (!hasReference) return '未导入原版包 · 仅用项目文件';
+  return `原版包 · ${folder === 'textures' ? '仅 PNG' : '全部文件'}`;
 }

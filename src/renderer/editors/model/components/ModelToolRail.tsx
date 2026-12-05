@@ -24,9 +24,14 @@ export interface ModelToolRailProps {
   onSave(): void;
   onFitView(): void;
   onNewModel(): void;
+  /** Drawing queue pagination (0 / 0 when no queue exists). */
+  queuePosition?: number;
+  queueTotal?: number;
+  onQueuePrev?(): void;
+  onQueueNext?(): void;
 }
 
-type IconName = ModelTool | 'snap' | 'undo' | 'redo' | 'save' | 'fit' | 'new';
+type IconName = ModelTool | 'snap' | 'undo' | 'redo' | 'save' | 'fit' | 'new' | 'prev' | 'next';
 
 const TOOLS: Array<{ id: ModelTool; label: string; title: string }> = [
   {
@@ -147,6 +152,18 @@ function ToolIcon({ name }: { name: IconName }): React.ReactElement {
           <path d="M12 8.2v7.6M8.2 12h7.6" />
         </Svg>
       );
+    case 'prev':
+      return (
+        <Svg size={19}>
+          <path d="m6 14.4 6-6 6 6" />
+        </Svg>
+      );
+    case 'next':
+      return (
+        <Svg size={19}>
+          <path d="m6 9.6 6 6 6-6" />
+        </Svg>
+      );
     default:
       return <Svg />;
   }
@@ -226,6 +243,23 @@ export function ModelToolRail(props: ModelToolRailProps): React.ReactElement {
         {props.dirty ? <span className="lh-mtool-dirty" aria-hidden="true" /> : null}
       </RailButton>
       <RailButton icon="fit" title="适应视图（显示完整模型）" onClick={props.onFitView} />
+
+      <span className="lh-mtool-sep" role="separator" />
+      <span className="lh-mtool-counter" title={props.queueTotal ? `绘制队列 ${props.queuePosition} / ${props.queueTotal}` : '尚未生成绘制队列'}>
+        {props.queueTotal ? `${props.queuePosition}/${props.queueTotal}` : '—'}
+      </span>
+      <RailButton
+        icon="prev"
+        title="上一项（保存当前模型后翻页）"
+        disabled={!props.queueTotal || (props.queuePosition ?? 0) <= 1}
+        onClick={props.onQueuePrev}
+      />
+      <RailButton
+        icon="next"
+        title="下一项（保存当前模型后翻页）"
+        disabled={!props.queueTotal || (props.queuePosition ?? 0) >= props.queueTotal}
+        onClick={props.onQueueNext}
+      />
 
       <span className="lh-mtool-spacer" />
 

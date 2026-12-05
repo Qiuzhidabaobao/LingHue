@@ -41,6 +41,9 @@ export function ReferenceSection(): React.ReactElement {
                 {(reference.sourcePath ?? '').split(/[\\/]/).slice(-1)[0]}
                 {!reference.readable && '（已不可读，需重新导入）'}
               </div>
+              <div className="lh-hint">
+                「原版文件」标签可浏览全部资源（贴图 / 模型 / blockstate / 语言 / 字体等）；点击只读预览，右键可复制到项目。
+              </div>
               <div className="lh-field">
                 <span>对照方式</span>
                 <div className="lh-chip-row">
@@ -84,7 +87,8 @@ export function ReferenceSection(): React.ReactElement {
           ) : (
             <>
               <div className="lh-hint">
-                导入原版包后，可在画布旁并排 / 叠加对照，并按队列逐张绘制。只建立清单索引，不整包复制进项目。
+                导入原版包后，可在画布旁并排 / 叠加对照，并按队列逐张绘制；「原版文件」标签可浏览全部资源并复制到项目。
+                只建立清单索引，不整包复制进项目。
               </div>
               <div className="lh-row" style={{ flexWrap: 'wrap' }}>
                 <button className="lh-btn sm ghost" disabled={busy} onClick={() => void pick('jar')}>

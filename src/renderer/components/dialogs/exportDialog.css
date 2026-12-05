@@ -1,0 +1,801 @@
+/* ---------------------------------------------------------------------------
+   Export dialog layout. Every selector is scoped under `.lh-export-dialog` so
+   the shared `.lh-modal` shell and the other dialogs stay untouched.
+
+   The dialog is a vertical stack of sections with fixed control heights and
+   `minmax(0, 1fr)` grids, so labels, segmented controls and hints line up and
+   narrow windows scroll inside the modal instead of overflowing sideways.
+--------------------------------------------------------------------------- */
+
+.lh-export-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lh-export-dialog *,
+.lh-export-dialog *::before,
+.lh-export-dialog *::after {
+  box-sizing: border-box;
+}
+
+.lh-export-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-faint, #7b8186);
+}
+
+.lh-export-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.lh-export-section-title.is-danger {
+  color: #e2686c;
+}
+
+/* --------------------------------------------------------------------------
+   Top row: export method / export content
+-------------------------------------------------------------------------- */
+
+.lh-export-top {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+  min-width: 0;
+}
+
+.lh-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.lh-export-label {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text, #e5e9e8);
+}
+
+.lh-export-dialog .lh-export-seg {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.lh-modal .lh-export-dialog .lh-export-seg > button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+.lh-export-field .lh-export-hint {
+  min-height: 19px;
+}
+
+/* --------------------------------------------------------------------------
+   Single-version edition cards
+-------------------------------------------------------------------------- */
+
+.lh-export-editions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.lh-export-edition {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #243239);
+  border-radius: 6px;
+  background: var(--bg-2, #08161f);
+  transition: border-color 0.15s, opacity 0.15s;
+}
+
+.lh-export-edition.is-off {
+  opacity: 0.72;
+}
+
+.lh-export-edition.is-off:focus-within,
+.lh-export-edition.is-off:hover {
+  opacity: 1;
+}
+
+.lh-export-edition-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.lh-export-edition-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #ffffff;
+}
+
+.lh-export-edition-ext {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong, #405155);
+  border-radius: 999px;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-dim, #bdc0c3);
+}
+
+.lh-export-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 12.5px;
+  color: var(--text-dim, #c9d0d0);
+  cursor: pointer;
+}
+
+.lh-export-check input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+}
+
+.lh-export-dialog .lh-export-select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+}
+
+.lh-export-edition-hint {
+  min-height: 36px;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint, #7b8186);
+}
+
+.lh-export-note {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #243239);
+  border-radius: 5px;
+  background: var(--bg-2, #08161f);
+  color: var(--text-dim, #bdc0c3);
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.lh-export-note p {
+  margin: 0;
+}
+
+.lh-export-note p + p {
+  margin-top: 4px;
+}
+
+.lh-export-note strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.lh-export-note code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   Multi-version controls
+-------------------------------------------------------------------------- */
+
+.lh-export-output {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lh-export-inline-label {
+  font-size: 12.5px;
+  color: var(--text-dim, #bdc0c3);
+  white-space: nowrap;
+}
+
+.lh-export-dialog .lh-export-output input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+}
+
+.lh-export-dialog .lh-export-output .lh-btn {
+  height: 34px;
+  min-width: 76px;
+}
+
+.lh-export-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+}
+
+.lh-export-toolbar .lh-export-hint {
+  flex: none;
+  white-space: nowrap;
+}
+
+.lh-export-toolbar-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lh-export-dialog .lh-export-toolbar .lh-btn.sm {
+  flex: 0 0 112px;
+  width: 112px;
+  height: 28px;
+  min-width: 112px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.lh-export-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lh-export-dialog .lh-export-search input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 34px;
+}
+
+.lh-export-search .lh-export-hint {
+  flex: none;
+  white-space: nowrap;
+}
+
+.lh-export-version-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 4px 10px;
+  max-height: 210px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border, #243239);
+  border-radius: 5px;
+  background: var(--bg-2, #08161f);
+}
+
+.lh-export-version-grid.is-bedrock {
+  max-height: 138px;
+}
+
+.lh-modal .lh-export-dialog .lh-export-version-option {
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  gap: 8px;
+}
+
+.lh-export-dialog .lh-export-version-option input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+}
+
+.lh-export-version-empty {
+  grid-column: 1 / -1;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint, #7b8186);
+}
+
+/* --------------------------------------------------------------------------
+   Validation report
+-------------------------------------------------------------------------- */
+
+.lh-export-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-export-report-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.lh-export-report-counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-export-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lh-export-count.is-error {
+  border-color: rgba(226, 104, 108, 0.35);
+  background: rgba(226, 104, 108, 0.1);
+  color: #e2686c;
+}
+
+.lh-export-count.is-warning {
+  border-color: rgba(201, 168, 106, 0.35);
+  background: rgba(201, 168, 106, 0.1);
+  color: #d8c49a;
+}
+
+.lh-export-count.is-zero {
+  border-color: var(--border, #243239);
+  background: transparent;
+  color: var(--text-faint, #7b8186);
+  font-weight: 500;
+}
+
+.lh-export-report-summary {
+  margin-left: auto;
+}
+
+.lh-export-report-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 2px 4px 2px 0;
+  scrollbar-gutter: stable;
+}
+
+.lh-export-issue-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 2px 4px;
+  background: var(--bg-0, #04121d);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.lh-export-issue-group.is-error {
+  color: #e2686c;
+}
+
+.lh-export-issue-group.is-warning {
+  color: #d8c49a;
+}
+
+.lh-export-issue-group span {
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.lh-export-issue {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #243239);
+  border-left: 2px solid transparent;
+  border-radius: 5px;
+  background: var(--bg-2, #08161f);
+  color: var(--text-dim, #bdc0c3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lh-export-issue.is-error {
+  border-left-color: rgba(226, 104, 108, 0.8);
+}
+
+.lh-export-issue.is-warning {
+  border-left-color: rgba(201, 168, 106, 0.8);
+}
+
+.lh-export-issue.is-info {
+  border-left-color: rgba(111, 156, 184, 0.8);
+}
+
+.lh-export-issue.is-clickable {
+  cursor: pointer;
+}
+
+.lh-export-issue.is-clickable:hover {
+  background: var(--bg-3, #12242e);
+}
+
+.lh-export-issue.is-clickable:focus-visible {
+  outline: 1px solid var(--accent, #7b8f8c);
+  outline-offset: 1px;
+}
+
+.lh-export-issue.is-clickable:hover .lh-export-issue-path-text {
+  color: var(--text-dim, #c9d0d0);
+  text-decoration: underline;
+}
+
+.lh-export-issue-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lh-export-issue-badge.is-error {
+  border-color: rgba(226, 104, 108, 0.35);
+  background: rgba(226, 104, 108, 0.12);
+  color: #e2686c;
+}
+
+.lh-export-issue-badge.is-warning {
+  border-color: rgba(201, 168, 106, 0.35);
+  background: rgba(201, 168, 106, 0.12);
+  color: #d8c49a;
+}
+
+.lh-export-issue-badge.is-info {
+  border-color: rgba(111, 156, 184, 0.35);
+  background: rgba(111, 156, 184, 0.12);
+  color: #8fb7d4;
+}
+
+.lh-export-issue-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lh-export-issue-message {
+  color: var(--text-dim, #c9d0d0);
+  overflow-wrap: anywhere;
+}
+
+.lh-export-issue-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-faint, #7b8186);
+}
+
+.lh-export-issue-path-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-export-issue-path-action {
+  flex: none;
+  color: var(--accent, #7b8f8c);
+  font-family: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.lh-export-issue-advice {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-faint, #7b8186);
+  overflow-wrap: anywhere;
+}
+
+.lh-export-report-empty {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #243239);
+  border-radius: 5px;
+  background: var(--bg-2, #08161f);
+  color: var(--accent, #7b8f8c);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lh-export-report-empty.is-pending {
+  color: var(--text-faint, #7b8186);
+}
+
+.lh-export-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  padding: 7px 10px;
+  border: 1px dashed var(--border, #243239);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.lh-export-extra-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-dim, #bdc0c3);
+}
+
+.lh-export-extra-list {
+  max-height: 72px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-faint, #7b8186);
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   Results / failures
+-------------------------------------------------------------------------- */
+
+.lh-export-results,
+.lh-export-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-export-results-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.lh-export-table-scroll {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--border, #243239);
+  border-radius: 5px;
+}
+
+.lh-export-dialog .lh-export-results-table {
+  min-width: 560px;
+  table-layout: fixed;
+}
+
+.lh-export-dialog .lh-export-results-table th {
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.lh-export-dialog .lh-export-results-table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+
+.lh-export-col-target {
+  width: 20%;
+}
+
+.lh-export-col-count {
+  width: 12%;
+}
+
+.lh-export-col-size {
+  width: 14%;
+}
+
+.lh-export-col-path {
+  width: 40%;
+}
+
+.lh-export-col-actions {
+  width: 14%;
+}
+
+.lh-export-results-table .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-export-results-table .is-actions {
+  text-align: right;
+}
+
+.lh-export-edition-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-right: 6px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.lh-export-edition-pill.is-java {
+  border-color: rgba(111, 156, 184, 0.35);
+  background: rgba(111, 156, 184, 0.12);
+  color: #8fb7d4;
+}
+
+.lh-export-edition-pill.is-bedrock {
+  border-color: rgba(123, 143, 140, 0.35);
+  background: rgba(123, 143, 140, 0.14);
+  color: #a8c49a;
+}
+
+.lh-export-result-version {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-dim, #bdc0c3);
+}
+
+.lh-export-result-path {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-faint, #7b8186);
+}
+
+.lh-export-dialog .lh-export-results-table .lh-btn.sm {
+  height: 26px;
+  min-width: 58px;
+  padding: 0 10px;
+}
+
+.lh-export-error {
+  padding: 8px 10px;
+  border: 1px solid rgba(226, 104, 108, 0.3);
+  border-radius: 5px;
+  background: rgba(226, 104, 108, 0.07);
+}
+
+.lh-export-failure {
+  padding: 7px 10px;
+  border: 1px solid rgba(226, 104, 108, 0.3);
+  border-radius: 5px;
+  background: rgba(226, 104, 108, 0.07);
+  color: #e2686c;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   Narrow windows: stack the fixed two-column areas, never widen the page.
+-------------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .lh-export-top,
+  .lh-export-editions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .lh-export-output {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .lh-export-inline-label {
+    grid-column: 1 / -1;
+  }
+
+  .lh-export-report-summary {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+
+  .lh-export-toolbar-spacer {
+    display: none;
+  }
+
+  .lh-export-issue {
+    grid-template-columns: 52px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Change report TXT option + generated paths
+-------------------------------------------------------------------------- */
+
+.lh-export-top > .lh-export-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.lh-export-report-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.lh-export-report-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-export-report-file code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.lh-export-report-error {
+  font-size: 11.5px;
+  color: #e2b455;
+  line-height: 1.6;
+  word-break: break-word;
+}

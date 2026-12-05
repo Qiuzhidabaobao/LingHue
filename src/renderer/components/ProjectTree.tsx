@@ -7,18 +7,16 @@ import { useUiStore } from '../store/uiStore';
 import type { FileView } from '../store/uiStore';
 import { ContextMenu, useFileMenu } from './FileDialogs';
 import type { MenuItem } from './FileDialogs';
+import { copyReferenceFiles } from '../utils/referenceCopy';
+import { QueueProgressRow } from './queue/QueueProgressRow';
 import {
-  GALLERY_PAGE_SIZE,
   collectTextureEntries,
   fileNameOf,
   findOverlayForPath,
   formatTreeFileSize,
-  galleryPageCount,
   groupTextureEntries,
-  hasMoreGalleryItems,
   overlayBadgeText,
   overlayTooltip,
-  sliceGalleryPage,
 } from './projectTreeUtils';
 import './projectTree.css';
 
@@ -215,7 +213,7 @@ function LazyGalleryThumb({
           observer.disconnect();
         }
       },
-      { rootMargin: '160px' },
+      { rootMargin: '0px' },
     );
     observer.observe(node);
     return () => observer.disconnect();
@@ -292,9 +290,14 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const fileMenu = useFileMenu(activePath);
+  const [refMenu, setRefMenu] = useState<{
+    x: number;
+    y: number;
+    path: string;
+    isDir: boolean;
+  } | null>(null);
 
   const [view, setView] = useState<TreeView>(readStoredView);
-  const [galleryPage, setGalleryPage] = useState(1);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
 
   // Embedded mode keeps the (design-image-1) top of the pane clean; search and
@@ -365,16 +368,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     [visibleFiles, bedrockPaths],
   );
 
-  const totalGalleryPages = galleryPageCount(galleryEntries.length);
-  const currentPage = Math.min(galleryPage, totalGalleryPages);
-  const pagedEntries = useMemo(() => sliceGalleryPage(galleryEntries, currentPage), [galleryEntries, currentPage]);
-  const galleryGroups = useMemo(() => groupTextureEntries(pagedEntries, overlays), [pagedEntries, overlays]);
-  const hasMoreTextures = hasMoreGalleryItems(galleryEntries, currentPage);
-
-  // Any filter/tab/view change starts the gallery from the first page again.
-  useEffect(() => {
-    setGalleryPage(1);
-  }, [query, filter, fileView, bedrockView, view, info?.filePath]);
+  const galleryGroups = useMemo(() => groupTextureEntries(galleryEntries, overlays), [galleryEntries, overlays]);
 
   // Expand the first directory levels once files arrive. Embedded mode goes one
   // level deeper because every overlay folder adds a level before `assets`;
@@ -401,6 +395,16 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       }
       return;
     }
+    const uiState = info?.config.uiState;
+    if (uiState?.expandedInitialized) {
+      const persisted =
+        fileView === 'project' ? uiState.expandedProject : uiState.expandedReference;
+      const next = new Set(persisted);
+      expandedViews.current.set(viewKey, next);
+      activeExpandKey.current = viewKey;
+      setExpanded(next);
+      return;
+    }
     const maxDepth = embedded ? (visibleFiles.length > 1200 ? 3 : 5) : 3;
     const next = new Set<string>();
     const walk = (node: TreeNode, depth: number): void => {
@@ -415,7 +419,28 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     expandedViews.current.set(viewKey, next);
     activeExpandKey.current = viewKey;
     setExpanded(new Set(next));
-  }, [tree, visibleFiles.length, projectDirectories.length, embedded, fileView, info?.filePath]);
+  }, [
+    tree,
+    visibleFiles.length,
+    projectDirectories.length,
+    embedded,
+    fileView,
+    info?.filePath,
+    info?.config.uiState,
+  ]);
+
+  // Restore the project-specific list/gallery mode and gallery group collapse
+  // state. ProjectTree still keeps a localStorage fallback for standalone use.
+  useEffect(() => {
+    const saved = info?.config.uiState?.treeView;
+    if (saved && saved !== view) setView(saved);
+    // Only react to the project identity / saved value, not local clicks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info?.filePath, info?.config.uiState?.treeView]);
+
+  useEffect(() => {
+    setCollapsedDirs(new Set(info?.config.uiState?.collapsedGalleryDirs ?? []));
+  }, [info?.filePath, info?.config.uiState?.collapsedGalleryDirs]);
 
   // The embedded tree no longer has a persistent search input: Ctrl+F (outside
   // form fields) reveals it, Escape closes it.
@@ -445,49 +470,54 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   }, [searchOpen]);
 
   const toggle = (path: string): void => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      const viewKey = `${info?.filePath ?? ''}:${fileView}`;
-      expandedViews.current.set(viewKey, new Set(next));
-      return next;
-    });
+    const next = new Set(expanded);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    setExpanded(next);
+    const viewKey = `${info?.filePath ?? ''}:${fileView}`;
+    expandedViews.current.set(viewKey, new Set(next));
+    if (fileView === 'project') {
+      useProjectStore.getState().updateUiState({
+        expandedProject: [...next],
+        expandedInitialized: true,
+      });
+    } else {
+      useProjectStore.getState().updateUiState({
+        expandedReference: [...next],
+        expandedInitialized: true,
+      });
+    }
   };
 
   const toggleGroup = (dir: string): void => {
-    setCollapsedDirs((prev) => {
-      const next = new Set(prev);
-      if (next.has(dir)) next.delete(dir);
-      else next.add(dir);
-      return next;
-    });
+    const next = new Set(collapsedDirs);
+    if (next.has(dir)) next.delete(dir);
+    else next.add(dir);
+    setCollapsedDirs(next);
+    useProjectStore.getState().updateUiState({ collapsedGalleryDirs: [...next] });
   };
 
   const changeView = (next: TreeView): void => {
     setView(next);
-    setGalleryPage(1);
     storeView(next);
+    useProjectStore.getState().updateUiState({ treeView: next });
   };
 
   const changeFileView = (next: FileView): void => {
-    setGalleryPage(1);
     setFileView(next);
+    useProjectStore.getState().updateUiState({ fileView: next });
   };
 
   const changeQuery = (next: string): void => {
     setQuery(next);
-    setGalleryPage(1);
   };
 
   const changeFilter = (next: FilterState): void => {
     setFilter(next);
-    setGalleryPage(1);
   };
 
   const changeBedrockView = (next: boolean): void => {
     setBedrockView(next);
-    setGalleryPage(1);
   };
 
   const openPath = (path: string): void => {
@@ -501,6 +531,53 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   };
 
   const openFile = (file: FileEntry): void => openPath(file.path);
+
+  /** Reference files are read-only and open in the dedicated viewer. */
+  const openReferencePath = (path: string): void => {
+    setActivePath(path, 'reference');
+    openEditor('reference');
+  };
+
+  const openReferenceMenu = (event: React.MouseEvent, path: string, isDir: boolean): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    setRefMenu({ x: event.clientX, y: event.clientY, path, isDir });
+  };
+
+  const referenceMenuItems = useMemo<MenuItem[]>(() => {
+    if (!refMenu) return [];
+    const target = refMenu.path;
+    return [
+      ...(refMenu.isDir
+        ? []
+        : [
+            {
+              label: '打开预览',
+              onClick: () => openReferencePath(target),
+            } satisfies MenuItem,
+          ]),
+      {
+        label: refMenu.isDir ? '复制此目录到项目' : '复制到项目',
+        onClick: () => void copyReferenceFiles([target]),
+      },
+      ...(refMenu.isDir
+        ? []
+        : [
+            {
+              label: '复制并打开',
+              onClick: () => void copyReferenceFiles([target], { open: true }),
+            } satisfies MenuItem,
+          ]),
+      { label: '', separator: true, onClick: () => undefined },
+      {
+        label: '复制路径',
+        onClick: () => {
+          void navigator.clipboard.writeText(target);
+          useUiStore.getState().notify('info', '路径已复制');
+        },
+      },
+    ];
+  }, [refMenu]);
 
   const counts = useMemo(() => {
     const result: Record<ProgressState, number> = { todo: 0, modified: 0, vanilla: 0 };
@@ -528,7 +605,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             className={`lh-tree-row lh-tree-dir${overlay ? ' overlay-group' : ''}`}
             style={{ paddingLeft: rowBase + depth * indentPerLevel }}
             onClick={() => toggle(child.path)}
-            onContextMenu={(event) => fileMenu.openMenu(event, child.path, true)}
+            onContextMenu={(event) =>
+              isProject
+                ? fileMenu.openMenu(event, child.path, true)
+                : openReferenceMenu(event, child.path, true)
+            }
             title={overlay ? `${child.path}\n${overlayTooltip(overlay)}` : child.path}
           >
             <span className={`lh-tree-twisty${open ? ' open' : ''}`} aria-hidden>
@@ -561,10 +642,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
             onClick={() => {
               if (isProject) openFile(file);
-              else setActivePath(file.path);
+              else openReferencePath(file.path);
             }}
             onContextMenu={(event) => {
               if (isProject) fileMenu.openMenu(event, file.path, false);
+              else openReferenceMenu(event, file.path, false);
             }}
           >
             {embedded ? (
@@ -645,7 +727,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                     const showProgress = isProject && state !== 'todo';
                     const activate = (): void => {
                       if (isProject) openPath(item.path);
-                      else setActivePath(item.path);
+                      else openReferencePath(item.path);
                     };
                     return (
                       <div
@@ -665,6 +747,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                         }}
                         onContextMenu={(event) => {
                           if (isProject) fileMenu.openMenu(event, item.path, false);
+                          else openReferenceMenu(event, item.path, false);
                         }}
                       >
                         <LazyGalleryThumb path={item.path} source={isProject ? 'project' : 'reference'} />
@@ -682,15 +765,6 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             </section>
           );
         })}
-        {hasMoreTextures && (
-          <button
-            className="lh-btn sm ghost lh-gallery-more"
-            title={`再加载 ${GALLERY_PAGE_SIZE} 张贴图`}
-            onClick={() => setGalleryPage(currentPage + 1)}
-          >
-            加载更多（{pagedEntries.length} / {galleryEntries.length}）
-          </button>
-        )}
       </>
     );
   };
@@ -770,6 +844,20 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
               onClick={() => setSearchOpen((open) => !open)}
             >
               ⌕
+            </button>
+            <button
+              type="button"
+              className={`lh-tree-mini-btn${view === 'gallery' ? ' active' : ''}`}
+              title={
+                view === 'gallery'
+                  ? '切换为表单视图（目录树）'
+                  : '切换为缩略图视图（按目录浏览贴图）'
+              }
+              aria-label={view === 'gallery' ? '切换为表单视图' : '切换为缩略图视图'}
+              aria-pressed={view === 'gallery'}
+              onClick={() => changeView(view === 'gallery' ? 'list' : 'gallery')}
+            >
+              {view === 'gallery' ? '☰' : '▦'}
             </button>
             <button
               type="button"
@@ -883,6 +971,8 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
         </div>
       )}
 
+      {isProject && <QueueProgressRow />}
+
       <div className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}>
         {view === 'gallery' ? (
           renderGallery()
@@ -921,6 +1011,14 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       )}
 
       {fileMenu.layer}
+      {refMenu && (
+        <ContextMenu
+          x={refMenu.x}
+          y={refMenu.y}
+          items={referenceMenuItems}
+          onClose={() => setRefMenu(null)}
+        />
+      )}
       {toolsMenu && (
         <ContextMenu
           x={toolsMenu.x}

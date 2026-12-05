@@ -63,6 +63,35 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
   const notify = useUiStore((s) => s.notify);
   const [tab, setTab] = useState<Tab>('general');
   const [busy, setBusy] = useState(false);
+  const [movingData, setMovingData] = useState(false);
+
+  const moveDataDirectory = async (target: string | null): Promise<void> => {
+    const destination = target ?? appInfo?.defaultUserDataPath ?? '';
+    if (!destination) return;
+    const confirmed = window.confirm(
+      `将软件数据迁移到：\n${destination}\n\n` +
+        '最近的编辑队列、日志、版本数据与 Minecraft 缓存会复制到新位置；完成后软件会自动重启。\n' +
+        '项目文件本身不在数据目录中，不会移动。',
+    );
+    if (!confirmed) return;
+    setMovingData(true);
+    try {
+      await api.app.setDataDir(target);
+      notify('info', '正在迁移并重启软件…', destination);
+    } catch (err) {
+      notify('error', '更改数据位置失败', errorMessage(err));
+      setMovingData(false);
+    }
+  };
+
+  const chooseDataDirectory = async (): Promise<void> => {
+    try {
+      const directory = await api.dialog.chooseDirectory('选择新的软件数据文件夹');
+      if (directory) await moveDataDirectory(directory);
+    } catch (err) {
+      notify('error', '选择数据位置失败', errorMessage(err));
+    }
+  };
 
   return (
     <Modal
@@ -109,6 +138,49 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
               {busy ? '更新中…' : '在线更新版本数据'}
             </button>
             <span className="lh-hint">失败时静默回退内置表</span>
+          </div>
+
+          <div className="lh-section-title" style={{ padding: 0 }}>
+            软件数据位置
+          </div>
+          <div className="lh-hint">
+            最近项目、绘制队列标记、日志、版本数据与 Minecraft 客户端缓存保存在这里；项目文件本身不在此目录。
+          </div>
+          <div className="lh-row">
+            <span className="lh-hint">当前位置</span>
+            <input
+              className="lh-grow lh-mono"
+              readOnly
+              value={appInfo?.userDataPath ?? '—'}
+              title={appInfo?.userDataPath ?? ''}
+            />
+            <button
+              type="button"
+              className="lh-btn ghost sm"
+              disabled={!appInfo?.userDataPath}
+              onClick={() => {
+                if (appInfo?.userDataPath) void api.shell.openPath(appInfo.userDataPath);
+              }}
+            >
+              打开
+            </button>
+          </div>
+          <div className="lh-row">
+            <button className="lh-btn ghost" disabled={movingData} onClick={() => void chooseDataDirectory()}>
+              {movingData ? '迁移中…' : '更改位置…'}
+            </button>
+            {appInfo?.customDataDir && (
+              <button
+                className="lh-btn ghost"
+                disabled={movingData}
+                onClick={() => void moveDataDirectory(null)}
+              >
+                恢复默认位置
+              </button>
+            )}
+            <span className="lh-hint">
+              默认位置：{appInfo?.defaultUserDataPath ?? '—'}
+            </span>
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
@@ -525,8 +597,11 @@ function AboutSection({
       </div>
 
       <div className="lh-hint">
-        版本号由作者在确认发布时更新（<code>package.json</code> 的 version），本页面与安装器自动读取；
-        每次发布的改动记录在仓库的 <code>CHANGELOG.md</code>。
+        软件版本采用四段式 <code>x.x.x.x</code>，当前值由 <code>package.json</code> 的{' '}
+        <code>linghueVersion</code> 与 <code>src/shared/appVersion.ts</code> 提供；安装器仍使用三段式
+        SemVer。每次发布的改动记录在仓库的 <code>CHANGELOG.md</code>。
+        <br />
+        交流群：<strong>1136436393</strong>（点击「加入交流群」；QQ 未运行时会自动复制群号）
       </div>
 
       <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -538,6 +613,29 @@ function AboutSection({
         </button>
         <button className="lh-btn ghost sm" onClick={() => void api.shell.openExternal(ISSUES_URL)}>
           问题反馈
+        </button>
+        <button
+          className="lh-btn ghost sm"
+          onClick={() => {
+            void api.app
+              .joinQqGroup()
+              .then((result) => {
+                if (result.opened) {
+                  notify('info', '已打开 QQ 加群页面', `交流群：${result.group}`);
+                } else {
+                  notify(
+                    'info',
+                    'QQ 群号已复制',
+                    result.running
+                      ? `QQ 已运行，但未能直接打开加群页；请在 QQ 中搜索 ${result.group}`
+                      : `未检测到正在运行的 QQ，请打开 QQ 搜索 ${result.group} 添加交流群`,
+                  );
+                }
+              })
+              .catch((err) => notify('error', '打开交流群失败', errorMessage(err)));
+          }}
+        >
+          加入交流群
         </button>
         <button
           className="lh-btn ghost sm"

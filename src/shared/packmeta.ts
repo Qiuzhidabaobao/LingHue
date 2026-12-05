@@ -24,6 +24,10 @@ export interface PackMetaPack {
   min_format?: number | string;
   max_format?: number | string;
   description?: unknown;
+  /** LingHue resource-pack version (`v1.0`), kept in sync with project.json. */
+  version?: string;
+  /** Minecraft target version used when the pack.mcmeta was last written. */
+  game_version?: string;
   [key: string]: unknown;
 }
 
@@ -37,6 +41,16 @@ function toNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
   return null;
+}
+
+/**
+ * Reads a 1.21.9+ format version: either a plain integer or a
+ * `[major, minor]` pair. Our pack_format table is integer-based, so the major
+ * number is the effective format.
+ */
+function toFormatVersion(value: unknown): number | null {
+  if (Array.isArray(value)) return toNumber(value[0]);
+  return toNumber(value);
 }
 
 /** Normalizes any of the `formats` shapes into an inclusive numeric range. */
@@ -63,8 +77,8 @@ export function normalizeFormatRange(value: unknown): PackFormatRange | null {
 export function overlayFormatRange(entry: OverlayEntry): PackFormatRange | null {
   const fromFormats = normalizeFormatRange(entry.formats);
   if (fromFormats) return fromFormats;
-  const min = toNumber(entry.min_format);
-  const max = toNumber(entry.max_format);
+  const min = toFormatVersion(entry.min_format);
+  const max = toFormatVersion(entry.max_format);
   if (min !== null || max !== null) {
     const low = min ?? max ?? 0;
     const high = max ?? min ?? low;
@@ -76,8 +90,8 @@ export function overlayFormatRange(entry: OverlayEntry): PackFormatRange | null 
 export function packSupportedRange(meta: PackMeta): PackFormatRange | null {
   const fromSupported = normalizeFormatRange(meta.pack?.supported_formats);
   if (fromSupported) return fromSupported;
-  const min = toNumber(meta.pack?.min_format);
-  const max = toNumber(meta.pack?.max_format);
+  const min = toFormatVersion(meta.pack?.min_format);
+  const max = toFormatVersion(meta.pack?.max_format);
   if (min !== null || max !== null) {
     const low = min ?? max ?? 0;
     const high = max ?? min ?? low;

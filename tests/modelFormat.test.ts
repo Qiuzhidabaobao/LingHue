@@ -53,6 +53,35 @@ describe('M7-① JSON round-trip', () => {
     render_type: 'cutout',
   };
 
+  it('keeps element light_emission (0–15) through parse → serialize', () => {
+    const source = {
+      elements: [
+        {
+          from: [0, 0, 0],
+          to: [16, 16, 16],
+          light_emission: 12,
+          faces: { north: { texture: '#all' } },
+        },
+      ],
+    };
+    const parsed = parseModelJson(source);
+    expect(parsed.elements?.[0]?.light_emission).toBe(12);
+    expect(JSON.parse(serializeModel(parsed)).elements[0].light_emission).toBe(12);
+
+    expect(() =>
+      parseModelJson({
+        elements: [
+          {
+            from: [0, 0, 0],
+            to: [16, 16, 16],
+            light_emission: 16,
+            faces: { north: { texture: '#all' } },
+          },
+        ],
+      }),
+    ).toThrow(/light_emission/);
+  });
+
   it('keeps unknown fields through parse → serialize', () => {
     const parsed = parseModelJson(rawModel);
     expect(parsed.extra).toEqual({
@@ -288,6 +317,17 @@ describe('validation', () => {
       chainIncomplete: true,
     });
     expect(chainIncomplete.find((issue) => issue.code === 'model.slot-missing')?.severity).toBe('warning');
+  });
+
+  it('未指定破坏粒子时给出绿色提示', () => {
+    const issues = validateModelDoc({
+      model: { textures: { all: 'block/stone' } },
+      modelExists: () => true,
+      textureExists: () => true,
+    });
+    const issue = issues.find((entry) => entry.code === 'model.particle-default');
+    expect(issue?.severity).toBe('info');
+    expect(issue?.message).toContain('当前模型未指定破坏粒子');
   });
 
   it('validates blockstate variants, rotations, weights and conditions', () => {

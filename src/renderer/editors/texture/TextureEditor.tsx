@@ -56,6 +56,7 @@ function AnimationEmptyBar(): React.ReactElement {
 /** §4.3 pixel editor: layers, tools, undo, palette, symmetry, animation. */
 export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
+  const activeSource = useProjectStore((s) => s.activeSource);
   const projectPath = useProjectStore((s) => s.info?.filePath ?? null);
   const referenceStamp = useProjectStore((s) => s.info?.reference?.importedAt ?? null);
   const doc = useTextureEditorStore((s) => s.doc);
@@ -84,13 +85,20 @@ export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.Re
       // Documents and drafts never carry over between projects.
       useTextureEditorStore.getState().clearDocument();
     }
+    if (activeSource === 'reference') {
+      // A vanilla/reference file is read-only; keep any unsaved project draft
+      // in memory but never try to read the reference path from the project.
+      if (!projectChanged) stashCurrentDraft();
+      useTextureEditorStore.getState().clearDocument();
+      return;
+    }
     if (!activePath || !/\.png$/i.test(activePath)) {
       if (!projectChanged) stashCurrentDraft();
       useTextureEditorStore.getState().clearDocument();
       return;
     }
     void loadTexture(activePath, projectChanged ? { force: true } : undefined);
-  }, [activePath, projectPath]);
+  }, [activePath, activeSource, projectPath]);
 
   useEffect(() => {
     if (!doc) return;

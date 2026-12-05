@@ -4,6 +4,7 @@ import type {
   BatchExportRequest,
   BatchExportResult,
   CreateProjectOptions,
+  DataDirChangeResult,
   DiffResult,
   ExportMode,
   ExportRequest,
@@ -22,6 +23,8 @@ import type {
   ProgressState,
   ProjectConfig,
   ProjectSessionInfo,
+  QqGroupResult,
+  ReferenceCopyResult,
   ReferenceSourceKind,
   ReportResult,
   SaveFileOptions,
@@ -40,11 +43,17 @@ export interface LingHueApi {
   app: {
     info(): Promise<AppInfo>;
     openPath(filePath: string): Promise<ProjectSessionInfo>;
+    /** Opens QQ group join page when QQ is running, otherwise copies the group number. */
+    joinQqGroup(): Promise<QqGroupResult>;
+    /** Copies current data to `directory` (null = default) and relaunches. */
+    setDataDir(directory: string | null): Promise<DataDirChangeResult>;
   };
   dialog: {
     /** Pick an existing project / resource-pack folder. */
     openProject(): Promise<string | null>;
     chooseDirectory(title?: string): Promise<string | null>;
+    /** Pick a PNG texture; `defaultPath` may be a folder or file. */
+    openImage(defaultPath?: string): Promise<string | null>;
     /** Pick a zip/jar archive to import. */
     openPack(kind: 'zip' | 'jar'): Promise<string | null>;
     /** Pick a legacy `.mcproj` container (migrated to a folder on open). */
@@ -65,6 +74,8 @@ export interface LingHueApi {
     listFiles(): Promise<FileEntry[]>;
     readFile(path: string): Promise<Uint8Array>;
     writeFile(path: string, data: ArrayBuffer | Uint8Array): Promise<FileEntry>;
+    /** Copies an external file (PNG) into the project and marks it modified. */
+    importFile(sourcePath: string, targetPath: string): Promise<FileEntry>;
     deleteFile(path: string): Promise<void>;
     renameFile(from: string, to: string): Promise<FileEntry>;
     updateConfig(patch: Partial<ProjectConfig>): Promise<ProjectConfig>;
@@ -115,6 +126,7 @@ export interface LingHueApi {
     clear(): Promise<ProjectSessionInfo>;
     readFile(path: string): Promise<Uint8Array>;
     listFiles(): Promise<FileEntry[]>;
+    copyToProject(paths: string[], options?: { overwrite?: boolean }): Promise<ReferenceCopyResult>;
   };
   versions: {
     get(): Promise<VersionData>;

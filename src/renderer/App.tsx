@@ -101,7 +101,8 @@ export default function App(): React.ReactElement {
         useUiStore.getState().requestPanel(id as PanelId, params),
       setActiveEditor: (id: string) => useUiStore.getState().openEditor(id as WorkspaceEditor),
       setDialog: (name: string, open: boolean) => useUiStore.getState().setDialog(name as never, open),
-      setActivePath: (path: string) => useProjectStore.getState().setActivePath(path),
+      setActivePath: (path: string, source?: 'project' | 'reference') =>
+        useProjectStore.getState().setActivePath(path, source),
       store: useProjectStore,
       ui: useUiStore,
       update: useUpdateStore,

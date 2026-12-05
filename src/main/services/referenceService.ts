@@ -3,6 +3,7 @@ import path from 'node:path';
 import { strFromU8 } from 'fflate';
 import type {
   FileEntry,
+  ReferenceCopyResult,
   ReferenceManifest,
   ReferenceSourceKind,
   ReferenceSummary,
@@ -18,10 +19,29 @@ import { unpackZip } from '../utils/zip';
  * Only a path + hash manifest is stored inside the project; file bytes are
  * cached in the main process on demand and never shipped to the renderer as a
  * whole pack (§4.5 导入, R4).
+ *
+ * Every non-sound asset is indexed (textures / models / blockstates / lang /
+ * font / shaders / … plus root pack.mcmeta & pack.png) so the 原版文件 tree can
+ * browse and open any file. Sound binaries are intentionally skipped: they are
+ * huge and cannot be previewed by the text/image viewers.
  */
 
-const RELEVANT_SEGMENTS = ['textures', 'lang', 'models', 'blockstates'] as const;
-const RELEVANT_SET = new Set<string>(RELEVANT_SEGMENTS);
+/** Directories that may be picked directly as a reference source root. */
+const BARE_CATEGORIES = new Set([
+  'textures',
+  'lang',
+  'models',
+  'blockstates',
+  'font',
+  'shaders',
+  'particles',
+]);
+
+/** Root-level files worth browsing/opening from a pack. */
+const ROOT_FILES = new Set(['pack.mcmeta', 'pack.png']);
+
+/** Categories that are never indexed (large binaries without a viewer). */
+const EXCLUDED_CATEGORIES = new Set(['sounds']);
 
 /** §4.5 hardening: refuse absurdly large archives with a clear message. */
 export const MAX_REFERENCE_BYTES = 200 * 1024 * 1024;
@@ -60,39 +80,33 @@ function canonicalize(entryPath: string): string | null {
   const segments = cleaned.split('/');
   const first = segments[0].toLowerCase();
   if (IGNORED_TOP_LEVEL.has(first)) return null;
-  if (first !== 'assets' && !RELEVANT_SET.has(first)) {
-    // `minecraft/textures/...` or any `<namespace>/<category>/...` (assets folder selected directly).
-    if (
-      segments.length >= 3 &&
-      /^[a-z0-9_.-]+$/i.test(segments[0]) &&
-      RELEVANT_SET.has(segments[1].toLowerCase())
-    ) {
-      return `assets/${segments.join('/')}`;
-    }
-    return null;
+
+  if (segments.length === 1) {
+    return ROOT_FILES.has(first) ? first : null;
   }
 
-  if (first !== 'assets') {
-    // Bare textures/lang/models/blockstates tree → minecraft namespace.
+  if (first === 'assets') {
+    if (segments.length < 3) return null;
+    const namespace = segments[1];
+    if (!/^[a-z0-9_.-]+$/i.test(namespace)) return null;
+    if (EXCLUDED_CATEGORIES.has(segments[2].toLowerCase())) return null;
+    return cleaned;
+  }
+
+  // Bare tree selected directly (`textures/...`, `font/...`, …) → minecraft namespace.
+  if (BARE_CATEGORIES.has(first)) {
     return `assets/minecraft/${segments.join('/')}`;
   }
-
-  if (segments.length < 4) return null;
-  const namespace = segments[1];
-  const category = segments[2].toLowerCase();
-  if (!/^[a-z0-9_.-]+$/i.test(namespace)) return null;
-  if (!RELEVANT_SET.has(category)) return null;
-  segments[0] = 'assets';
-  segments[2] = category;
-  return segments.join('/');
+  return null;
 }
 
 function isRelevantCanonical(canonical: string): boolean {
+  if (ROOT_FILES.has(canonical)) return true;
   const segments = canonical.split('/');
-  if (segments.length < 4) return false;
+  if (segments.length < 3) return false;
   if (segments[0] !== 'assets') return false;
   if (!/^[a-z0-9_.-]+$/i.test(segments[1])) return false;
-  return RELEVANT_SET.has(segments[2]);
+  return !EXCLUDED_CATEGORIES.has(segments[2].toLowerCase());
 }
 
 /** Infers an extra prefix when the user selects e.g. the `textures` folder itself. */
@@ -100,7 +114,7 @@ function folderRootPrefix(sourcePath: string): string {
   const base = path.basename(sourcePath).toLowerCase();
   if (base === 'assets') return 'assets/';
   if (base === 'minecraft') return 'minecraft/';
-  if (RELEVANT_SET.has(base)) return `${base}/`;
+  if (BARE_CATEGORIES.has(base)) return `${base}/`;
   return '';
 }
 
@@ -201,8 +215,8 @@ export async function importReference(
   const contents = await readSourceEntries(kind, resolved);
   if (contents.size === 0) {
     throw new Error(
-      `未在所选${describeSource(kind)}中找到 textures/ lang/ models/ blockstates 资源，` +
-        '请确认它是 Minecraft 原版 jar 或资源包（只索引这四类资源）。',
+      `未在所选${describeSource(kind)}中找到可索引的资源文件，` +
+        '请确认它是 Minecraft 原版 jar 或资源包（声音文件不索引）。',
     );
   }
 
@@ -274,6 +288,60 @@ export async function readReferenceFile(store: ProjectStore, canonicalPath: stri
 export async function listReferenceFiles(store: ProjectStore): Promise<FileEntry[]> {
   const manifest = await store.loadReferenceManifest();
   return manifest ? manifest.files : [];
+}
+
+/**
+ * Copies reference files (or every file under a reference directory) into the
+ * project source tree. Existing project files are skipped unless `overwrite`.
+ */
+export async function copyReferenceToProject(
+  store: ProjectStore,
+  paths: string[],
+  options: { overwrite?: boolean } = {},
+): Promise<ReferenceCopyResult> {
+  const manifest = await store.loadReferenceManifest();
+  if (!manifest || manifest.files.length === 0) throw new Error('项目尚未导入原版包');
+
+  const targets = new Set<string>();
+  for (const raw of paths) {
+    const requested = raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!requested) continue;
+    const prefix = `${requested.toLowerCase()}/`;
+    let exact = false;
+    for (const file of manifest.files) {
+      const lower = file.path.toLowerCase();
+      if (lower === requested.toLowerCase()) {
+        targets.add(file.path);
+        exact = true;
+        break;
+      }
+    }
+    if (exact) continue;
+    for (const file of manifest.files) {
+      if (file.path.toLowerCase().startsWith(prefix)) targets.add(file.path);
+    }
+  }
+  if (targets.size === 0) throw new Error('原版包中没有要复制的文件');
+
+  const copied: string[] = [];
+  const skipped: string[] = [];
+  const overwritten: string[] = [];
+  for (const rel of [...targets].sort()) {
+    const exists = Boolean(store.getFileEntry(rel));
+    if (exists && !options.overwrite) {
+      skipped.push(rel);
+      continue;
+    }
+    const data = await readReferenceFile(store, rel);
+    await store.writeFile(rel, data);
+    copied.push(rel);
+    if (exists) overwritten.push(rel);
+  }
+  if (copied.length > 0) {
+    await store.setProgressBulk(copied.map((rel) => ({ path: rel, state: 'modified' as const })));
+    await store.resyncIndex();
+  }
+  return { copied, skipped, overwritten };
 }
 
 export async function clearReference(store: ProjectStore): Promise<void> {

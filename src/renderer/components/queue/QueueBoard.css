@@ -144,6 +144,11 @@
   background: var(--info);
 }
 
+/* Unmarked queue item that already exists in the project: counted as done. */
+.lh-qb-dot.completed {
+  background: var(--accent);
+}
+
 .lh-qb-search {
   width: 200px;
   height: 25px;
@@ -283,4 +288,59 @@
   gap: 6px;
   flex-wrap: wrap;
   justify-content: center;
+}
+
+/* Item exists only in the vanilla reference pack (project copy missing). */
+.lh-qb-missing-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid rgba(226, 180, 85, 0.35);
+  border-radius: 999px;
+  background: rgba(226, 180, 85, 0.12);
+  color: #e2b455;
+  font-size: 10px;
+  line-height: 15px;
+  vertical-align: 1px;
+}
+
+/* Reference folder picker + queue visibility toggle in the board toolbar. */
+.lh-qb-folder {
+  height: 24px;
+  max-width: 220px;
+  font-size: 11.5px;
+}
+
+.lh-qb-visibility {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.lh-qb-queue-more {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-qb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-qb-completed {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid rgba(108, 192, 125, 0.4);
+  border-radius: 3px;
+  background: rgba(108, 192, 125, 0.10);
+  color: #8fd29c;
+  font-size: 11.5px;
 }

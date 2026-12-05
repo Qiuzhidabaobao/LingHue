@@ -5,8 +5,10 @@ import { strFromU8 } from 'fflate';
 import type {
   FileEntry,
   ProjectConfig,
+  ProjectEditorView,
   ProjectOverlayInfo,
   ProjectSessionInfo,
+  ProjectUiState,
   ProgressState,
   ReferenceManifest,
   ReferenceSummary,
@@ -14,6 +16,8 @@ import type {
   SnapshotRecord,
 } from '@shared/types';
 import { PROJECT_FORMAT_VERSION } from '@shared/types';
+import { nextPackVersion, resolvePackVersion } from '@shared/packVersion';
+import { normalizeDrawQueue } from '@shared/drawQueue';
 import type { PackMeta } from '@shared/packmeta';
 import {
   overlayFormatRange,
@@ -42,14 +46,67 @@ export const PROJECT_INTERNAL_DIR = '.linghue';
 const DEFAULT_PACK_FORMAT = 46;
 const DEFAULT_AUTOSAVE_SECONDS = 120;
 
+export function defaultProjectUiState(): ProjectUiState {
+  return {
+    activePath: null,
+    activeSource: 'project',
+    expandedProject: [],
+    expandedReference: [],
+    expandedInitialized: false,
+    fileView: 'project',
+    treeView: 'list',
+    collapsedGalleryDirs: [],
+    activeEditor: 'texture',
+  };
+}
+
+const PROJECT_EDITORS: ProjectEditorView[] = [
+  'texture',
+  'animation',
+  'model',
+  'json',
+  'text',
+  'preview',
+  'queue',
+  'diff',
+  'reference',
+];
+
+function normalizeProjectEditor(value: unknown): ProjectEditorView {
+  return PROJECT_EDITORS.includes(value as ProjectEditorView)
+    ? (value as ProjectEditorView)
+    : 'texture';
+}
+
+function normalizeProjectUiState(raw: unknown): ProjectUiState {
+  const value = raw && typeof raw === 'object' ? (raw as Partial<ProjectUiState>) : {};
+  const strings = (input: unknown): string[] =>
+    Array.isArray(input)
+      ? [...new Set(input.filter((item): item is string => typeof item === 'string' && item.length > 0))]
+      : [];
+  return {
+    activePath: typeof value.activePath === 'string' ? value.activePath : null,
+    activeSource: value.activeSource === 'reference' ? 'reference' : 'project',
+    expandedProject: strings(value.expandedProject),
+    expandedReference: strings(value.expandedReference),
+    expandedInitialized: value.expandedInitialized === true,
+    fileView: value.fileView === 'reference' ? 'reference' : 'project',
+    treeView: value.treeView === 'gallery' ? 'gallery' : 'list',
+    collapsedGalleryDirs: strings(value.collapsedGalleryDirs),
+    activeEditor: normalizeProjectEditor(value.activeEditor),
+  };
+}
+
 export function defaultProjectConfig(name: string): ProjectConfig {
   const now = new Date().toISOString();
   return {
     formatVersion: PROJECT_FORMAT_VERSION,
     name,
     description: '',
+    packVersion: 'v1.0',
     createdAt: now,
     updatedAt: now,
+    uiState: defaultProjectUiState(),
     java: { packFormat: undefined, description: `${name} — made with LingHue` },
     bedrock: {
       headerUuid: crypto.randomUUID(),
@@ -347,10 +404,59 @@ export class ProjectStore {
   }
 
   private async writePackMetaFile(meta: PackMeta): Promise<void> {
-    this.packMetaValue = meta;
-    await writeFileAtomic(this.packMcmetaPath, serializePackMeta(meta));
-    const format = meta.pack?.pack_format;
+    const next = this.withPackIdentity(meta);
+    this.packMetaValue = next;
+    const serialized = serializePackMeta(next);
+    await writeFileAtomic(this.packMcmetaPath, serialized);
+    const data = new TextEncoder().encode(serialized);
+    this.index.set('pack.mcmeta', {
+      path: 'pack.mcmeta',
+      size: data.byteLength,
+      hash: hashBytes(data),
+    });
+    const format = next.pack?.pack_format;
     if (typeof format === 'number' && Number.isFinite(format)) this.packFormatValue = format;
+  }
+
+  /** Selected Java target; written to pack.mcmeta as `pack.game_version`. */
+  private javaTargetVersion(): string {
+    return (
+      this.configValue.settings.exportTargets.find((target) => target.edition === 'java')?.version ??
+      '1.21.4'
+    );
+  }
+
+  /**
+   * Keeps the semantic pack version and target game version in pack.mcmeta.
+   * `version` is inserted before `game_version` so serialized metadata keeps
+   * the requested "pack version before game version" order.
+   */
+  private withPackIdentity(meta: PackMeta): PackMeta {
+    const pack = { ...(meta.pack ?? {}) };
+    delete pack.version;
+    delete pack.game_version;
+    return {
+      ...meta,
+      pack: {
+        ...pack,
+        version: resolvePackVersion(this.configValue.packVersion),
+        game_version: this.javaTargetVersion(),
+      },
+    };
+  }
+
+  /** Increments the pack version after a snapshot and syncs project.json + pack.mcmeta. */
+  async bumpPackVersion(): Promise<string> {
+    const next = nextPackVersion(this.configValue.packVersion);
+    this.configValue = {
+      ...this.configValue,
+      packVersion: next,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.persistConfig();
+    await this.writePackMetaFile(this.packMetaValue);
+    this.touch();
+    return next;
   }
 
   private async writePackMcmeta(format: number): Promise<void> {
@@ -366,10 +472,19 @@ export class ProjectStore {
       return;
     }
     await this.loadPackMeta();
-    if (typeof this.packMetaValue.pack?.pack_format !== 'number') {
+    const expectedVersion = resolvePackVersion(this.configValue.packVersion);
+    const expectedGameVersion = this.javaTargetVersion();
+    const needsFormat = typeof this.packMetaValue.pack?.pack_format !== 'number';
+    const needsIdentity =
+      this.packMetaValue.pack?.version !== expectedVersion ||
+      this.packMetaValue.pack?.game_version !== expectedGameVersion;
+    if (needsFormat || needsIdentity) {
       await this.writePackMetaFile({
         ...this.packMetaValue,
-        pack: { ...this.packMetaValue.pack, pack_format: this.packFormatValue },
+        pack: {
+          ...this.packMetaValue.pack,
+          ...(needsFormat ? { pack_format: this.packFormatValue } : {}),
+        },
       });
     }
   }
@@ -481,9 +596,14 @@ export class ProjectStore {
     this.index.set(safe, entry);
     if (safe === 'pack.mcmeta') {
       await this.loadPackMeta();
+      // Keep the semantic version / game version fields authoritative even
+      // when pack.mcmeta is edited through the JSON or text editor.
+      await this.writePackMetaFile(this.packMetaValue);
       // Editing pack.mcmeta directly (JSON form / text editor) follows the same
       // overlay-directory rule as the project settings dialog.
       await this.ensureOverlayDirectories();
+      this.touch();
+      return this.index.get('pack.mcmeta') ?? entry;
     }
     this.touch();
     return entry;
@@ -544,6 +664,12 @@ export class ProjectStore {
       await ensureDir(path.dirname(abs));
       await writeFileAtomic(abs, file.data);
     }
+    // A restored pack.mcmeta must still agree with the current project config
+    // (snapshot restore does not roll the config version back).
+    if (files.some((file) => file.path === 'pack.mcmeta')) {
+      await this.loadPackMeta();
+      await this.writePackMetaFile(this.packMetaValue);
+    }
     await this.rebuildIndex();
     this.touch();
   }
@@ -556,6 +682,9 @@ export class ProjectStore {
   // -- config ---------------------------------------------------------------
 
   async updateConfig(patch: Partial<ProjectConfig>): Promise<ProjectConfig> {
+    const uiOnly =
+      (patch.uiState !== undefined || patch.drawQueue !== undefined) &&
+      Object.keys(patch).every((key) => key === 'uiState' || key === 'drawQueue');
     const next: ProjectConfig = {
       ...this.configValue,
       ...patch,
@@ -567,6 +696,17 @@ export class ProjectStore {
     };
     this.configValue = normalizeConfig(next);
     await this.persistConfig();
+    // UI restoration state is not pack content: it must not mark the project
+    // dirty or trigger a pack.mcmeta rewrite.
+    if (uiOnly) return this.configValue;
+    // Keep pack.mcmeta's identity fields in sync when the pack version or the
+    // Java target version changes (and fill them for migrated projects).
+    if (
+      this.packMetaValue.pack?.version !== this.configValue.packVersion ||
+      this.packMetaValue.pack?.game_version !== this.javaTargetVersion()
+    ) {
+      await this.writePackMetaFile(this.packMetaValue);
+    }
     this.touch();
     return this.configValue;
   }
@@ -726,14 +866,18 @@ export class ProjectStore {
 /** Fills fields added by later versions so old projects keep opening. */
 export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
   const defaults = defaultProjectConfig(raw.name ?? '未命名项目');
+  const drawQueue = normalizeDrawQueue(raw.drawQueue);
   return {
     ...defaults,
     ...raw,
     formatVersion: PROJECT_FORMAT_VERSION,
+    packVersion: resolvePackVersion(raw.packVersion),
+    uiState: normalizeProjectUiState(raw.uiState),
     java: { ...defaults.java, ...(raw.java ?? {}) },
     bedrock: { ...defaults.bedrock, ...(raw.bedrock ?? {}) },
     settings: { ...defaults.settings, ...(raw.settings ?? {}) },
     progress: raw.progress ?? {},
+    drawQueue,
     createdAt: raw.createdAt ?? defaults.createdAt,
     updatedAt: raw.updatedAt ?? defaults.updatedAt,
   };

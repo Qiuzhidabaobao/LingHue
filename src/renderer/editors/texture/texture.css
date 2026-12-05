@@ -116,6 +116,22 @@
   outline-offset: -1px;
 }
 
+/* Drawing-queue pagination group (counter + previous/next). */
+.lh-tex-rail-queue {
+  gap: 1px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.lh-tex-rail-counter {
+  height: 14px;
+  font-size: 9.5px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  user-select: none;
+}
+
 .lh-tex-rail-save {
   color: var(--lh-text-dim, #bdc0c3);
 }

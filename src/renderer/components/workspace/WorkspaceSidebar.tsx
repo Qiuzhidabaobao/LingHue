@@ -9,12 +9,14 @@ import {
 } from '../../editors/texture/model/document';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { importAnimationMetaFromDisk } from '../../editors/texture/state/loadSave';
+import { computeFrameLayout } from '../../editors/texture/core/animation';
 import { DrawSettings } from '../../editors/texture/components/DrawSettings';
 import type { RgbaImage } from '../../editors/texture/core/types';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { formatBytes } from '../../utils/image';
 import { ModelWorkspaceSidebar, isModelWorkspacePath } from './ModelWorkspaceSidebar';
+import { ReferenceSidebar } from './ReferenceSidebar';
 import './workspaceSidebar.css';
 
 export type WorkspaceSidebarTab = 'board' | 'props';
@@ -279,6 +281,154 @@ function ReferencePreview(): React.ReactElement {
 // Properties tab
 // ---------------------------------------------------------------------------
 
+/** Frame labels shown on the timeline ruler (all frames while they fit). */
+function timelineTicks(frameCount: number): number[] {
+  if (frameCount <= 12) return Array.from({ length: frameCount }, (_, index) => index);
+  const step = Math.ceil(frameCount / 8);
+  const ticks: number[] = [];
+  for (let index = 0; index < frameCount; index += step) ticks.push(index);
+  if (ticks[ticks.length - 1] !== frameCount - 1) ticks.push(frameCount - 1);
+  return ticks;
+}
+
+/**
+ * Draggable animation timeline.
+ *
+ * The frame count comes straight from the sheet (`height / frameHeight`); each
+ * segment is one physical frame and shows its sheet band + tick duration in the
+ * tooltip. Dragging anywhere on the track scrubs to that frame, which also
+ * switches the paint target (drawing is clipped to the active frame).
+ */
+function AnimationTimeline({
+  doc,
+  frameCount,
+}: {
+  doc: TextureDoc;
+  frameCount: number;
+}): React.ReactElement | null {
+  const animation = doc.animation;
+  const trackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+  const [hoverFrame, setHoverFrame] = useState<number | null>(null);
+  const state = useTextureEditorStore.getState;
+
+  if (!animation) return null;
+  const current = Math.max(0, Math.min(frameCount - 1, doc.frameIndex));
+  const ticks = timelineTicks(frameCount);
+
+  const durationOf = (physical: number): number => {
+    const index = animation.order.indexOf(physical);
+    return index >= 0 ? (animation.times[index] ?? animation.frametime) : animation.frametime;
+  };
+
+  const frameAtClientX = (clientX: number): number => {
+    const track = trackRef.current;
+    if (!track) return current;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return current;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return Math.min(frameCount - 1, Math.floor(ratio * frameCount));
+  };
+
+  return (
+    <div className="lh-ws-timeline">
+      <div className="lh-ws-tl-head">
+        <span className="lh-ws-tl-title">时间轴</span>
+        <span className="lh-ws-tl-readout lh-mono">
+          第 {current + 1} / {frameCount} 帧 · y {current * doc.frameHeight}–
+          {(current + 1) * doc.frameHeight}px
+        </span>
+      </div>
+      <div className="lh-ws-tl-ruler" aria-hidden="true">
+        {ticks.map((tick) => (
+          <span
+            key={tick}
+            className={`lh-ws-tl-tick${tick === current ? ' is-current' : ''}`}
+            style={{ left: `${((tick + 0.5) / frameCount) * 100}%` }}
+          >
+            {tick + 1}
+          </span>
+        ))}
+      </div>
+      <div
+        ref={trackRef}
+        className="lh-ws-tl-track"
+        role="slider"
+        tabIndex={0}
+        aria-label="动画时间轴"
+        aria-valuemin={1}
+        aria-valuemax={frameCount}
+        aria-valuenow={current + 1}
+        aria-valuetext={`第 ${current + 1} 帧，共 ${frameCount} 帧`}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          draggingRef.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          state().selectFrame(frameAtClientX(event.clientX));
+        }}
+        onPointerMove={(event) => {
+          const frame = frameAtClientX(event.clientX);
+          setHoverFrame(frame);
+          if (draggingRef.current) state().selectFrame(frame);
+        }}
+        onPointerUp={(event) => {
+          draggingRef.current = false;
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+        onPointerLeave={() => setHoverFrame(null)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            state().stepFrame(-1);
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            state().stepFrame(1);
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            state().selectFrame(0);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            state().selectFrame(frameCount - 1);
+          }
+        }}
+      >
+        {Array.from({ length: frameCount }, (_, index) => (
+          <span
+            key={index}
+            className={`lh-ws-tl-seg${index === current ? ' is-active' : ''}${
+              index === hoverFrame ? ' is-hover' : ''
+            }`}
+            style={{ left: `${(index / frameCount) * 100}%`, width: `${100 / frameCount}%` }}
+            title={`第 ${index + 1} 帧 · 贴图 y=${index * doc.frameHeight}–${
+              (index + 1) * doc.frameHeight
+            }px · 时长 ${durationOf(index)} tick`}
+          >
+            {frameCount <= 10 ? (
+              <span className="lh-ws-tl-seg-time">{durationOf(index)}t</span>
+            ) : null}
+          </span>
+        ))}
+        <div
+          className="lh-ws-tl-playhead"
+          style={{ left: `${((current + 0.5) / frameCount) * 100}%` }}
+          aria-hidden="true"
+        >
+          <span className="lh-ws-tl-handle" />
+        </div>
+      </div>
+      <div className="lh-ws-tl-foot">
+        <span>拖动时间轴切换帧，每一帧可独立绘制</span>
+        <span className="lh-mono">{animation.order.length} 步播放序列</span>
+      </div>
+    </div>
+  );
+}
+
 function PercentField({
   value,
   onChange,
@@ -346,11 +496,16 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
   const state = useTextureEditorStore.getState;
   const info = useProjectStore((s) => s.info);
   const notify = useUiStore((s) => s.notify);
+  // `doc` is mutated in place for structural edits (add/delete frame, resize),
+  // so subscribe to the revision counter to keep the panel in sync.
+  const revision = useTextureEditorStore((s) => s.revision);
+  void revision;
   const activeLayer = doc.layers.find((layer) => layer.id === doc.activeLayerId) ?? doc.layers[0] ?? null;
   const opacityBefore = useRef<number | null>(null);
   const entry = info?.files.find((file) => file.path === doc.path) ?? null;
   const projectPath = info?.filePath ?? null;
   const frameCount = Math.max(1, Math.round(doc.height / doc.frameHeight));
+  const detectedLayout = computeFrameLayout(doc.width, doc.height);
   const animation = doc.animation;
   const fileName = doc.path.split('/').pop() ?? doc.path;
 
@@ -522,9 +677,24 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
       <section className="lh-ws-group lh-ws-anim">
         <h3 className="lh-ws-section-title">动画属性：</h3>
         <div className="lh-ws-anim-state">
-          {animation ? `${frameCount} 帧` : '1 静帧'}
+          {animation
+            ? `${frameCount} 帧`
+            : detectedLayout.frameCount > 1
+              ? `检测到 ${detectedLayout.frameCount} 帧（尚未创建动画）`
+              : '1 静帧'}
           {animation ? <span className="lh-ws-note inline"> · 帧高 {doc.frameHeight}px</span> : null}
         </div>
+        {!animation && detectedLayout.frameCount > 1 ? (
+          <div className="lh-ws-anim-detect">
+            <span>
+              贴图纵向堆叠 {detectedLayout.frameCount} 帧，每帧 {doc.width}×
+              {detectedLayout.frameHeight}px；创建动画后时间轴会自动分帧。
+            </span>
+            <button type="button" className="lh-ws-link" onClick={() => state().createAnimation()}>
+              创建动画
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
           className="lh-ws-wide"
@@ -534,7 +704,7 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
         >
           {importing ? '读取中…' : '从文件中创建动画'}
         </button>
-        {!animation ? (
+        {!animation && detectedLayout.frameCount === 1 ? (
           <button
             type="button"
             className="lh-ws-link"
@@ -592,24 +762,21 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
           帧间插值（interpolate）
         </label>
 
-        <div className="lh-ws-timeline">
-          <div className="lh-ws-ruler" aria-hidden="true" />
-          <div className="lh-ws-ticks" aria-hidden="true">
-            {[0, 5, 10, 15, 20, 25].map((tick) => (
-              <span key={tick}>{tick}</span>
-            ))}
+        {animation ? (
+          <div className="lh-ws-frame-new">
+            <button
+              type="button"
+              className="lh-ws-frame-add"
+              onClick={() => state().addFrame()}
+              title="在当前帧后插入一帧（复制当前画面），之后可单独绘制并保存进 .mcmeta"
+            >
+              ＋ 新建帧画面
+            </button>
+            <span className="lh-ws-note">在当前帧后插入一帧，可独立绘制</span>
           </div>
-          <input
-            type="range"
-            className="lh-ws-range"
-            min={0}
-            max={Math.max(25, frameCount - 1)}
-            value={doc.frameIndex}
-            disabled={!animation}
-            onChange={(event) => state().selectFrame(Number(event.target.value))}
-            aria-label="动画时间轴"
-          />
-        </div>
+        ) : null}
+
+        <AnimationTimeline doc={doc} frameCount={frameCount} />
       </section>
 
       <section className="lh-ws-group">
@@ -876,7 +1043,14 @@ export function WorkspaceSidebar(): React.ReactElement {
   const doc = useTextureEditorStore((s) => s.doc);
   const loadState = useTextureEditorStore((s) => s.loadState);
   const activePath = useProjectStore((s) => s.activePath);
+  const activeSource = useProjectStore((s) => s.activeSource);
   const isTexture = /\.png$/i.test(activePath ?? '');
+
+  // Vanilla/reference files are read-only: show a small info card instead of
+  // the model/texture sidebars (which read the project source tree).
+  if (activePath && activeSource === 'reference') {
+    return <ReferenceSidebar path={activePath} />;
+  }
 
   // Model / blockstate files swap in the dedicated 元素 / 属性 sidebar (图 1/2).
   // Texture files keep the existing 画板 / 属性 + layers panel untouched.

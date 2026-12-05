@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { nextPackVersion } from '@shared/packVersion';
 import { Modal } from '../ui/Modal';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
@@ -18,6 +19,7 @@ function formatBytes(size: number): string {
 
 export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactElement {
   const snapshots = useProjectStore((s) => s.snapshots);
+  const info = useProjectStore((s) => s.info);
   const createSnapshot = useProjectStore((s) => s.createSnapshot);
   const refreshSnapshots = useProjectStore((s) => s.refreshSnapshots);
   const requestPanel = useUiStore((s) => s.requestPanel);
@@ -26,6 +28,8 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
   const [busy, setBusy] = useState(false);
 
   const latest = snapshots[0] ?? null;
+  const currentPackVersion = info?.config.packVersion ?? 'v1.0';
+  const upcomingPackVersion = nextPackVersion(currentPackVersion);
 
   const handleCreate = async (): Promise<void> => {
     if (busy) return;
@@ -75,6 +79,12 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
       <div className="lh-dialog-note">
         快照是增量导出与「文件对比」的基准。为控制磁盘占用，项目
         <strong> 只保留最新一份快照</strong>：创建或更新时会用当前文件哈希清单替换旧快照，并自动回收旧内容块。
+      </div>
+
+      <div className="lh-dialog-note">
+        当前材质包版本 <strong>{currentPackVersion}</strong>；创建或更新快照后自动升级为{' '}
+        <strong>{upcomingPackVersion}</strong>，并同步写入 <code>pack.mcmeta</code> 的{' '}
+        <code>version</code> / <code>game_version</code> 字段。
       </div>
 
       <div className="lh-field">

@@ -215,6 +215,13 @@ export function buildModelGroup(
         alphaTest: 0.5,
       });
       if (!texture) material.color.setRGB(0.78, 0.64, 0.92);
+      // 1.21.4+ element light_emission: give the preview a visible glow.
+      const emission = element.light_emission ?? 0;
+      if (emission > 0) {
+        const glow = emission / 15;
+        material.emissive.setRGB(glow, glow, glow);
+        if (texture) material.emissiveMap = texture;
+      }
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData.elementIndex = index;
       mesh.userData.face = faceName;

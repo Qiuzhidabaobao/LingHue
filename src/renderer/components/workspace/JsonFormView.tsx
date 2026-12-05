@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { useQueueStore } from '../../store/queueStore';
+import { navigateQueue } from '../../queue/queueNavigation';
 import {
   baseName,
   isJsonLikePath,
@@ -298,6 +300,9 @@ function JsonField({ label, value, keys, depth, onChange }: JsonFieldProps): Rea
 export function JsonFormView(): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const notify = useUiStore((s) => s.notify);
+  const queueTotal = useQueueStore((s) => s.queue.length);
+  const queueIndex = useQueueStore((s) => s.index);
+  const queuePosition = queueTotal === 0 ? 0 : Math.min(queueIndex + 1, queueTotal);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [draft, setDraft] = useState<unknown>(undefined);
@@ -376,8 +381,8 @@ export function JsonFormView(): React.ReactElement {
     setReloadToken((token) => token + 1);
   };
 
-  const handleSave = async (): Promise<void> => {
-    if (!path || phase !== 'ready' || !dirty || saving) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!path || phase !== 'ready' || !dirty || saving) return !dirty;
     setSaving(true);
     setSaveError(null);
     try {
@@ -388,12 +393,26 @@ export function JsonFormView(): React.ReactElement {
       setSavedAt(new Date().toLocaleTimeString());
       await useProjectStore.getState().refresh();
       notify('success', 'JSON 已保存', path);
+      return true;
     } catch (err) {
       setSaveError(errorMessage(err));
       notify('error', '保存 JSON 失败', errorMessage(err));
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Saves the dirty JSON draft, then steps the persisted drawing queue. */
+  const navigateQueueFromJson = async (direction: 'prev' | 'next'): Promise<void> => {
+    if (dirty) {
+      const saved = await handleSave();
+      if (!saved) {
+        notify('warning', '已取消翻页', '当前 JSON 保存失败，请先处理错误');
+        return;
+      }
+    }
+    await navigateQueue(direction, { saveCurrent: false });
   };
 
   if (!path) {
@@ -431,6 +450,29 @@ export function JsonFormView(): React.ReactElement {
         {!dirty && savedAt && <span className="lh-doc-badge is-saved">已保存 {savedAt}</span>}
         {saveError && <span className="lh-doc-badge is-error">{saveError}</span>}
         <span className="lh-doc-spacer" />
+        <span className="lh-doc-queue-nav">
+          <span className="lh-hint">
+            {queueTotal > 0 ? `绘制队列 ${queuePosition} / ${queueTotal}` : '无绘制队列'}
+          </span>
+          <button
+            type="button"
+            className="lh-doc-btn"
+            disabled={queuePosition <= 1}
+            title="上一项（保存当前 JSON 后翻页）"
+            onClick={() => void navigateQueueFromJson('prev')}
+          >
+            ◀ 上一项
+          </button>
+          <button
+            type="button"
+            className="lh-doc-btn"
+            disabled={queueTotal === 0 || queuePosition >= queueTotal}
+            title="下一项（保存当前 JSON 后翻页）"
+            onClick={() => void navigateQueueFromJson('next')}
+          >
+            下一项 ▶
+          </button>
+        </span>
         <button type="button" className="lh-doc-btn" onClick={reload} disabled={saving}>
           重新加载
         </button>
