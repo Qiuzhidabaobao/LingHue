@@ -42,6 +42,7 @@ export function UpdateDialog(): React.ReactElement | null {
   const error = useUpdateStore((s) => s.error);
   const close = useUpdateStore((s) => s.closeDialog);
   const download = useUpdateStore((s) => s.download);
+  const backgroundDownload = useUpdateStore((s) => s.backgroundDownload);
   const install = useUpdateStore((s) => s.install);
   const skip = useUpdateStore((s) => s.skip);
   const openRelease = useUpdateStore((s) => s.openRelease);
@@ -76,9 +77,19 @@ export function UpdateDialog(): React.ReactElement | null {
                 跳过此版本
               </button>
               {info?.asset ? (
-                <button className="lh-btn primary" disabled={downloading || checking} onClick={() => void download()}>
-                  {downloading ? `下载中 ${percent}%` : '立即更新'}
-                </button>
+                <>
+                  <button
+                    className="lh-btn ghost"
+                    disabled={downloading || checking}
+                    onClick={() => void backgroundDownload()}
+                    title="后台下载安装包，不退出当前软件；下次启动自动安装"
+                  >
+                    后台更新
+                  </button>
+                  <button className="lh-btn primary" disabled={downloading || checking} onClick={() => void download()}>
+                    {downloading ? `下载中 ${percent}%` : '立即更新'}
+                  </button>
+                </>
               ) : (
                 <button className="lh-btn primary" onClick={() => void openRelease()}>
                   打开发布页面
@@ -135,6 +146,7 @@ export function UpdateDialog(): React.ReactElement | null {
               </div>
               <div className="lh-hint" style={{ marginTop: 6 }}>
                 点击「安装并退出」会启动安装程序并关闭当前版本；安装完成后重新打开 LingHue 即可。
+                安装包保存于用户数据目录的 <code>updates</code> 文件夹，下次启动会自动检测并安装。
               </div>
             </div>
           )}

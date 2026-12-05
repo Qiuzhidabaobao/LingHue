@@ -170,4 +170,38 @@ describe('updateService — preferences + download', () => {
       await new Promise<void>((resolve) => wrongServer.close(() => resolve()));
     }
   });
+
+  it('load refreshes cached update info to the running version', async () => {
+    await fs.writeFile(
+      path.join(root, 'update-state.json'),
+      JSON.stringify({
+        version: 1,
+        preferences: { autoCheck: true, skippedVersion: null },
+        lastCheckedAt: null,
+        info: {
+          available: true,
+          currentVersion: '0.3.0',
+          latestVersion: '0.3.0',
+          releaseUrl: 'https://github.com/Qiuzhidabaobao/LingHue/releases/tag/v0.3.0',
+          notes: '',
+          publishedAt: '',
+          asset: null,
+          checksumAsset: null,
+          source: 'cache',
+        },
+      }),
+    );
+    const service = new UpdateService(root, '0.4.1.0');
+    await service.load();
+    expect(service.state().info?.currentVersion).toBe('0.4.1.0');
+    expect(service.state().info?.available).toBe(false);
+  });
+
+  it('finds a newer installer in the default updates directory', async () => {
+    const service = new UpdateService(root, '0.4.1.0');
+    await fs.mkdir(service.downloadDir, { recursive: true });
+    await fs.writeFile(path.join(service.downloadDir, 'LingHue-0.4.0-win-x64.exe'), 'old');
+    await fs.writeFile(path.join(service.downloadDir, 'LingHue-0.4.2-win-x64.exe'), 'new');
+    expect(await service.findNewerLocalInstaller()).toMatchObject({ version: '0.4.2' });
+  });
 });
