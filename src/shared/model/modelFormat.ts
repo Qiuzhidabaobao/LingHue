@@ -20,6 +20,16 @@ export const FACE_LABELS: Record<FaceName, string> = {
 export type Vec3 = [number, number, number];
 export type Vec4 = [number, number, number, number];
 
+/**
+ * 模型编辑/校验允许的空间：3×3 个方块，范围 -16..32。
+ * 最中心的 0..16 仍是方块本体，四周各留出一格用于外部装饰。
+ */
+export const MODEL_COORD_MIN = -16;
+export const MODEL_COORD_MAX = 32;
+/** 方块本体在模型空间中的范围（中心 1×1×1）。 */
+export const MODEL_BODY_MIN = 0;
+export const MODEL_BODY_MAX = 16;
+
 export interface ModelFace {
   uv?: Vec4;
   texture: string;
@@ -827,7 +837,7 @@ export function builtinPreviewModel(ref: string): JavaModel | null {
   }
 }
 
-/** Snaps a coordinate expressed in 0–16 model units to the 1/16 block grid. */
+/** Snaps a model coordinate to the 1/16 block grid. */
 export function snapModelUnit(value: number, unit = 1): number {
   if (!Number.isFinite(value) || unit <= 0) return value;
   return Math.round(value / unit) * unit;
@@ -996,12 +1006,15 @@ export function validateModelReferences(input: ModelValidationInput): ModelIssue
       }
     }
     for (const element of flat.elements) {
-      if (element.from.some((n) => n < -16 || n > 32) || element.to.some((n) => n < -16 || n > 32)) {
+      if (
+        element.from.some((n) => n < MODEL_COORD_MIN || n > MODEL_COORD_MAX) ||
+        element.to.some((n) => n < MODEL_COORD_MIN || n > MODEL_COORD_MAX)
+      ) {
         issues.push({
           code: 'model.element-out-of-bounds',
           severity: 'warning',
           path: modelPathFromName(name),
-          message: `element 超出 -16–32 空间：${element.from.join(',')} → ${element.to.join(',')}`,
+          message: `element 超出 ${MODEL_COORD_MIN}–${MODEL_COORD_MAX} 空间（3×3 方块，中心 ${MODEL_BODY_MIN}–${MODEL_BODY_MAX} 为方块本体）：${element.from.join(',')} → ${element.to.join(',')}`,
         });
       }
     }
@@ -1108,12 +1121,12 @@ export function validateModelDoc(input: ModelDocValidationInput): ModelDocIssue[
 
   (model.elements ?? []).forEach((element, index) => {
     const values = [...element.from, ...element.to];
-    if (values.some((n) => n < 0 || n > 16)) {
+    if (values.some((n) => n < MODEL_COORD_MIN || n > MODEL_COORD_MAX)) {
       issues.push({
         code: 'model.element-out-of-bounds',
         severity: 'warning',
         elementIndex: index,
-        message: `element #${index + 1} 超出 0–16 方块空间：[${element.from.join(', ')}] → [${element.to.join(', ')}]`,
+        message: `element #${index + 1} 超出 ${MODEL_COORD_MIN}–${MODEL_COORD_MAX} 方块空间（3×3，中心 ${MODEL_BODY_MIN}–${MODEL_BODY_MAX} 为方块本体）：[${element.from.join(', ')}] → [${element.to.join(', ')}]`,
       });
     }
     if (element.from.some((n, axis) => n > element.to[axis])) {
@@ -1134,12 +1147,12 @@ export function validateModelDoc(input: ModelDocValidationInput): ModelDocIssue[
           message: `element #${index + 1} 的旋转角度应为 -45–45 之间的 22.5 倍数：${angle}`,
         });
       }
-      if (origin.some((n) => n < 0 || n > 16)) {
+      if (origin.some((n) => n < MODEL_COORD_MIN || n > MODEL_COORD_MAX)) {
         issues.push({
           code: 'model.rotation-origin',
           severity: 'warning',
           elementIndex: index,
-          message: `element #${index + 1} 的旋转原点超出 0–16：${origin.join(', ')}`,
+          message: `element #${index + 1} 的旋转原点超出 ${MODEL_COORD_MIN}–${MODEL_COORD_MAX}：${origin.join(', ')}`,
         });
       }
     }

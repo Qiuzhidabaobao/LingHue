@@ -1,47 +1,73 @@
+import { Fragment } from 'react';
 import { Modal } from '../ui/Modal';
+import {
+  SHORTCUT_GROUPS,
+  actionsInGroup,
+  formatBinding,
+  useShortcutStore,
+  SHORTCUT_SCOPE_LABELS,
+} from '../../shortcuts';
+import '../../shortcuts/shortcuts.css';
 
-const SHORTCUTS: Array<[string, string]> = [
-  ['Ctrl + N', '新建项目'],
-  ['Ctrl + O', '打开项目'],
-  ['Ctrl + S', '保存项目'],
-  ['Ctrl + Shift + S', '另存为'],
-  ['Ctrl + E', '导出材质包'],
-  ['Ctrl + Shift + K', '打快照'],
-  ['Ctrl + Z / Ctrl + Shift + Z', '撤销 / 重做'],
-  ['B / E / G / I', '铅笔 / 橡皮 / 填充 / 取色'],
-  ['L / R / V', '直线 / 矩形 / 移动'],
-  ['[ / ]', '减小 / 增大笔刷'],
-  ['Alt + 点击', '取色'],
-  ['空格 + 拖动', '平移画布'],
-  ['Ctrl + 滚轮', '缩放画布'],
-  ['← / →', '绘制队列上一个 / 下一个'],
-  ['S', '绘制队列跳过'],
-  ['Delete', '删除选中图层（贴图）'],
-];
-
+/**
+ * Read-only overview. The list is generated from the same registry that powers
+ * Settings → 快捷键, so it can never drift from the actions the app handles.
+ */
 export function ShortcutsDialog({ onClose }: { onClose(): void }): React.ReactElement {
+  const bindings = useShortcutStore((s) => s.bindings);
+
   return (
     <Modal
       title="快捷键"
       onClose={onClose}
+      width={720}
       footer={
         <button className="lh-btn primary" onClick={onClose}>
           知道了
         </button>
       }
     >
+      <div className="lh-hint" style={{ marginBottom: 8 }}>
+        以下为当前生效的快捷键；可在「设置 → 快捷键」中自定义。
+      </div>
       <table className="lh-table">
         <tbody>
-          {SHORTCUTS.map(([key, label]) => (
-            <tr key={key}>
-              <td style={{ width: 230 }}>
-                <span className="lh-kbd">{key}</span>
-              </td>
-              <td>{label}</td>
-            </tr>
-          ))}
+          {SHORTCUT_GROUPS.map((group) => {
+            const actions = actionsInGroup(group);
+            if (actions.length === 0) return null;
+            return (
+              <Fragment key={group}>
+                <tr className="lh-sc-overview-group">
+                  <td colSpan={2}>{group}</td>
+                </tr>
+                {actions.map((action) => {
+                  const binding = bindings[action.id] ?? action.defaultBinding;
+                  return (
+                    <tr key={action.id}>
+                      <td style={{ width: 220 }}>
+                        {binding ? (
+                          <kbd className="lh-kbd lh-sc-kbd">{formatBinding(binding)}</kbd>
+                        ) : (
+                          <span className="lh-hint">未设置</span>
+                        )}
+                      </td>
+                      <td>
+                        {action.label}
+                        <span className="lh-hint" style={{ marginLeft: 6 }}>
+                          {SHORTCUT_SCOPE_LABELS[action.scope]}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
+      <div className="lh-hint" style={{ marginTop: 10 }}>
+        鼠标操作（空格 + 拖动平移、Alt + 点击取色、Ctrl + 滚轮缩放、拖入贴图粘贴）保持固定，不在自定义范围内。
+      </div>
     </Modal>
   );
 }

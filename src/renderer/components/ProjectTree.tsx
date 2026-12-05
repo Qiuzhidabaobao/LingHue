@@ -8,6 +8,7 @@ import type { FileView } from '../store/uiStore';
 import { ContextMenu, useFileMenu } from './FileDialogs';
 import type { MenuItem } from './FileDialogs';
 import { copyReferenceFiles } from '../utils/referenceCopy';
+import { assetDragPayload, setAssetDragData, type AssetDragPayload } from '../utils/assetTransfer';
 import { QueueProgressRow } from './queue/QueueProgressRow';
 import {
   collectTextureEntries,
@@ -306,6 +307,27 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // Dragging a tree row / gallery tile must not also open the file: some
+  // browsers still emit a click after dragend, so a click that lands right
+  // after a drag gesture is swallowed once.
+  const lastAssetDragAtRef = useRef(0);
+  const beginAssetDrag = (event: React.DragEvent<HTMLElement>, payload: AssetDragPayload | null): void => {
+    if (!payload) {
+      event.preventDefault();
+      return;
+    }
+    lastAssetDragAtRef.current = Date.now();
+    setAssetDragData(event.dataTransfer, payload);
+  };
+  const endAssetDrag = (): void => {
+    lastAssetDragAtRef.current = Date.now();
+  };
+  const consumeDragClick = (): boolean => {
+    if (Date.now() - lastAssetDragAtRef.current > 300) return false;
+    lastAssetDragAtRef.current = 0;
+    return true;
+  };
 
   const bedrockTarget = info?.config.settings.exportTargets.find((t) => t.edition === 'bedrock')?.version ?? '1.21.0';
 
@@ -632,6 +654,9 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
         const state = progress[file.path]?.state ?? 'todo';
         const isActive = activePath === file.path;
         const isTexture = /\.png$/i.test(file.path);
+        // Only project assets are draggable: reference paths do not exist inside
+        // the project, so dropping them into the canvas/model panel would fail.
+        const dragPayload = isProject ? assetDragPayload(file.path) : null;
         rows.push(
           <div
             key={`f:${file.path}`}
@@ -640,7 +665,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             }`}
             style={{ paddingLeft: fileRowPadding(depth) }}
             title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
+            draggable={dragPayload !== null}
+            onDragStart={(event) => beginAssetDrag(event, dragPayload)}
+            onDragEnd={endAssetDrag}
             onClick={() => {
+              if (consumeDragClick()) return;
               if (isProject) openFile(file);
               else openReferencePath(file.path);
             }}
@@ -725,6 +754,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                     const state = progress[item.path]?.state ?? 'todo';
                     const isActive = activePath === item.path;
                     const showProgress = isProject && state !== 'todo';
+                    const dragPayload = isProject ? assetDragPayload(item.path) : null;
                     const activate = (): void => {
                       if (isProject) openPath(item.path);
                       else openReferencePath(item.path);
@@ -738,7 +768,13 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                         role="button"
                         tabIndex={0}
                         title={`${item.displayPath}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
-                        onClick={activate}
+                        draggable={dragPayload !== null}
+                        onDragStart={(event) => beginAssetDrag(event, dragPayload)}
+                        onDragEnd={endAssetDrag}
+                        onClick={() => {
+                          if (consumeDragClick()) return;
+                          activate();
+                        }}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();

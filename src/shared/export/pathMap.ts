@@ -206,6 +206,48 @@ function mapJavaPath(canonical: string, context: PathMapContext): MappedPath {
   return mapped;
 }
 
+const BEDROCK_LEGACY_TEXTURE_PATH =
+  /^assets\/minecraft\/textures\/(block|blocks|item|items)\/.+\.png(?:\.mcmeta)?$/i;
+
+/**
+ * Renames vanilla block/item textures to the names Bedrock still uses.
+ *
+ * Bedrock kept the pre-1.13 (Java 1.12.2) texture stems even though it uses the
+ * plural `textures/blocks` folder: `grass_block_top` → `grass_top`,
+ * `oak_planks` → `planks_oak`, `oak_door` (item) → `door_wood`. Only the
+ * `minecraft` namespace is rewritten; custom namespace stems are returned
+ * unchanged by `legacyJavaAssetPath`.
+ */
+function applyBedrockLegacyTextureNames(canonical: string): string {
+  const normalized = canonical.replace(/\\/g, '/');
+  if (!BEDROCK_LEGACY_TEXTURE_PATH.test(normalized)) return normalized;
+  return legacyJavaAssetPath(normalized).path;
+}
+
+/** Bedrock path layout: `textures/<ns?>/<blocks|items|…>/<name>.png`. */
+function mapBedrockTextureFolders(canonical: string): string {
+  const match = /^assets\/([^/]+)\/textures\/(.+)$/i.exec(canonical);
+  if (!match) return canonical;
+  const [, namespace, rest] = match;
+  const prefix = namespace === 'minecraft' ? '' : `${namespace}/`;
+  const [category, ...remainder] = rest.split('/');
+  const bedrockCategory = category === 'block' ? 'blocks' : category === 'item' ? 'items' : category;
+  return `textures/${prefix}${[bedrockCategory, ...remainder].join('/')}`;
+}
+
+/**
+ * Canonical Java texture path → Bedrock resource-pack path.
+ *
+ * Applies the Bedrock-era vanilla texture names first (see
+ * `applyBedrockLegacyTextureNames`) and then the folder rename
+ * (`textures/block` → `textures/blocks`). Animation metadata (`.png.mcmeta`)
+ * survives the rename here; `mapExportPath` drops it afterwards because the
+ * export engine converts it into `flipbook_textures.json`.
+ */
+export function bedrockTexturePath(canonical: string): string {
+  return mapBedrockTextureFolders(applyBedrockLegacyTextureNames(canonical));
+}
+
 function mapBedrockPath(canonical: string, _context: PathMapContext): MappedPath {
   if (/^assets\/[^/]+\/models\//.test(canonical) || /^assets\/[^/]+\/blockstates\//.test(canonical)) {
     return {
@@ -218,19 +260,19 @@ function mapBedrockPath(canonical: string, _context: PathMapContext): MappedPath
     // Java pack icon → Bedrock pack icon name.
     return { path: 'pack_icon.png', dropped: false };
   }
-  if (canonical.endsWith('.mcmeta')) {
-    return { path: canonical, dropped: true, reason: '动画元数据将转换为 flipbook_textures.json' };
+  // Rename the stem before dropping animation metadata: `legacyJavaAssetPath`
+  // keeps the `.png.mcmeta` suffix, so the rename must travel with the file.
+  const legacyPath = applyBedrockLegacyTextureNames(canonical);
+  if (legacyPath.endsWith('.mcmeta')) {
+    return { path: legacyPath, dropped: true, reason: '动画元数据将转换为 flipbook_textures.json' };
   }
-  const match = /^assets\/([^/]+)\/(.+)$/.exec(canonical);
-  if (!match) return { path: canonical, dropped: false };
+  const match = /^assets\/([^/]+)\/(.+)$/.exec(legacyPath);
+  if (!match) return { path: legacyPath, dropped: false };
   const [, namespace, rest] = match;
   const prefix = namespace === 'minecraft' ? '' : `${namespace}/`;
 
   if (rest.startsWith('textures/')) {
-    const texturePath = rest.slice('textures/'.length);
-    const [category, ...remainder] = texturePath.split('/');
-    const bedrockCategory = category === 'block' ? 'blocks' : category === 'item' ? 'items' : category;
-    return { path: `textures/${prefix}${[bedrockCategory, ...remainder].join('/')}`, dropped: false };
+    return { path: mapBedrockTextureFolders(legacyPath), dropped: false };
   }
   if (rest.startsWith('lang/')) {
     const langFile = rest.slice('lang/'.length).replace(/\.(json|lang)$/i, '.lang');

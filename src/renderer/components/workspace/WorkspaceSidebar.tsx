@@ -15,6 +15,7 @@ import type { RgbaImage } from '../../editors/texture/core/types';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { formatBytes } from '../../utils/image';
+import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
 import { ModelWorkspaceSidebar, isModelWorkspacePath } from './ModelWorkspaceSidebar';
 import { ReferenceSidebar } from './ReferenceSidebar';
 import './workspaceSidebar.css';
@@ -31,8 +32,10 @@ interface SidebarTabState {
  * switch the sidebar to the 属性 tab (where the animation properties live).
  */
 export const useWorkspaceSidebarStore = create<SidebarTabState>((set) => ({
-  tab: 'board',
+  // Restored across restarts; the 属性 tab is where drawing/compare settings live.
+  tab: readUiPref(UI_PREF_KEYS.workspaceSidebarTab, ['board', 'props'] as const, 'board'),
   setTab(tab) {
+    writeUiPref(UI_PREF_KEYS.workspaceSidebarTab, tab);
     set({ tab });
   },
 }));

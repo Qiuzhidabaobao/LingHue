@@ -1273,3 +1273,413 @@
   font-size: 11.5px;
   line-height: 1.5;
 }
+
+/* ===========================================================================
+   Round 2: model panel drop target + sidebar texture-slot deletion
+   =========================================================================== */
+
+/* The panel hosts an absolutely positioned drop highlight. */
+.lh-mmodel {
+  position: relative;
+}
+
+/* Model sidebar shares the panel's drop behaviour (drop on the 贴图 area). */
+.lh-mws.lh-mws-drop-host {
+  position: relative;
+}
+
+.lh-mmodel-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 2px dashed rgba(108, 192, 125, 0.8);
+  background: rgba(7, 19, 29, 0.55);
+  pointer-events: none;
+}
+
+.lh-mws.lh-mws-drop-host .lh-mmodel-drop-overlay {
+  background: rgba(7, 19, 29, 0.78);
+}
+
+.lh-mmodel-drop-overlay-text {
+  padding: 8px 16px;
+  border: 1px solid rgba(108, 192, 125, 0.55);
+  border-radius: 5px;
+  background: rgba(8, 22, 31, 0.94);
+  color: #b9e8c1;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+/* Short non-blocking hint in the bottom-left canvas corner. */
+.lh-mmodel-drop-tip {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  z-index: 2;
+  max-width: calc(100% - 180px);
+  padding: 3px 8px;
+  border: 1px solid rgba(36, 50, 57, 0.8);
+  border-radius: 4px;
+  background: rgba(8, 22, 31, 0.72);
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Per-slot delete button (T2): stays inside the 340px sidebar row. */
+.lh-mws-slot-del {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lh-mws-slot-del:hover:not(:disabled) {
+  border-color: rgba(226, 104, 108, 0.5);
+  background: rgba(226, 104, 108, 0.12);
+  color: #e39a9d;
+}
+
+.lh-mws-slot-del:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ===========================================================================
+   Round 3: element clipboard (per-row 复制 + 粘贴元素 button)
+   =========================================================================== */
+
+/* Compact copy affordance between the element name and the eye toggle; it must
+   never squeeze the name or the 26px eye button (340px sidebar). */
+.lh-mws-el-copy {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.lh-mws-el-row:hover .lh-mws-el-copy,
+.lh-mws-el-row.active .lh-mws-el-copy,
+.lh-mws-el-copy:focus-visible {
+  opacity: 1;
+}
+
+.lh-mws-el-copy:hover {
+  border-color: var(--lh-input-border, #3d494f);
+  background: rgba(123, 143, 140, 0.16);
+  color: #ffffff;
+}
+
+.lh-mws-el-copy svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* 「粘贴元素」 next to 「＋ 新增元素」. Pushed right so the plus button keeps its
+   position; disabled until the element clipboard holds an element. */
+.lh-mws-add-row .lh-mws-paste {
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--lh-input-border, #3d494f);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lh-mws-paste:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  color: #ffffff;
+}
+
+.lh-mws-paste:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ===========================================================================
+   Round 4: element groups (组行 + 缩进元素 + 内联重命名)
+   =========================================================================== */
+
+.lh-mws-grp-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Group header row: caret / name / member count / 复制组 / 加入组 / 删除组. */
+.lh-mws-grp-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 8px 0 8px;
+  border-left: 2px solid transparent;
+  color: var(--mws-dim, #bdc0c3);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lh-mws-grp-row:hover {
+  background: var(--lh-panel-2, #0b1a24);
+}
+
+.lh-mws-grp-row.active {
+  background: rgba(123, 143, 140, 0.18);
+  border-left-color: var(--mws-sage, #7b8f8c);
+}
+
+.lh-mws-grp-row.active .lh-mws-grp-name {
+  color: #ffffff;
+}
+
+.lh-mws-grp-caret {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #7d8987;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.lh-mws-grp-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.lh-mws-grp-caret:hover {
+  background: rgba(123, 143, 140, 0.16);
+  color: #ffffff;
+}
+
+.lh-mws-grp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  color: var(--mws-dim, #bdc0c3);
+}
+
+.lh-mws-grp-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(123, 143, 140, 0.12);
+  color: var(--mws-faint, #7b8186);
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Small group-row actions; dimmed until hover so the name keeps the width. */
+.lh-mws-grp-btn {
+  flex: 0 0 21px;
+  width: 21px;
+  height: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #7b8186;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.lh-mws-grp-btn svg {
+  display: block;
+  pointer-events: none;
+}
+
+.lh-mws-grp-add {
+  font-size: 14px;
+}
+
+.lh-mws-grp-row:hover .lh-mws-grp-btn,
+.lh-mws-grp-row.active .lh-mws-grp-btn,
+.lh-mws-grp-btn:focus-visible {
+  opacity: 1;
+}
+
+.lh-mws-grp-btn:hover:not(:disabled) {
+  border-color: var(--lh-input-border, #3d494f);
+  background: rgba(123, 143, 140, 0.16);
+  color: #ffffff;
+}
+
+.lh-mws-grp-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.lh-mws-grp-btn.is-danger:hover:not(:disabled) {
+  border-color: rgba(226, 104, 108, 0.5);
+  background: rgba(226, 104, 108, 0.12);
+  color: #e39a9d;
+}
+
+/* Indented member rows with a guide line; the extra 移出组 button must not
+   squeeze the name below ~120px (340px sidebar). */
+.lh-mws-el-row.is-grouped {
+  position: relative;
+  padding-left: 24px;
+}
+
+.lh-mws-el-row.is-grouped::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(61, 73, 79, 0.55);
+}
+
+.lh-mws-el-row.is-grouped .lh-mws-el-name {
+  max-width: 150px;
+}
+
+/* 「移出组」: same compact footprint as the copy button. */
+.lh-mws-el-ungroup {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.lh-mws-el-row:hover .lh-mws-el-ungroup,
+.lh-mws-el-row.active .lh-mws-el-ungroup,
+.lh-mws-el-ungroup:focus-visible {
+  opacity: 1;
+}
+
+.lh-mws-el-ungroup:hover {
+  border-color: var(--lh-input-border, #3d494f);
+  background: rgba(123, 143, 140, 0.16);
+  color: #ffffff;
+}
+
+/* 「未分组」 divider between the groups and the loose elements. */
+.lh-mws-el-section {
+  padding: 7px 14px 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.5px;
+  color: var(--mws-faint, #7b8186);
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.lh-mws-grp-empty {
+  padding: 2px 14px 5px 32px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #6b7473;
+}
+
+/* Inline rename (group name / element name). */
+.lh-mws-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--mws-sage, #7b8f8c);
+  border-radius: 3px;
+  background: var(--lh-app-bg, #07131d);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12.5px;
+  line-height: 20px;
+  outline: none;
+}
+
+.lh-mws-rename-input::placeholder {
+  color: #6b7473;
+}
+
+/* 「新建组」 next to 「＋ 新增元素」 (kept compact for the 340px sidebar). */
+.lh-mws-newgroup {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--lh-input-border, #3d494f);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lh-mws-newgroup:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  color: #ffffff;
+}
+
+.lh-mws-newgroup:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+

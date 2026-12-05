@@ -96,6 +96,22 @@ function adviceForIssue(issue: ValidationIssue): string {
       return '首版暂不导出声音 / 实体资源；如需保留请等待后续版本支持。';
     case 'export.auto-included':
       return '这些文件因哈希变化被自动补入；如需严格增量，可先创建快照再导出。';
+    case 'bedrock.vanilla-unavailable':
+      return '未取到 Mojang 官方原版索引，已退回内置命名表；联网后重新导出会自动更新索引。';
+    case 'bedrock.vanilla-index':
+      return '本次按 Mojang 官方原版资源包索引转换贴图路径与图集键。';
+    case 'bedrock.vanilla-updated':
+      return 'Mojang 原版内容有更新，新增的贴图键/路径已自动纳入本次转换。';
+    case 'bedrock.texture-remapped':
+      return '这些贴图已按原版真实路径修正（例如 granite → stone_granite），无需手工处理。';
+    case 'bedrock.texture-unmatched':
+      return '这些贴图在原版索引中没有对应项，通常是自定义贴图；只有行为包/自定义方块引用时才需要图集键。';
+    case 'flipbook.item-unsupported':
+      return '基岩版 flipbook 只作用于方块图集；物品动画不会播放，整张帧图会作为图标显示，请手工裁剪首帧。';
+    case 'flipbook.frames-out-of-range':
+      return '动画帧索引超出贴图实际帧数：检查 .mcmeta 的 frames 与 PNG 高度是否匹配。';
+    case 'flipbook.frame-size-unsupported':
+      return '基岩版要求动画帧纵向等高等宽堆叠；当前 PNG 布局无法精确对应，已尽量转换。';
     default:
       if (issue.severity === 'error') return '按提示修正该问题后重新校验；确认无影响时可强制导出。';
       if (issue.severity === 'warning') return '建议检查对应文件；确认不影响导出时可忽略。';
@@ -150,7 +166,9 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       ),
   );
   const [outputDir, setOutputDir] = useState(() => appInfo?.documentsPath ?? '');
-  const [mode, setMode] = useState<ExportMode>(settings?.exportMode ?? 'incremental');
+  // 导出默认走全量；增量作为不常用的小字入口（不读取项目里的旧默认值，
+  // 避免老项目打开导出框时仍停留在增量模式）。
+  const [mode, setMode] = useState<ExportMode>('full');
   const [validation, setValidation] = useState<ExportValidation | null>(null);
   const [results, setResults] = useState<ExportResult[]>([]);
   const [failures, setFailures] = useState<BatchExportResult['failures']>([]);
@@ -521,27 +539,24 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
           </div>
           <div className="lh-export-field">
             <span className="lh-export-label">导出内容</span>
-            <div className="lh-seg lh-export-seg" role="group" aria-label="导出内容">
-              <button
-                type="button"
-                className={mode === 'incremental' ? 'active' : ''}
-                aria-pressed={mode === 'incremental'}
-                onClick={() => setMode('incremental')}
-              >
-                增量
-              </button>
-              <button
-                type="button"
-                className={mode === 'full' ? 'active' : ''}
-                aria-pressed={mode === 'full'}
-                onClick={() => setMode('full')}
-              >
-                全量
-              </button>
+            <div className="lh-export-mode-row">
+              <span className="lh-export-mode-value">
+                {mode === 'full'
+                  ? '全量导出（默认）——包含项目内全部可导出文件'
+                  : '增量导出（仅已标记/哈希有变化的文件）'}
+              </span>
             </div>
-            <p className="lh-export-hint">
-              {mode === 'incremental' ? '只包含标记为已修改或哈希有变化的文件' : '包含项目内全部可导出文件'}
-            </p>
+            <button
+              type="button"
+              className="lh-export-mode-link"
+              aria-pressed={mode === 'incremental'}
+              aria-label={mode === 'full' ? '改为增量导出' : '恢复全量导出'}
+              onClick={() => setMode(mode === 'full' ? 'incremental' : 'full')}
+            >
+              {mode === 'full'
+                ? '改为增量导出（只导出已标记或哈希有变化的文件）'
+                : '恢复全量导出'}
+            </button>
           </div>
           <div className="lh-export-field is-wide">
             <span className="lh-export-label">变更说明</span>

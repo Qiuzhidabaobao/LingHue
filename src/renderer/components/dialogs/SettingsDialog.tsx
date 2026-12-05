@@ -21,16 +21,28 @@ import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useUpdateStore } from '../../store/updateStore';
+import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
+import { ShortcutsSettings } from '../../shortcuts/ShortcutsSettings';
 
-type Tab = 'general' | 'appearance' | 'updates' | 'logs' | 'about';
+type Tab = 'general' | 'appearance' | 'shortcuts' | 'updates' | 'logs' | 'about';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'general', label: '常规' },
   { id: 'appearance', label: '外观' },
+  { id: 'shortcuts', label: '快捷键' },
   { id: 'updates', label: '更新' },
   { id: 'logs', label: '日志' },
   { id: 'about', label: '关于' },
 ];
+
+const TAB_IDS = TABS.map((item) => item.id);
+
+/** Compares Windows paths case/separator-insensitively. */
+function isSamePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const normalize = (value: string): string => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return normalize(a) === normalize(b);
+}
 
 function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -61,13 +73,21 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
   const background = useUiStore((s) => s.background);
   const setBackground = useUiStore((s) => s.setBackground);
   const notify = useUiStore((s) => s.notify);
-  const [tab, setTab] = useState<Tab>('general');
+  const [tab, setTab] = useState<Tab>(() => readUiPref(UI_PREF_KEYS.settingsTab, TAB_IDS, 'general'));
   const [busy, setBusy] = useState(false);
   const [movingData, setMovingData] = useState(false);
 
+  const changeTab = (next: Tab): void => {
+    writeUiPref(UI_PREF_KEYS.settingsTab, next);
+    setTab(next);
+  };
+
   const moveDataDirectory = async (target: string | null): Promise<void> => {
-    const destination = target ?? appInfo?.defaultUserDataPath ?? '';
-    if (!destination) return;
+    const destination = target?.trim() || appInfo?.defaultUserDataPath || '';
+    if (!destination) {
+      notify('error', '无法确定目标数据目录', '请重新选择文件夹后重试');
+      return;
+    }
     const confirmed = window.confirm(
       `将软件数据迁移到：\n${destination}\n\n` +
         '最近的编辑队列、日志、版本数据与 Minecraft 缓存会复制到新位置；完成后软件会自动重启。\n' +
@@ -76,8 +96,33 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
     if (!confirmed) return;
     setMovingData(true);
     try {
-      await api.app.setDataDir(target);
-      notify('info', '正在迁移并重启软件…', destination);
+      // Persist any pending project UI state before the process restarts.
+      await useProjectStore.getState().flushUiState();
+      const result = await api.app.setDataDir(target?.trim() || null);
+      if (isSamePath(result.dataDir, appInfo?.userDataPath)) {
+        setMovingData(false);
+        notify('info', '数据位置未变化', result.dataDir);
+        return;
+      }
+      if (result.failed.length > 0) {
+        // Locked files: the main process kept the old location active, so the
+        // user can close the locking program and simply retry.
+        setMovingData(false);
+        const preview = result.failed.slice(0, 8).join('、');
+        const suffix = result.failed.length > 8 ? ` 等 ${result.failed.length} 项` : '';
+        notify(
+          'warning',
+          `数据未迁移：${result.failed.length} 项未能复制`,
+          `${preview}${suffix}\n文件可能被占用，数据位置仍保持原样。关闭占用程序后可再次迁移。`,
+        );
+        return;
+      }
+      notify(
+        'success',
+        '数据位置已更新，正在重启软件…',
+        `${result.dataDir}（已复制 ${result.copied.length} 项）`,
+      );
+      // The main process relaunches shortly; keep the buttons disabled meanwhile.
     } catch (err) {
       notify('error', '更改数据位置失败', errorMessage(err));
       setMovingData(false);
@@ -109,7 +154,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
           <button
             key={item.id}
             className={`lh-tab ${tab === item.id ? 'active' : ''}`}
-            onClick={() => setTab(item.id)}
+            onClick={() => changeTab(item.id)}
           >
             {item.label}
           </button>
@@ -182,6 +227,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
               默认位置：{appInfo?.defaultUserDataPath ?? '—'}
             </span>
           </div>
+          <div className="lh-hint">
+            迁移完成后软件会自动重启并使用新位置；若有文件被占用导致复制失败，会列出未复制的项目并保持原位置不变，可关闭占用程序后再次迁移。
+          </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
             项目设置
@@ -212,6 +260,8 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
           setBackground={setBackground}
         />
       )}
+
+      {tab === 'shortcuts' && <ShortcutsSettings />}
 
       {tab === 'updates' && <UpdateSection appVersion={appInfo?.appVersion ?? '—'} />}
 

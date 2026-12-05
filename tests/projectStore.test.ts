@@ -339,3 +339,9 @@ describe('ProjectStore — 目录即材质包（M1）', () => {
     expect((mcmeta.pack as unknown as { supported_formats?: unknown }).supported_formats).toBeTruthy();
   });
 });
+
+describe('ProjectStore — 导出默认值', () => {
+  it('新项目默认全量导出', () => {
+    expect(defaultProjectConfig('默认全量').settings.exportMode).toBe('full');
+  });
+});

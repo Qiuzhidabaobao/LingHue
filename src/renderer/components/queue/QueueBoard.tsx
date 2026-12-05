@@ -3,10 +3,13 @@ import type { ProgressState, ReferenceSourceKind } from '@shared/types';
 import {
   buildDrawQueueBoardItems,
   computeQueueProgress,
+  countDrawQueueBoardItems,
+  displayQueueState,
   filterDrawQueueBoardItems,
   isQueueItemInFolder,
   listCompareFolders,
   normalizeCompareFolder,
+  type DrawQueueStateFilter,
 } from '@shared/drawQueue';
 import { api, errorMessage } from '../../api';
 import { displayTexturePath, normalizeDirectoryPrefix, type QueueScope } from '../../queue/buildQueue';
@@ -14,6 +17,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { flushDrawQueue, useQueueStore } from '../../store/queueStore';
 import { useUiStore } from '../../store/uiStore';
 import { openEditorForPath } from '../../utils/openFile';
+import { matchesShortcut } from '../../shortcuts';
 import { CustomScopeDialog } from './CustomScopeDialog';
 import { ProgressTable, displayBoardPath } from './ProgressTable';
 import './QueueBoard.css';
@@ -46,8 +50,6 @@ const SOURCE_LABEL: Record<ReferenceSourceKind, string> = {
 
 /** Rendering cap for the queue list (vanilla packs can contain thousands). */
 const QUEUE_LIST_LIMIT = 400;
-
-type StateFilter = 'all' | ProgressState;
 
 function formatImportedAt(value: string | null | undefined): string {
   if (!value) return '—';
@@ -100,7 +102,7 @@ export function QueueBoard(): React.ReactElement {
   const setVisibleInTree = useQueueStore((s) => s.setVisibleInTree);
   const syncIndexToActive = useQueueStore((s) => s.syncIndexToActive);
 
-  const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [stateFilter, setStateFilter] = useState<DrawQueueStateFilter>('all');
   const [query, setQuery] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
   const [importBusy, setImportBusy] = useState<{ kind: ReferenceSourceKind; startedAt: number } | null>(null);
@@ -122,11 +124,10 @@ export function QueueBoard(): React.ReactElement {
     [queue, projectFiles, referenceFiles, progress],
   );
   const boardByPath = useMemo(() => new Map(boardItems.map((item) => [item.path, item])), [boardItems]);
-  const counts = useMemo(() => {
-    const result: Record<ProgressState, number> = { todo: 0, modified: 0, vanilla: 0 };
-    for (const item of boardItems) result[item.state] += 1;
-    return result;
-  }, [boardItems]);
+  const counts = useMemo(() => countDrawQueueBoardItems(boardItems), [boardItems]);
+  // "全部" is what the board can still act on: done rows are excluded so the
+  // chip and the `all` filter always describe the same list.
+  const activeCount = boardItems.length - counts.done;
   const summary = useMemo(
     () => computeQueueProgress(queue, projectFiles, progress),
     [queue, projectFiles, progress],
@@ -135,6 +136,13 @@ export function QueueBoard(): React.ReactElement {
     () => filterDrawQueueBoardItems(boardItems, stateFilter, query),
     [boardItems, stateFilter, query],
   );
+  // Batch marking must not pretend to move automatically completed rows back
+  // to "未开始": they stay done because the project already has the file.
+  const batchTargets = useMemo(
+    () => filteredItems.filter((item) => displayQueueState(item) !== 'done'),
+    [filteredItems],
+  );
+  const skippedDoneCount = filteredItems.length - batchTargets.length;
   const folderOptions = useMemo(
     () => listCompareFolders(referenceFiles.length > 0 ? referenceFiles : projectFiles),
     [referenceFiles, projectFiles],
@@ -277,17 +285,33 @@ export function QueueBoard(): React.ReactElement {
   };
 
   const handleBatch = async (state: ProgressState): Promise<void> => {
-    if (filteredItems.length === 0) {
-      notify('warning', '当前筛选没有队列项目');
+    if (batchTargets.length === 0) {
+      notify(
+        'warning',
+        '当前筛选没有可批量标记的项目',
+        skippedDoneCount > 0
+          ? '「已完成」的项目内已有文件，标记为未开始后仍会显示为已完成。'
+          : undefined,
+      );
       return;
     }
     const label = STATE_LABEL[state];
-    if (!window.confirm(`将当前筛选的 ${filteredItems.length} 项全部标记为「${label}」？`)) return;
+    const skippedText =
+      skippedDoneCount > 0 ? `\n已跳过 ${skippedDoneCount} 项「已完成」（项目内已有文件，无法改回未开始）。` : '';
+    if (
+      !window.confirm(`将当前筛选的 ${batchTargets.length} 项全部标记为「${label}」？${skippedText}`)
+    ) {
+      return;
+    }
     setActionBusy(`batch:${state}`);
     try {
-      await api.project.setProgressBulk(filteredItems.map((item) => ({ path: item.path, state })));
+      await api.project.setProgressBulk(batchTargets.map((item) => ({ path: item.path, state })));
       await useProjectStore.getState().refresh();
-      notify('success', `已标记 ${filteredItems.length} 项`, label);
+      notify(
+        'success',
+        `已标记 ${batchTargets.length} 项`,
+        `${label}${skippedDoneCount > 0 ? ` · 跳过 ${skippedDoneCount} 项已完成` : ''}`,
+      );
     } catch (err) {
       notify('error', '批量标记失败', errorMessage(err));
     } finally {
@@ -372,15 +396,17 @@ export function QueueBoard(): React.ReactElement {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     const target = event.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (target?.isContentEditable) return;
     if (queue.length === 0) return;
-    if (event.key === 'ArrowLeft') {
+    // Bindings are resolved from the shared registry, so rebinding queue
+    // navigation in Settings → 快捷键 applies here and in the texture editor.
+    if (matchesShortcut(event, 'queue.prev')) {
       event.preventDefault();
       handlePrev();
-    } else if (event.key === 'ArrowRight') {
+    } else if (matchesShortcut(event, 'queue.next')) {
       event.preventDefault();
       handleNext();
-    } else if (event.key.toLowerCase() === 's') {
+    } else if (matchesShortcut(event, 'queue.skip')) {
       event.preventDefault();
       handleSkip();
     }
@@ -669,43 +695,86 @@ export function QueueBoard(): React.ReactElement {
                 <div className="lh-progress-fill" style={{ width: `${summary.percent}%` }} />
               </div>
               <div className="lh-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                <div className="lh-chip-row">
-                  <span className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`} onClick={() => setStateFilter('all')}>
-                    全部 {queue.length}
-                  </span>
-                  <span className={`lh-chip ${stateFilter === 'todo' ? 'active' : ''}`} onClick={() => setStateFilter('todo')}>
+                <div className="lh-chip-row" role="group" aria-label="按状态筛选队列">
+                  <button
+                    type="button"
+                    className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'all'}
+                    onClick={() => setStateFilter('all')}
+                    title="显示未开始 / 已修改 / 沿用原版，不含自动完成的「已完成」项"
+                  >
+                    全部 {activeCount}
+                  </button>
+                  <button
+                    type="button"
+                    className={`lh-chip ${stateFilter === 'todo' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'todo'}
+                    onClick={() => setStateFilter('todo')}
+                    title="仅显示既未标记、项目中也不存在的项"
+                  >
                     未开始 {counts.todo}
-                  </span>
-                  <span
+                  </button>
+                  <button
+                    type="button"
+                    className={`lh-chip ${stateFilter === 'done' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'done'}
+                    onClick={() => setStateFilter('done')}
+                    title="显示项目中已有该文件的项（自动完成，未标记）"
+                  >
+                    已完成 {counts.done}
+                  </button>
+                  <button
+                    type="button"
                     className={`lh-chip ${stateFilter === 'modified' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'modified'}
                     onClick={() => setStateFilter('modified')}
+                    title="显示已标记为已修改的项"
                   >
                     已修改 {counts.modified}
-                  </span>
-                  <span
+                  </button>
+                  <button
+                    type="button"
                     className={`lh-chip ${stateFilter === 'vanilla' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'vanilla'}
                     onClick={() => setStateFilter('vanilla')}
+                    title="显示已标记为沿用原版的项"
                   >
                     沿用原版 {counts.vanilla}
-                  </span>
+                  </button>
                 </div>
                 <div className="lh-toolbar-spacer" />
                 <button
                   className="lh-btn sm ghost"
-                  disabled={filteredItems.length === 0 || Boolean(actionBusy)}
+                  disabled={batchTargets.length === 0 || Boolean(actionBusy)}
                   onClick={() => void handleBatch('todo')}
-                  title={`把当前筛选的 ${filteredItems.length} 项标记为未开始`}
+                  title={
+                    batchTargets.length === 0
+                      ? '当前筛选没有可批量标记的项目'
+                      : `把当前筛选的 ${batchTargets.length} 项标记为未开始${
+                          skippedDoneCount > 0 ? `（跳过 ${skippedDoneCount} 项已完成）` : ''
+                        }`
+                  }
                 >
                   全部标记未开始
                 </button>
                 <button
                   className="lh-btn sm ghost"
-                  disabled={filteredItems.length === 0 || Boolean(actionBusy)}
+                  disabled={batchTargets.length === 0 || Boolean(actionBusy)}
                   onClick={() => void handleBatch('vanilla')}
-                  title={`把当前筛选的 ${filteredItems.length} 项标记为沿用原版`}
+                  title={
+                    batchTargets.length === 0
+                      ? '当前筛选没有可批量标记的项目'
+                      : `把当前筛选的 ${batchTargets.length} 项标记为沿用原版${
+                          skippedDoneCount > 0 ? `（跳过 ${skippedDoneCount} 项已完成）` : ''
+                        }`
+                  }
                 >
                   全部标记沿用原版
                 </button>
+              </div>
+              <div className="lh-hint">
+                计数：未开始 + 已完成 + 已修改 + 沿用原版 = 队列总数；「全部」不含「已完成」。进度摘要仍按
+                completed / total 计算，已修改、沿用原版与项目内已有文件都算完成。
               </div>
               <ProgressTable
                 items={filteredItems}

@@ -3,9 +3,20 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { registerIpc, closeStoreOnQuit, initServices, refreshVersionDataInBackground, runStartupUpdateCheck } from './ipc';
 import { createMainWindow } from './window';
+import { applyConfiguredDataDir } from './services/dataDir';
+import { flushWindowState } from './services/windowState';
 import { IPC } from '@shared/ipcChannels';
 import { APP_VERSION } from '@shared/appVersion';
 import type { AppEvent } from '@shared/types';
+
+/**
+ * Apply the persisted data-directory pointer before anything else: the single
+ * instance lock, `app.whenReady()` and every service read `app.getPath('userData')`.
+ * `dataDir.ts` captured the *default* userData path while it was imported above,
+ * so calling this here (after imports, before the lock) is the last safe point.
+ */
+const activeDataDir = applyConfiguredDataDir();
+console.log('[main] 使用数据目录', activeDataDir);
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -44,16 +55,20 @@ function sendMenu(command: Extract<AppEvent, { type: 'menu' }>['command']): void
 }
 
 function buildMenu(): void {
+  // Customisable shortcuts are handled entirely by the renderer registry
+  // (src/renderer/shortcuts/actions.ts). Registering native accelerators here
+  // would keep the baked-in key working after the user rebinds it and could
+  // double-fire the action. The menu items themselves remain clickable.
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: '文件',
       submenu: [
-        { label: '新建材质包项目…', accelerator: 'CmdOrCtrl+N', click: () => sendMenu('new-project') },
-        { label: '打开材质包文件夹…', accelerator: 'CmdOrCtrl+O', click: () => sendMenu('open-project') },
-        { label: '导入材质包（zip / jar）…', accelerator: 'CmdOrCtrl+I', click: () => sendMenu('import-pack') },
+        { label: '新建材质包项目…', click: () => sendMenu('new-project') },
+        { label: '打开材质包文件夹…', click: () => sendMenu('open-project') },
+        { label: '导入材质包（zip / jar）…', click: () => sendMenu('import-pack') },
         { type: 'separator' },
-        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => sendMenu('save') },
-        { label: '另存为…', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendMenu('save-as') },
+        { label: '保存', click: () => sendMenu('save') },
+        { label: '另存为…', click: () => sendMenu('save-as') },
         { type: 'separator' },
         { label: '关闭项目', click: () => sendMenu('close-project') },
         { type: 'separator' },
@@ -74,9 +89,9 @@ function buildMenu(): void {
     {
       label: '项目',
       submenu: [
-        { label: '打快照…', accelerator: 'CmdOrCtrl+Shift+K', click: () => sendMenu('snapshot') },
-        { label: '热测试（链接到 resourcepacks）…', accelerator: 'CmdOrCtrl+H', click: () => sendMenu('hot-reload') },
-        { label: '导出材质包…', accelerator: 'CmdOrCtrl+E', click: () => sendMenu('export') },
+        { label: '打快照…', click: () => sendMenu('snapshot') },
+        { label: '热测试（链接到 resourcepacks）…', click: () => sendMenu('hot-reload') },
+        { label: '导出材质包…', click: () => sendMenu('export') },
       ],
     },
     {
@@ -600,6 +615,8 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    // Persist the latest window geometry even when the close event is skipped.
+    flushWindowState();
     void closeStoreOnQuit();
   });
 }

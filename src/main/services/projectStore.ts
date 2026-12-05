@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { strFromU8 } from 'fflate';
 import type {
   FileEntry,
+  ModelElementGroup,
   ProjectConfig,
   ProjectEditorView,
   ProjectOverlayInfo,
@@ -117,18 +118,65 @@ export function defaultProjectConfig(name: string): ProjectConfig {
     settings: {
       autoSnapshotBeforeExport: true,
       autosaveIntervalSeconds: DEFAULT_AUTOSAVE_SECONDS,
-      exportMode: 'incremental',
+      exportMode: 'full',
       exportTargets: [
         { edition: 'java', version: '1.21.4' },
         { edition: 'bedrock', version: '1.21.0' },
       ],
       grid: true,
+      brushSize: 1,
+      compareEnabled: false,
       compareMode: 'side-by-side',
+      compareScale: 1,
+      compareByPath: {},
       palette: [],
       recentColors: [],
+      modelGroups: {},
     },
     progress: {},
   };
+}
+
+/**
+ * Tolerant `settings.modelGroups` normalization.
+ *
+ * Groups are editor metadata written by the model sidebar: a malformed or
+ * hand-edited `project.json` must never stop the project from opening. Invalid
+ * entries are dropped, member indices are restricted to non-negative integers
+ * and de-duplicated (an element belongs to at most one group), and the fold
+ * flag is reduced to a boolean.
+ */
+function normalizeModelGroups(raw: unknown): Record<string, ModelElementGroup[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, ModelElementGroup[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || !Array.isArray(value)) continue;
+    const groups: ModelElementGroup[] = [];
+    const ids = new Set<string>();
+    const claimed = new Set<number>();
+    for (const item of value) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const candidate = item as Partial<ModelElementGroup>;
+      if (typeof candidate.id !== 'string' || !candidate.id.trim()) continue;
+      if (typeof candidate.name !== 'string') continue;
+      const id = candidate.id.trim();
+      if (ids.has(id)) continue;
+      const name = candidate.name.trim() || `组 ${groups.length + 1}`;
+      const elements: number[] = [];
+      for (const index of Array.isArray(candidate.elements) ? candidate.elements : []) {
+        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) continue;
+        if (claimed.has(index) || elements.includes(index)) continue;
+        elements.push(index);
+      }
+      for (const index of elements) claimed.add(index);
+      ids.add(id);
+      const group: ModelElementGroup = { id, name, elements };
+      if (candidate.collapsed === true) group.collapsed = true;
+      groups.push(group);
+    }
+    if (groups.length > 0) result[key] = groups;
+  }
+  return result;
 }
 
 export interface ProjectStoreOptions {
@@ -867,6 +915,35 @@ export class ProjectStore {
 export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
   const defaults = defaultProjectConfig(raw.name ?? '未命名项目');
   const drawQueue = normalizeDrawQueue(raw.drawQueue);
+  const mergedSettings = { ...defaults.settings, ...(raw.settings ?? {}) };
+  const rawBrushSize = Number(mergedSettings.brushSize);
+  const brushSize = Number.isFinite(rawBrushSize)
+    ? Math.max(1, Math.min(64, Math.round(rawBrushSize)))
+    : 1;
+  const rawCompareScale = Number(mergedSettings.compareScale);
+  const compareScale = Number.isFinite(rawCompareScale)
+    ? Math.max(0.25, Math.min(4, Math.round(rawCompareScale * 100) / 100))
+    : 1;
+  const compareMode =
+    mergedSettings.compareMode === 'overlay' || mergedSettings.compareMode === 'blink'
+      ? mergedSettings.compareMode
+      : 'side-by-side';
+  const compareByPath =
+    mergedSettings.compareByPath &&
+    typeof mergedSettings.compareByPath === 'object' &&
+    !Array.isArray(mergedSettings.compareByPath)
+      ? mergedSettings.compareByPath
+      : {};
+  const settings: ProjectConfig['settings'] = {
+    ...mergedSettings,
+    brushSize,
+    compareEnabled: mergedSettings.compareEnabled === true,
+    compareMode,
+    compareScale,
+    compareByPath,
+    // Editor metadata added in 0.5.0.4: old projects simply get an empty map.
+    modelGroups: normalizeModelGroups(mergedSettings.modelGroups),
+  };
   return {
     ...defaults,
     ...raw,
@@ -875,7 +952,7 @@ export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
     uiState: normalizeProjectUiState(raw.uiState),
     java: { ...defaults.java, ...(raw.java ?? {}) },
     bedrock: { ...defaults.bedrock, ...(raw.bedrock ?? {}) },
-    settings: { ...defaults.settings, ...(raw.settings ?? {}) },
+    settings,
     progress: raw.progress ?? {},
     drawQueue,
     createdAt: raw.createdAt ?? defaults.createdAt,

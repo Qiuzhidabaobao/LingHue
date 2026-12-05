@@ -77,6 +77,39 @@ export interface DrawQueue {
   source: DrawQueueSource;
 }
 
+/** Per-texture overrides for the vanilla comparison view (§4.5). */
+export interface TextureCompareSettings {
+  enabled?: boolean;
+  mode?: 'side-by-side' | 'overlay' | 'blink';
+  /** Side-by-side reference scale (0.25..4); 1 = same size as the texture. */
+  scale?: number;
+  /** Overlay opacity (0.05..1). */
+  opacity?: number;
+  /** Blink interval in milliseconds (80..2000). */
+  blinkMs?: number;
+}
+
+/**
+ * Editor-only grouping of one model's elements (打组).
+ *
+ * Groups are *editor metadata*: they are persisted in `.linghue/project.json`
+ * (`ProjectSettings.modelGroups`) and never written into the model JSON or the
+ * exported resource pack. Members are stored as indices into
+ * `JavaModel.elements`; the model editor cannot delete or reorder elements, so
+ * appending a new element never invalidates existing indices. Stale indices
+ * (`>= elements.length`) are filtered when the groups are read.
+ */
+export interface ModelElementGroup {
+  /** Stable group id (unique inside one model's group list). */
+  id: string;
+  /** User-visible group name; unique per model (duplicates get a numeric suffix). */
+  name: string;
+  /** Member element indices, in list order. */
+  elements: number[];
+  /** Fold state of the element list; absent/false = expanded. */
+  collapsed?: boolean;
+}
+
 export interface ProjectSettings {
   autoSnapshotBeforeExport: boolean;
   autosaveIntervalSeconds: number;
@@ -86,10 +119,24 @@ export interface ProjectSettings {
   exportTargets: ExportTarget[];
   /** Canvas grid overlay. */
   grid: boolean;
+  /** Square brush edge length in pixels (1..64). */
+  brushSize: number;
+  /** Whether the vanilla comparison view is enabled by default. */
+  compareEnabled: boolean;
   /** Reference comparison presentation (§4.5). */
   compareMode: 'side-by-side' | 'overlay' | 'blink';
+  /** Side-by-side reference scale (0.25..4). */
+  compareScale: number;
+  /** Per-texture comparison overrides keyed by project-relative path. */
+  compareByPath: Record<string, TextureCompareSettings>;
   palette: string[];
   recentColors: string[];
+  /**
+   * Element groups per model file, keyed by the project-relative model path
+   * (`assets/<ns>/models/block/foo.json`). Editor metadata only: kept out of the
+   * model JSON and the exported pack. Absent in projects created before 0.5.0.4.
+   */
+  modelGroups?: Record<string, ModelElementGroup[]>;
 }
 
 /** Editor tab id persisted with the project's last session. */
@@ -471,6 +518,8 @@ export interface DataDirChangeResult {
   defaultDataDir: string;
   copied: string[];
   failed: string[];
+  /** False when locked files stopped the switch; the old location stays active. */
+  applied: boolean;
 }
 
 /** Outcome of the About-page “join QQ group” action. */

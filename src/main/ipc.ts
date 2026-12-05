@@ -28,6 +28,8 @@ import { ProjectStore } from './services/projectStore';
 import * as snapshots from './services/snapshotService';
 import * as reference from './services/referenceService';
 import * as exportEngine from './services/exportEngine';
+import type { ExportContext } from './services/exportEngine';
+import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
 import { VersionService } from './services/versionService';
@@ -35,9 +37,26 @@ import { HomeService } from './services/homeService';
 import { LogService } from './services/logService';
 import { UpdateService } from './services/updateService';
 import { ensureOfficialClientJar } from './services/minecraftService';
-import { DEFAULT_USER_DATA_DIR, changeDataDirectory } from './services/dataDir';
+import { DEFAULT_USER_DATA_DIR, changeDataDirectory, consumeDataDirWarning, isSameDataPath } from './services/dataDir';
+import { flushWindowState } from './services/windowState';
 import { pathExists } from './utils/fsx';
 import { packThumbnail } from './utils/thumbnail';
+
+/**
+ * Flushes window geometry and relaunches with the exact same command line.
+ * The delay lets the renderer receive the IPC result / warning toast first.
+ */
+function scheduleRelaunch(delayMs: number): void {
+  setTimeout(() => {
+    try {
+      flushWindowState();
+    } catch (err) {
+      console.warn('[app] 重启前保存窗口状态失败', err);
+    }
+    app.relaunch({ args: process.argv.slice(1) });
+    app.exit(0);
+  }, delayMs);
+}
 
 /** Default `resourcepacks` folder of the vanilla launcher, if present. */
 function detectResourcePacksDir(): string | null {
@@ -132,11 +151,47 @@ export function getUpdateService(): UpdateService {
   return updateService;
 }
 
+/**
+ * 导出基岩版包前，读取/刷新 Mojang 官方原版索引。
+ *
+ * 索引只包含“键 → 路径”的映射 JSON，不缓存任何原版 PNG；失败时静默回退到
+ * 内置命名表，导出本身不会因为网络问题失败。
+ */
+async function getBedrockExportContext(targets: ExportTarget[]): Promise<ExportContext> {
+  if (!targets.some((target) => target.edition === 'bedrock')) return {};
+  const allowNetwork = process.env.LINGHUE_SMOKE !== '1';
+  const bedrockVersions = targets
+    .filter((target) => target.edition === 'bedrock')
+    .map((target) => target.version)
+    .sort(compareBedrockVersions);
+  const result = await loadBedrockVanillaIndex({
+    cacheDir: path.join(app.getPath('userData'), 'bedrock-vanilla'),
+    fetchImpl: allowNetwork ? (input, init) => net.fetch(input, init) : undefined,
+    allowNetwork,
+    minVersion: bedrockVersions[bedrockVersions.length - 1],
+  });
+  return {
+    bedrockVanilla: {
+      index: result.index,
+      source: result.source,
+      updated: result.updated,
+      previousVersion: result.previousVersion,
+      diff: result.diff,
+      error: result.error,
+    },
+  };
+}
+
 export async function initServices(): Promise<void> {
   const userDataDir = app.getPath('userData');
   logService = new LogService(userDataDir);
   await logService.init();
   logService.info('app', `LingHue ${APP_VERSION} 启动`, `Electron ${process.versions.electron} · ${process.platform}`);
+  const dataDirWarning = consumeDataDirWarning();
+  if (dataDirWarning) {
+    logService.warn('dataDir', '数据目录引导失败，已回退', dataDirWarning);
+  }
+  logService.info('dataDir', `当前数据目录：${userDataDir}`);
   versionService = new VersionService(userDataDir);
   await versionService.load();
   homeService = new HomeService(userDataDir);
@@ -384,7 +439,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       platform: process.platform,
       userDataPath: app.getPath('userData'),
       defaultUserDataPath: DEFAULT_USER_DATA_DIR,
-      customDataDir: path.resolve(app.getPath('userData')) !== path.resolve(DEFAULT_USER_DATA_DIR),
+      customDataDir: !isSameDataPath(app.getPath('userData'), DEFAULT_USER_DATA_DIR),
       appName: '灵织绘梦 · 材质工坊',
       documentsPath: app.getPath('documents'),
       minecraftResourcePacksDir: detectResourcePacksDir(),
@@ -400,12 +455,32 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.appSetDataDir,
     wrap(async (target: string | null) => {
+      // Persist the latest window geometry first so the migration copies it.
+      flushWindowState();
       const result = await changeDataDirectory(target);
+      const unchanged = isSameDataPath(result.dataDir, app.getPath('userData'));
+      const log = getLogService();
+      if (unchanged) {
+        log.info('dataDir', '数据位置未变化，无需重启', result.dataDir);
+        return result;
+      }
+      log.info(
+        'dataDir',
+        `数据位置已切换：${result.dataDir}`,
+        `复制 ${result.copied.length} 项${result.failed.length > 0 ? `；失败 ${result.failed.length} 项：${result.failed.join('、')}` : ''}`,
+      );
+      if (!result.applied) {
+        // Locked files must never silently switch the app to a half-migrated
+        // folder: the old location stays active and the renderer lists what failed.
+        log.warn(
+          'dataDir',
+          '部分数据未能复制（文件可能被占用），数据位置未切换',
+          result.failed.join('、'),
+        );
+        return result;
+      }
       // Give IPC a moment to deliver the result before the relaunch cuts it off.
-      setTimeout(() => {
-        app.relaunch();
-        app.exit(0);
-      }, 900);
+      scheduleRelaunch(900);
       return result;
     }),
   );
@@ -796,7 +871,13 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.exportValidate,
     wrap(async (targets: ExportTarget[], mode: ExportMode) =>
-      exportEngine.validateExport(requireStore(), targets, mode, getVersionService().data),
+      exportEngine.validateExport(
+        requireStore(),
+        targets,
+        mode,
+        getVersionService().data,
+        await getBedrockExportContext(targets),
+      ),
     ),
   );
 
@@ -829,7 +910,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
           total: progress.total,
           message: progress.message,
         });
-      });
+      }, await getBedrockExportContext([request.target]));
       getLogService().info(
         'export',
         `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
@@ -868,6 +949,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
             message: progress.message,
           });
         },
+        await getBedrockExportContext(request.targets),
       );
       log.info(
         'export',

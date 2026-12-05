@@ -64,6 +64,31 @@ export function roundUv(value: number): number {
 }
 
 /**
+ * Moves a (possibly mirrored) UV quad by `dx` / `dy` without resizing it.
+ *
+ * The translation is clamped so the normalised rect stays inside `[0, size]`
+ * (16 for the standard face space). Vertex order is preserved, so a reversed
+ * quad stays reversed. No pixel snapping is applied — the caller owns that.
+ */
+export function translateUv(uv: Vec4, dx: number, dy: number, size = 16): Vec4 {
+  const limit = Number.isFinite(size) && size > 0 ? size : 16;
+  const rect = normalizeUv(uv);
+
+  const clampOffset = (delta: number, start: number, extent: number): number => {
+    if (!Number.isFinite(delta)) return 0;
+    const min = -start;
+    const max = limit - start - extent;
+    // A rect larger than the available space cannot be kept inside; leave it be.
+    if (max < min) return 0;
+    return Math.min(max, Math.max(min, delta));
+  };
+
+  const offsetX = clampOffset(dx, rect.x, rect.width);
+  const offsetY = clampOffset(dy, rect.y, rect.height);
+  return [uv[0] + offsetX, uv[1] + offsetY, uv[2] + offsetX, uv[3] + offsetY];
+}
+
+/**
  * Converts a pixel rect (relative to the frame) into a `[u1, v1, u2, v2]` UV
  * quad. The result is pixel-aligned, clamped to 0–16 and never mirrored.
  */

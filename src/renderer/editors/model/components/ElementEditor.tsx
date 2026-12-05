@@ -3,6 +3,10 @@
 import {
   FACE_LABELS,
   FACE_NAMES,
+  MODEL_BODY_MAX,
+  MODEL_BODY_MIN,
+  MODEL_COORD_MAX,
+  MODEL_COORD_MIN,
   defaultFaceUv,
   type ModelFace,
   type Vec4,
@@ -32,7 +36,9 @@ export function ElementEditor(): React.ReactElement {
   const preview = dragPreview && dragPreview.index === selectedIndex ? dragPreview : null;
   const from = preview?.from ?? element.from;
   const to = preview?.to ?? element.to;
-  const outOfBounds = [...from, ...to].some((value) => value < 0 || value > 16);
+  const outOfBounds = [...from, ...to].some(
+    (value) => value < MODEL_COORD_MIN || value > MODEL_COORD_MAX,
+  );
   const face = element.faces[selectedFace];
   const slots = Object.keys(model.textures ?? {});
   const faceTextureOptions = [...slots.map((slot) => `#${slot}`), ...textureNames];
@@ -115,7 +121,10 @@ export function ElementEditor(): React.ReactElement {
   };
 
   return (
-    <Section title={`element #${selectedIndex + 1} 编辑`} hint="坐标单位为 1/16 方块（0–16）；超出 0–16 会告警但仍允许保存。">
+    <Section
+      title={`element #${selectedIndex + 1} 编辑`}
+      hint={`坐标单位为 1/16 方块；允许 ${MODEL_COORD_MIN}–${MODEL_COORD_MAX}（3×3 方块范围，中心 ${MODEL_BODY_MIN}–${MODEL_BODY_MAX} 为方块本体）。超出会告警但仍允许保存。`}
+    >
       <div className="lh-mrow lh-mrow-between">
         <span className="lh-hint">整体平移可用「拖拽 Gizmo」标签页；下表数值与拖拽双向同步。</span>
         <button
@@ -137,11 +146,11 @@ export function ElementEditor(): React.ReactElement {
           label="from"
           value={from}
           onChange={(value) => patchElement((target) => (target.from = value), 'from')}
-          min={-16}
-          max={32}
+          min={MODEL_COORD_MIN}
+          max={MODEL_COORD_MAX}
           slider
-          sliderMin={0}
-          sliderMax={16}
+          sliderMin={MODEL_COORD_MIN}
+          sliderMax={MODEL_COORD_MAX}
           warn={outOfBounds}
           disabled={dragging}
         />
@@ -149,16 +158,20 @@ export function ElementEditor(): React.ReactElement {
           label="to"
           value={to}
           onChange={(value) => patchElement((target) => (target.to = value), 'to')}
-          min={-16}
-          max={32}
+          min={MODEL_COORD_MIN}
+          max={MODEL_COORD_MAX}
           slider
-          sliderMin={0}
-          sliderMax={16}
+          sliderMin={MODEL_COORD_MIN}
+          sliderMax={MODEL_COORD_MAX}
           warn={outOfBounds}
           disabled={dragging}
         />
       </div>
-      {outOfBounds && <div className="lh-inline-warn">element 超出 0–16 方块空间，游戏内可能被裁切。</div>}
+      {outOfBounds && (
+        <div className="lh-inline-warn">
+          element 超出 {MODEL_COORD_MIN}–{MODEL_COORD_MAX}（3×3 方块范围，中心 {MODEL_BODY_MIN}–{MODEL_BODY_MAX} 为方块本体），游戏内可能被裁切。
+        </div>
+      )}
 
       <div className="lh-mrow">
         <TriStateSelect
@@ -185,8 +198,8 @@ export function ElementEditor(): React.ReactElement {
             onChange={(value) => patchElement((target) => {
               if (target.rotation) target.rotation.origin = value;
             }, 'rotation-origin')}
-            min={0}
-            max={16}
+            min={MODEL_COORD_MIN}
+            max={MODEL_COORD_MAX}
           />
           <div className="lh-mrow">
             <label className="lh-mfield">

@@ -6,6 +6,8 @@ import {
   buildDrawQueue,
   buildDrawQueueBoardItems,
   computeQueueProgress,
+  countDrawQueueBoardItems,
+  displayQueueState,
   filterDrawQueueBoardItems,
   isQueueItemCompleted,
   isQueueItemInFolder,
@@ -231,5 +233,86 @@ describe('queue progress', () => {
     ]);
     expect(filterDrawQueueBoardItems(rows, 'modified').map((row) => row.path)).toEqual([BLOCK_B]);
     expect(filterDrawQueueBoardItems(rows, 'all', 'item').map((row) => row.path)).toEqual([ITEM_D]);
+  });
+});
+
+describe('board display states', () => {
+  // One row per display class:
+  // - BLOCK_A: unmarked but already in the project → done
+  // - BLOCK_B: marked modified
+  // - BLOCK_C: marked vanilla
+  // - ITEM_D: unmarked and missing from the project → todo
+  const progress: Record<string, { state: ProgressState }> = {
+    [BLOCK_B]: { state: 'modified' },
+    [BLOCK_C]: { state: 'vanilla' },
+  };
+  const project = [file(BLOCK_A)];
+  const reference = [file(BLOCK_B), file(BLOCK_C), file(ITEM_D)];
+  const rows = buildDrawQueueBoardItems(
+    [BLOCK_A, BLOCK_B, BLOCK_C, ITEM_D],
+    project,
+    reference,
+    progress,
+  );
+
+  it('classifies each row into exactly one of the four display states', () => {
+    expect(rows.map(displayQueueState)).toEqual(['done', 'modified', 'vanilla', 'todo']);
+    expect(new Set(rows.map(displayQueueState)).size).toBe(4);
+  });
+
+  it('counts the four display states exclusively and sums to the queue length', () => {
+    const counts = countDrawQueueBoardItems(rows);
+    expect(counts).toEqual({ todo: 1, done: 1, modified: 1, vanilla: 1 });
+    const sum = counts.todo + counts.done + counts.modified + counts.vanilla;
+    expect(sum).toBe(rows.length);
+    expect(sum).toBe(4);
+  });
+
+  it('does not count marked modified/vanilla rows as done when the file is in the project', () => {
+    const markedOnly = buildDrawQueueBoardItems(
+      [BLOCK_B, BLOCK_C],
+      [file(BLOCK_B), file(BLOCK_C)],
+      reference,
+      progress,
+    );
+    // Both files exist in the project, but their explicit marks still win.
+    expect(markedOnly.every((row) => row.completed)).toBe(true);
+    expect(countDrawQueueBoardItems(markedOnly)).toEqual({
+      todo: 0,
+      done: 0,
+      modified: 1,
+      vanilla: 1,
+    });
+  });
+
+  it('excludes done rows from `all` and only shows them under `done`', () => {
+    expect(filterDrawQueueBoardItems(rows, 'all').map((row) => row.path)).toEqual([
+      BLOCK_B,
+      BLOCK_C,
+      ITEM_D,
+    ]);
+    expect(filterDrawQueueBoardItems(rows, 'done').map((row) => row.path)).toEqual([BLOCK_A]);
+    expect(filterDrawQueueBoardItems(rows, 'todo').map((row) => row.path)).toEqual([ITEM_D]);
+    expect(filterDrawQueueBoardItems(rows, 'modified').map((row) => row.path)).toEqual([BLOCK_B]);
+    expect(filterDrawQueueBoardItems(rows, 'vanilla').map((row) => row.path)).toEqual([BLOCK_C]);
+  });
+
+  it('stacks the search query with the display-state filter', () => {
+    // Search alone: `all` still hides the done row even when the query matches it.
+    expect(filterDrawQueueBoardItems(rows, 'all', 'block').map((row) => row.path)).toEqual([
+      BLOCK_B,
+      BLOCK_C,
+    ]);
+    expect(filterDrawQueueBoardItems(rows, 'all', 'block/a')).toEqual([]);
+    // The same query under `done` finds it.
+    expect(filterDrawQueueBoardItems(rows, 'done', 'block/a').map((row) => row.path)).toEqual([
+      BLOCK_A,
+    ]);
+    // State + query must both match.
+    expect(filterDrawQueueBoardItems(rows, 'todo', 'item').map((row) => row.path)).toEqual([
+      ITEM_D,
+    ]);
+    expect(filterDrawQueueBoardItems(rows, 'todo', 'block')).toEqual([]);
+    expect(filterDrawQueueBoardItems(rows, 'modified', 'item')).toEqual([]);
   });
 });

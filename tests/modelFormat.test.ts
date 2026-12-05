@@ -281,7 +281,7 @@ describe('validation', () => {
       elements: [
         {
           from: [0, 0, 0],
-          to: [20, 16, 16],
+          to: [40, 16, 16],
           faces: { north: { texture: '#all', uv: [0, 0, 16, 20] } },
         },
       ],
@@ -317,6 +317,73 @@ describe('validation', () => {
       chainIncomplete: true,
     });
     expect(chainIncomplete.find((issue) => issue.code === 'model.slot-missing')?.severity).toBe('warning');
+  });
+
+  it('允许 3×3 方块范围（-16–32），中心 0–16 为方块本体', () => {
+    const model: JavaModel = {
+      textures: { all: 'block/stone', particle: '#all' },
+      elements: [
+        {
+          from: [-16, 0, -16],
+          to: [32, 16, 32],
+          faces: { north: { texture: '#all' } },
+        },
+      ],
+    };
+    const issues = validateModelDoc({
+      model,
+      modelExists: () => true,
+      textureExists: () => true,
+    });
+    expect(issues.some((issue) => issue.code === 'model.element-out-of-bounds')).toBe(false);
+  });
+
+  it('超出 3×3 范围时给出 element-out-of-bounds 警告', () => {
+    for (const from of [
+      [-17, 0, 0],
+      [0, 0, 0],
+    ] as const) {
+      const to = from[0] === -17 ? ([16, 16, 16] as const) : ([33, 16, 16] as const);
+      const model: JavaModel = {
+        textures: { all: 'block/stone', particle: '#all' },
+        elements: [
+          {
+            from: [...from],
+            to: [...to],
+            faces: { north: { texture: '#all' } },
+          },
+        ],
+      };
+      const issues = validateModelDoc({
+        model,
+        modelExists: () => true,
+        textureExists: () => true,
+      });
+      expect(
+        issues.some((issue) => issue.code === 'model.element-out-of-bounds'),
+        `from=${from.join(',')} 应越界`,
+      ).toBe(true);
+    }
+  });
+
+  it('rotation.origin 允许 -16–32（3×3 模型可绕外部原点旋转）', () => {
+    const model: JavaModel = {
+      textures: { all: 'block/stone', particle: '#all' },
+      elements: [
+        {
+          from: [0, 0, 0],
+          to: [16, 16, 16],
+          rotation: { origin: [-16, 0, 32], axis: 'y', angle: 22.5 },
+          faces: { north: { texture: '#all' } },
+        },
+      ],
+    };
+    const issues = validateModelDoc({
+      model,
+      modelExists: () => true,
+      textureExists: () => true,
+    });
+    expect(issues.some((issue) => issue.code === 'model.rotation-origin')).toBe(false);
   });
 
   it('未指定破坏粒子时给出绿色提示', () => {

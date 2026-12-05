@@ -61,7 +61,7 @@ export interface ModelViewportProps {
   onRotationCommit(index: number, rotation: ElementRotation): void;
   /** Scale drag finished: the new element bounds to write. */
   onResizeCommit(index: number, from: Vec3, to: Vec3): void;
-  /** Pivot tool clicked a model surface: snapped rotation origin (0–16 units). */
+  /** Pivot tool clicked a model surface: snapped rotation origin (model units, -16..32). */
   onPivotSet(index: number, origin: Vec3): void;
 }
 
@@ -312,7 +312,8 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
 
     camera.near = 0.02;
     camera.far = 100;
-    camera.position.set(1.9, 1.55, 2.2);
+    // 略后移，初始视角能同时看到中心方块本体与外围 3×3 网格。
+    camera.position.set(2.8, 2.15, 3.1);
     controls.target.set(0.5, 0.5, 0.5);
     controls.minDistance = 0.35;
     controls.maxDistance = 14;
@@ -320,7 +321,9 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     controls.dampingFactor = 0.14;
     controls.update();
 
-    const grid = new THREE.GridHelper(1, 16, 0x2c3940, 0x17262f);
+    // 3×3 blocks of model space, centered on the block body (0.5, 0, 0.5):
+    // -1..2 in world units, with 0..1 being the block body.
+    const grid = new THREE.GridHelper(3, 48, 0x2c3940, 0x17262f);
     grid.position.set(0.5, 0, 0.5);
     const gridMaterial = grid.material as THREE.Material;
     gridMaterial.transparent = true;
@@ -695,9 +698,9 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         if (hit.face) propsRef.current.onSelectFace(hit.face);
         const point = hit.point.clone().multiplyScalar(MODEL_UNITS);
         const origin: Vec3 = [
-          clamp(Math.round(point.x), 0, MODEL_UNITS),
-          clamp(Math.round(point.y), 0, MODEL_UNITS),
-          clamp(Math.round(point.z), 0, MODEL_UNITS),
+          clamp(Math.round(point.x), -MODEL_UNITS, MODEL_UNITS * 2),
+          clamp(Math.round(point.y), -MODEL_UNITS, MODEL_UNITS * 2),
+          clamp(Math.round(point.z), -MODEL_UNITS, MODEL_UNITS * 2),
         ];
         propsRef.current.onPivotSet(hit.index, origin);
         return;

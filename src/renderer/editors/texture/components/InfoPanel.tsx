@@ -75,9 +75,11 @@ export function InfoPanel({ path }: { path: string }): React.ReactElement | null
         <span><span className="lh-kbd">I</span> 取色</span>
         <span><span className="lh-kbd">L</span> 直线</span>
         <span><span className="lh-kbd">R</span> 矩形</span>
+        <span><span className="lh-kbd">O</span> 圆形</span>
         <span><span className="lh-kbd">V</span> 移动</span>
-        <span><span className="lh-kbd">[</span><span className="lh-kbd">]</span> 笔刷</span>
-        <span><span className="lh-kbd">Alt</span>+点击 取色</span>
+        <span><span className="lh-kbd">[</span><span className="lh-kbd">]</span> 笔刷（预设循环 / 自定义 ±1）</span>
+        <span><span className="lh-kbd">Alt</span>+点击 取色（图形工具外）</span>
+        <span><span className="lh-kbd">Alt</span>=中心对称，<span className="lh-kbd">Shift</span>=正方形/正圆（可组合）</span>
         <span><span className="lh-kbd">Ctrl</span>+<span className="lh-kbd">Z</span> 撤销</span>
         <span><span className="lh-kbd">Ctrl</span>+<span className="lh-kbd">Shift</span>+<span className="lh-kbd">Z</span> 重做</span>
         <span><span className="lh-kbd">空格</span>+拖动 平移</span>
@@ -87,6 +89,9 @@ export function InfoPanel({ path }: { path: string }): React.ReactElement | null
       </div>
       <div className="lh-hint">
         拖拽右侧并排/叠加/闪烁对照不会写入文件；Ctrl+S 仍由项目全局保存接管，贴图请用「写回项目」。
+      </div>
+      <div className="lh-hint">
+        Ctrl+V 或把贴图拖到画布可粘贴贴图：粘贴/拖入的贴图会新建图层，按左上角对齐，动画贴图只写入当前帧，超出画布的部分会被裁剪。
       </div>
     </div>
   );

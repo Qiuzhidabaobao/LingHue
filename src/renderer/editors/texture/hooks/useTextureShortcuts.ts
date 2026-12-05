@@ -1,17 +1,21 @@
 import { useEffect } from 'react';
 import { useUiStore } from '../../../store/uiStore';
 import { navigateQueue } from '../../../queue/queueNavigation';
+import { useAssetClipboardStore } from '../../../store/clipboardStore';
+import { pasteTextureFromPath } from '../state/paste';
 import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
+import { matchesShortcut } from '../../../shortcuts';
 
-const TOOL_KEYS: Record<string, EditorTool> = {
-  b: 'pencil',
-  e: 'eraser',
-  g: 'fill',
-  i: 'picker',
-  l: 'line',
-  r: 'rect',
-  v: 'move',
-};
+const TOOL_ACTIONS: Array<{ id: string; tool: EditorTool }> = [
+  { id: 'tool.pencil', tool: 'pencil' },
+  { id: 'tool.eraser', tool: 'eraser' },
+  { id: 'tool.fill', tool: 'fill' },
+  { id: 'tool.picker', tool: 'picker' },
+  { id: 'tool.line', tool: 'line' },
+  { id: 'tool.rect', tool: 'rect' },
+  { id: 'tool.ellipse', tool: 'ellipse' },
+  { id: 'tool.move', tool: 'move' },
+];
 
 function isTyping(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
@@ -22,6 +26,11 @@ function isTyping(target: EventTarget | null): boolean {
 
 /** Shortcuts only fire while the texture editor (or the neutral page body) owns focus. */
 function isEditorContext(): boolean {
+  // The texture editor stays mounted (hidden) behind other workspaces so its
+  // drafts survive; its shortcuts must not fire while the model / json / queue
+  // editors are the visible one.
+  const activeEditor = useUiStore.getState().activeEditor;
+  if (activeEditor !== 'texture' && activeEditor !== 'animation') return false;
   const root = document.querySelector('.lh-tex-editor');
   if (!root) return false;
   const active = document.activeElement as HTMLElement | null;
@@ -30,8 +39,9 @@ function isEditorContext(): boolean {
 }
 
 /**
- * Global editor shortcuts (§4.3). Ctrl+S / Ctrl+N / Ctrl+O / Ctrl+E stay owned
- * by App; this hook only handles editor-specific combinations plus queue nav.
+ * Texture / animation editor shortcuts. Every combination is resolved through
+ * the central registry, so Settings → 快捷键 changes take effect here without
+ * touching this hook. Queue navigation is shared with the queue panel.
  */
 export function useTextureShortcuts(): void {
   useEffect(() => {
@@ -40,77 +50,95 @@ export function useTextureShortcuts(): void {
       if (isTyping(event.target)) return;
       if (!isEditorContext()) return;
 
-      const mod = event.ctrlKey || event.metaKey;
       const state = useTextureEditorStore.getState();
-      if (mod) {
-        const key = event.key.toLowerCase();
-        if (key === 'z') {
-          event.preventDefault();
-          if (event.shiftKey) state.redo();
-          else state.undo();
-          return;
-        }
-        if (key === 'y') {
-          event.preventDefault();
-          state.redo();
-          return;
-        }
-        return;
-      }
-      if (event.altKey) return;
 
-      const key = event.key.toLowerCase();
-      const tool = TOOL_KEYS[key];
-      if (tool) {
+      if (matchesShortcut(event, 'texture.undo')) {
         event.preventDefault();
-        useUiStore.getState().setActiveTool(tool);
+        state.undo();
         return;
       }
-      if (key === '[') {
+      if (matchesShortcut(event, 'texture.redo') || matchesShortcut(event, 'texture.redoAlt')) {
+        event.preventDefault();
+        state.redo();
+        return;
+      }
+      if (matchesShortcut(event, 'texture.paste')) {
+        const asset = useAssetClipboardStore.getState().asset;
+        // Only copied textures are pasteable; everything else keeps the
+        // platform's default Ctrl+V behaviour.
+        if (!asset || asset.kind !== 'texture') return;
+        event.preventDefault();
+        void (async () => {
+          const result = await pasteTextureFromPath(asset.path);
+          const notify = useUiStore.getState().notify;
+          if (!result.ok) {
+            notify('warning', '粘贴贴图失败', result.error);
+            return;
+          }
+          if (result.clipped) {
+            notify('info', '已按左上角粘贴，超出部分被裁剪', `${result.width}×${result.height}`);
+          }
+        })();
+        return;
+      }
+      if (matchesShortcut(event, 'texture.deleteLayer')) {
+        event.preventDefault();
+        state.deleteLayer();
+        return;
+      }
+
+      for (const entry of TOOL_ACTIONS) {
+        if (!matchesShortcut(event, entry.id)) continue;
+        event.preventDefault();
+        useUiStore.getState().setActiveTool(entry.tool);
+        return;
+      }
+
+      if (matchesShortcut(event, 'brush.smaller')) {
         event.preventDefault();
         state.nudgeBrush(-1);
         return;
       }
-      if (key === ']') {
+      if (matchesShortcut(event, 'brush.larger')) {
         event.preventDefault();
         state.nudgeBrush(1);
         return;
       }
-      if (key === 's') {
-        event.preventDefault();
-        void navigateQueue('skip');
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
+
+      // Queue navigation is available both in the queue panel and while
+      // editing a texture/animation item from the queue.
+      if (matchesShortcut(event, 'queue.prev')) {
         event.preventDefault();
         void navigateQueue('prev');
         return;
       }
-      if (event.key === 'ArrowRight') {
+      if (matchesShortcut(event, 'queue.next')) {
         event.preventDefault();
         void navigateQueue('next');
         return;
       }
-      if (event.key === '-' || event.key === '_') {
+      if (matchesShortcut(event, 'queue.skip')) {
+        event.preventDefault();
+        void navigateQueue('skip');
+        return;
+      }
+
+      if (matchesShortcut(event, 'view.zoomOut')) {
         event.preventDefault();
         state.setZoom(state.zoom / 1.2);
         return;
       }
-      if (event.key === '=' || event.key === '+') {
+      if (matchesShortcut(event, 'view.zoomIn')) {
         event.preventDefault();
         state.setZoom(state.zoom * 1.2);
         return;
       }
-      if (key === 'f' || event.key === '0') {
+      if (matchesShortcut(event, 'view.fit') || matchesShortcut(event, 'view.fitZero')) {
         event.preventDefault();
         state.requestFit();
         return;
       }
-      if (key === 'm') {
-        state.setMagnifier(!state.magnifier);
-        return;
-      }
-      if (key === 'p') {
+      if (matchesShortcut(event, 'view.playback')) {
         state.togglePlayback();
       }
     };

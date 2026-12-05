@@ -88,6 +88,52 @@
   min-height: 19px;
 }
 
+/* 默认全量；增量入口只保留一行小字，不占主要操作位置。 */
+.lh-export-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+  min-width: 0;
+}
+
+.lh-export-mode-value {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text, #e5e9e8);
+  white-space: normal;
+}
+
+.lh-export-mode-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--accent, #7b8f8c);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: normal;
+}
+
+.lh-export-mode-link:hover {
+  color: var(--text, #e5e9e8);
+}
+
+.lh-export-mode-link:focus-visible {
+  outline: 1px solid var(--accent, #7b8f8c);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 /* --------------------------------------------------------------------------
    Single-version edition cards
 -------------------------------------------------------------------------- */

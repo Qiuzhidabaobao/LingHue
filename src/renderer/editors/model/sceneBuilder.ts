@@ -1,6 +1,7 @@
 // Builds three.js geometry for a Java block model (M7-③).
 //
-// Model space uses Minecraft's 0–16 unit cube with Y up. World space is
+// Model space uses Minecraft's 1/16-block units with Y up; the editable range is
+// 3×3 blocks (-16..32, center 0..16 is the block body). World space is
 // normalised so one block = 1 unit: `world = model / 16`. Face UVs follow
 // Minecraft's `[u1, v1, u2, v2]` (0–16, V down); three.js texture V points up,
 // hence `vThree = 1 - vMc / 16`.

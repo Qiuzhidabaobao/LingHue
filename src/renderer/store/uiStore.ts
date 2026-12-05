@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { applyAccent, applyTheme, readStoredAccent, readStoredBackground } from '../theme';
+import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../utils/uiPrefs';
 
 /**
  * Legacy dockview panel ids. Kept so older callers (smoke script, model editor,
@@ -20,7 +21,21 @@ export type WorkspaceEditor =
   | 'reference';
 
 /** Which side of the project tree is shown on the left. */
-export type FileView = 'project' | 'reference';
+export const FILE_VIEWS = ['project', 'reference'] as const;
+export type FileView = (typeof FILE_VIEWS)[number];
+
+/** Texture-editor tools; the active one is restored across restarts. */
+export const ACTIVE_TOOLS = [
+  'pencil',
+  'eraser',
+  'fill',
+  'picker',
+  'line',
+  'rect',
+  'ellipse',
+  'move',
+] as const;
+export type ActiveTool = (typeof ACTIVE_TOOLS)[number];
 
 /** Extra editors are opened on demand and rendered as closable trailing tabs. */
 export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = ['preview', 'queue', 'diff', 'reference'];
@@ -87,12 +102,18 @@ interface UiState {
   busy: string | null;
   setBusy(message: string | null): void;
 
-  activeTool: 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
-  setActiveTool(tool: UiState['activeTool']): void;
+  activeTool: ActiveTool;
+  setActiveTool(tool: ActiveTool): void;
 
   /** Workspace centre column: which editor is on screen. */
   activeEditor: WorkspaceEditor;
   setActiveEditor(view: WorkspaceEditor): void;
+  /**
+   * Model file to return to after drawing a texture opened from the model
+   * sidebar. Clicking the 模型 tab while a texture is active navigates back.
+   */
+  modelReturnPath: string | null;
+  setModelReturnPath(path: string | null): void;
   /** On-demand editors (preview / queue / diff) shown as extra tabs. */
   extraEditors: WorkspaceEditor[];
   /** Base editors switch directly; extra editors join `extraEditors` first. */
@@ -173,8 +194,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ busy: message });
   },
 
-  activeTool: 'pencil',
+  activeTool: readUiPref(UI_PREF_KEYS.activeTool, ACTIVE_TOOLS, 'pencil'),
   setActiveTool(tool) {
+    writeUiPref(UI_PREF_KEYS.activeTool, tool);
     set({ activeTool: tool });
   },
 
@@ -182,6 +204,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   setActiveEditor(view) {
     if (!isExtraEditor(view)) lastBaseEditor = view;
     set({ activeEditor: view });
+  },
+  modelReturnPath: null,
+  setModelReturnPath(path) {
+    set({ modelReturnPath: path });
   },
   extraEditors: [],
   openEditor(view) {
@@ -204,8 +230,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     }));
   },
 
-  fileView: 'project',
+  fileView: readUiPref(UI_PREF_KEYS.fileView, FILE_VIEWS, 'project'),
   setFileView(view) {
+    writeUiPref(UI_PREF_KEYS.fileView, view);
     set({ fileView: view });
   },
 

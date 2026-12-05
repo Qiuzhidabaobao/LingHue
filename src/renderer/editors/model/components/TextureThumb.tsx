@@ -5,6 +5,7 @@ import { textureRefToPath } from '@shared/model/modelFormat';
 import { api, toBytes } from '../../../api';
 import { useProjectStore } from '../../../store/projectStore';
 import { useUiStore } from '../../../store/uiStore';
+import { useModelSession } from '../session';
 
 const thumbCache = new Map<string, string | null>();
 const thumbPending = new Map<string, Promise<string | null>>();
@@ -38,7 +39,23 @@ function loadThumb(path: string): Promise<string | null> {
   return task;
 }
 
-/** Opens a texture reference in the texture editor panel when it resolves. */
+/** Model file the texture editor should return to when the 模型 tab is clicked. */
+function modelReturnTarget(): string | null {
+  const candidates = [useModelSession.getState().path, useProjectStore.getState().activePath];
+  for (const candidate of candidates) {
+    if (candidate && /\/(?:models|blockstates)\/.+\.json$/i.test(candidate.replace(/\\/g, '/'))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Opens a texture reference in the texture editor panel when it resolves.
+ *
+ * The model path is remembered so clicking the 「模型」 workspace tab returns to
+ * the model and refreshes its texture previews (round 2 requirement M1).
+ */
 export function openTextureInEditor(ref: string): boolean {
   const path = textureRefToPath(ref);
   if (!path) return false;
@@ -47,6 +64,8 @@ export function openTextureInEditor(ref: string): boolean {
     useUiStore.getState().notify('warning', '贴图不在项目内', '可先从原版包复制到项目后再编辑');
     return false;
   }
+  const returnPath = modelReturnTarget();
+  if (returnPath) useUiStore.getState().setModelReturnPath(returnPath);
   useProjectStore.getState().setActivePath(path);
   useUiStore.getState().requestPanel('texture');
   return true;

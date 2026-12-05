@@ -1,7 +1,10 @@
 import { Fragment, useEffect, useRef } from 'react';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
+import { saveTexture } from '../../editors/texture/state/loadSave';
+import { useModelSession } from '../../editors/model/session';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../../store/uiStore';
+import { isModelWorkspacePath } from './ModelWorkspaceSidebar';
 
 interface BaseTab {
   id: WorkspaceEditor;
@@ -54,6 +57,41 @@ export function WorkspaceTabs(): React.ReactElement {
     store.setZoom(store.zoom * factor);
   };
 
+  /**
+   * Round 2 M1: clicking 「模型」 while a texture is active returns to the model
+   * that opened it. Unsaved texture pixels are written back first (a failed save
+   * keeps the in-memory draft and asks before leaving); the model's texture
+   * previews are then refreshed explicitly.
+   */
+  const openModelTab = async (): Promise<void> => {
+    const project = useProjectStore.getState();
+    const ui = useUiStore.getState();
+    const returnPath = ui.modelReturnPath;
+    // Only the texture (or animation) page returns to the model it was opened
+    // from; json / text / queue tabs keep the normal 模型 behaviour.
+    const drawingTexture = Boolean(project.activePath && /\.png$/i.test(project.activePath));
+    if (returnPath && drawingTexture && !isModelWorkspacePath(project.activePath)) {
+      const doc = useTextureEditorStore.getState().doc;
+      if (doc?.dirty && doc.path === project.activePath) {
+        const saved = await saveTexture();
+        if (!saved) {
+          const proceed = window.confirm(
+            '贴图保存失败，仍返回模型？\n未保存的修改会保留在内存草稿中，可稍后重新打开该贴图继续编辑。',
+          );
+          if (!proceed) return;
+        }
+      }
+      project.setActivePath(returnPath);
+      ui.openEditor('model');
+      ui.setModelReturnPath(null);
+      // markSaved() already bumps the epoch through the project hash watcher;
+      // bump once more so a no-op save (same bytes) still refreshes the preview.
+      useModelSession.setState((session) => ({ textureEpoch: session.textureEpoch + 1 }));
+      return;
+    }
+    ui.openEditor('model');
+  };
+
   return (
     <div className="lh-workspace-tabs">
       <div className="lh-workspace-tabs-left" role="group" aria-label="文件视图">
@@ -87,7 +125,10 @@ export function WorkspaceTabs(): React.ReactElement {
                 aria-pressed={activeEditor === tab.id}
                 disabled={referenceMode}
                 title={referenceMode ? '原版文件为只读预览；复制到项目后可编辑' : undefined}
-                onClick={() => openEditor(tab.id)}
+                onClick={() => {
+                  if (tab.id === 'model') void openModelTab();
+                  else openEditor(tab.id);
+                }}
               >
                 {tab.label}
               </button>

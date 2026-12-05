@@ -1,12 +1,50 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { Point, Rect, RgbaImage } from '../core/types';
-import { linePreviewPoints, rectPreviewPoints } from '../core/pixels';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import type { BrushSize, Point, Rect, RgbaImage, SymmetryMode } from '../core/types';
+import { compareGeometry, type CompareGeometry } from '../core/compare';
+import {
+  brushOffset,
+  ellipsePreviewPoints,
+  linePreviewPoints,
+  normalizeBrushSize,
+  readPixel,
+  rectPreviewPoints,
+  rgbaToHex,
+} from '../core/pixels';
+import {
+  isShapeTool,
+  shapeBounds,
+  shapeModifiersFrom,
+  type ShapeKind,
+  type ShapeModifiers,
+} from '../core/shapes';
 import { redrawComposite, type TextureDoc } from '../model/document';
 import { useTextureEditorStore } from '../state/editorStore';
+import { pasteTextureFromFile, pasteTextureFromPath } from '../state/paste';
+import {
+  ASSET_DRAG_MIME,
+  acceptDrop,
+  droppedFiles,
+  hasOsFileDrag,
+  readAssetDrag,
+} from '../../../utils/assetTransfer';
 import { useUiStore } from '../../../store/uiStore';
 
 const FRAME_GAP = 18;
-const MAGNIFIER_CELLS = 11;
+/** Tools whose stamp is the square N×N brush and therefore get the cursor box. */
+const BRUSH_CURSOR_TOOLS: ReadonlySet<string> = new Set([
+  'pencil',
+  'eraser',
+  'line',
+  'rect',
+  'ellipse',
+]);
 
 interface StageLayout {
   originX: number;
@@ -21,18 +59,16 @@ interface StageLayout {
   tile: boolean;
   tileW: number;
   tileH: number;
-}
-
-interface Geometry {
-  scale: number;
-  mainW: number;
-  mainH: number;
-  side: boolean;
-  refW: number;
-  refH: number;
-  refSource: Rect | null;
-  totalW: number;
-  totalH: number;
+  /** Side-by-side reference panel (also the picker hit area). */
+  ref: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    /** Screen pixels per reference pixel (zoom × compareScale). */
+    scale: number;
+    source: Rect;
+  } | null;
 }
 
 interface RefCanvasCache {
@@ -40,63 +76,92 @@ interface RefCanvasCache {
   canvas: HTMLCanvasElement;
 }
 
+/** A rectangle / ellipse drag: the anchor plus the latest pointer position. */
+interface ShapeInteraction {
+  type: ShapeKind;
+  /** Frame-local drag anchor; Alt makes it the shape centre. */
+  anchor: Point;
+  /** Latest frame-local pointer position (raw, before modifiers). */
+  point: Point;
+  filled: boolean;
+}
+
 type Interaction =
   | { type: 'paint'; mode: 'paint' | 'erase'; last: Point }
   | { type: 'line'; from: Point; to: Point; mode: 'paint' | 'erase' }
-  | { type: 'rect'; from: Point; to: Point; filled: boolean }
+  | ShapeInteraction
   | { type: 'move'; from: Point }
   | { type: 'pan'; startClient: Point; origin: Point };
 
 interface Preview {
-  kind: 'line' | 'rect';
+  kind: 'line' | ShapeKind;
   from: Point;
   to: Point;
   filled: boolean;
 }
 
-/** Which slice of the reference sheet matches the current animation frame. */
-function referenceSource(doc: TextureDoc, reference: RgbaImage, frameIndex: number): Rect {
-  const frameHeight = doc.frameHeight;
-  if (reference.height === doc.height) {
-    return { x: 0, y: frameIndex * frameHeight, w: reference.width, h: frameHeight };
-  }
-  if (reference.height === frameHeight) {
-    return { x: 0, y: 0, w: reference.width, h: frameHeight };
-  }
-  if (frameHeight > 0 && reference.height % frameHeight === 0) {
-    const count = Math.max(1, Math.round(reference.height / frameHeight));
-    const index = Math.min(frameIndex, count - 1);
-    return { x: 0, y: index * frameHeight, w: reference.width, h: frameHeight };
-  }
-  return { x: 0, y: 0, w: reference.width, h: reference.height };
+type ShapePreviewFn = (
+  width: number,
+  from: Point,
+  to: Point,
+  size: BrushSize,
+  filled: boolean,
+  area: Rect,
+  symmetry: SymmetryMode,
+) => Point[];
+
+/**
+ * Preview rasterisers keyed by shape kind. Extension point: a new shape tool
+ * only needs an entry here (plus a paint function in the editor store); the
+ * Alt/Shift tracking and the commit path below are generic.
+ */
+const SHAPE_PREVIEWS: Record<ShapeKind, ShapePreviewFn> = {
+  rect: rectPreviewPoints,
+  ellipse: ellipsePreviewPoints,
+};
+
+/** Preview corners for a shape drag under the current modifier state. */
+function shapePreview(interaction: ShapeInteraction, modifiers: ShapeModifiers): Preview {
+  const bounds = shapeBounds(interaction.anchor, interaction.point, modifiers);
+  return { kind: interaction.type, from: bounds.from, to: bounds.to, filled: interaction.filled };
 }
 
-function geometryFor(
+/** True when a drag carries something the canvas can paste. */
+function acceptsTextureDrop(transfer: DataTransfer | null): boolean {
+  if (!transfer) return false;
+  if (hasOsFileDrag(transfer)) return true;
+  try {
+    return Array.from(transfer.types ?? []).includes(ASSET_DRAG_MIME);
+  } catch {
+    return false;
+  }
+}
+
+/** Geometry for the editable texture plus its optional vanilla counterpart. */
+function stageGeometry(
   doc: TextureDoc,
   reference: RgbaImage | null,
+  compareEnabled: boolean,
   mode: string,
-  scale: number,
+  zoom: number,
+  compareScale: number,
   frameIndex: number,
-  tilePreview = false,
-): Geometry {
-  const factor = tilePreview ? 3 : 1;
-  const mainW = Math.max(1, doc.width * scale * factor);
-  const mainH = Math.max(1, doc.frameHeight * scale * factor);
-  const side = !tilePreview && mode === 'side-by-side' && Boolean(reference);
-  const source = reference ? referenceSource(doc, reference, frameIndex) : null;
-  const refW = source ? source.w * scale : 0;
-  const refH = source ? source.h * scale : 0;
-  return {
-    scale,
-    mainW,
-    mainH,
-    side,
-    refW,
-    refH,
-    refSource: source,
-    totalW: mainW + (side ? FRAME_GAP + refW : 0),
-    totalH: Math.max(mainH, side ? refH : 0),
-  };
+  tilePreview: boolean,
+): CompareGeometry {
+  return compareGeometry({
+    docWidth: doc.width,
+    docHeight: doc.height,
+    frameHeight: doc.frameHeight,
+    frameIndex,
+    referenceWidth: reference?.width ?? 0,
+    referenceHeight: reference?.height ?? 0,
+    zoom,
+    compareScale,
+    compareEnabled,
+    sideBySide: mode === 'side-by-side',
+    tilePreview,
+    gap: FRAME_GAP,
+  });
 }
 
 export function CanvasStage(): React.ReactElement {
@@ -105,19 +170,23 @@ export function CanvasStage(): React.ReactElement {
   const revision = useTextureEditorStore((s) => s.revision);
   const fitRequest = useTextureEditorStore((s) => s.fitRequest);
   const reference = useTextureEditorStore((s) => s.reference);
+  const compareEnabled = useTextureEditorStore((s) => s.compareEnabled);
   const compareMode = useTextureEditorStore((s) => s.compareMode);
+  const compareScale = useTextureEditorStore((s) => s.compareScale);
   const compareOpacity = useTextureEditorStore((s) => s.compareOpacity);
   const blinkMs = useTextureEditorStore((s) => s.blinkMs);
-  const magnifier = useTextureEditorStore((s) => s.magnifier);
   const zoom = useTextureEditorStore((s) => s.zoom);
   const pan = useTextureEditorStore((s) => s.pan);
   const grid = useTextureEditorStore((s) => s.grid);
   const tilePreview = useTextureEditorStore((s) => s.tilePreview);
   const symmetry = useTextureEditorStore((s) => s.symmetry);
+  const brushSize = useTextureEditorStore((s) => s.brushSize);
   const tool = useUiStore((s) => s.activeTool);
   // Referenced only so React re-renders when view / pixels / structure change.
   void canvasTick;
   void revision;
+  void compareEnabled;
+  void compareScale;
   void compareOpacity;
   void blinkMs;
   void zoom;
@@ -125,14 +194,13 @@ export function CanvasStage(): React.ReactElement {
   void grid;
   void tilePreview;
   void symmetry;
+  // Brush-size changes must repaint the on-canvas cursor even without a move.
+  void brushSize;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const magnifierRef = useRef<HTMLCanvasElement>(null);
-  const magnifierLabelRef = useRef<HTMLSpanElement>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
   const layoutRef = useRef<StageLayout | null>(null);
-  const cursorRef = useRef<{ x: number; y: number; inside: boolean }>({ x: 0, y: 0, inside: false });
   const interactionRef = useRef<Interaction | null>(null);
   const previewRef = useRef<Preview | null>(null);
   const checkerRef = useRef<CanvasPattern | null>(null);
@@ -140,9 +208,13 @@ export function CanvasStage(): React.ReactElement {
   const rafRef = useRef(0);
   const drawRef = useRef<() => void>(() => undefined);
   const coordsRef = useRef({ at: 0, text: '' });
+  /** Frame-local hover pixel, used for the square brush cursor. */
+  const hoverRef = useRef<{ x: number; y: number } | null>(null);
+  /** Live Alt/Shift state while a shape drag is in progress. */
+  const shapeModifiersRef = useRef<ShapeModifiers>({ center: false, regular: false });
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const [hovering, setHovering] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -160,13 +232,23 @@ export function CanvasStage(): React.ReactElement {
     return () => observer.disconnect();
   }, []);
 
-  // Fit the frame in the viewport on load, resize, reference change or explicit request.
+  // Fit the frame (and the reference panel, when open) in the viewport on
+  // load, resize, reference change or explicit request.
   useEffect(() => {
     if (stage.w < 20 || stage.h < 20) return;
     const state = useTextureEditorStore.getState();
     const current = state.doc;
     if (!current) return;
-    const geometry = geometryFor(current, state.reference, state.compareMode, 1, current.frameIndex, state.tilePreview);
+    const geometry = stageGeometry(
+      current,
+      state.reference,
+      state.compareEnabled,
+      state.compareMode,
+      1,
+      state.compareScale,
+      current.frameIndex,
+      state.tilePreview,
+    );
     const gap = geometry.side ? FRAME_GAP : 0;
     const imageWidth = Math.max(1, geometry.totalW - gap);
     const scaleW = (stage.w - 36 - gap) / imageWidth;
@@ -183,7 +265,9 @@ export function CanvasStage(): React.ReactElement {
     doc?.height,
     doc?.frameHeight,
     reference,
+    compareEnabled,
     compareMode,
+    compareScale,
     tilePreview,
   ]);
 
@@ -203,7 +287,16 @@ export function CanvasStage(): React.ReactElement {
       if (Math.abs(nextScale - oldScale) < 1e-4) return;
       const localX = (event.clientX - rect.left - layout.originX) / oldScale;
       const localY = (event.clientY - rect.top - layout.originY) / oldScale;
-      const geometry = geometryFor(current, state.reference, state.compareMode, nextScale, current.frameIndex, state.tilePreview);
+      const geometry = stageGeometry(
+        current,
+        state.reference,
+        state.compareEnabled,
+        state.compareMode,
+        nextScale,
+        state.compareScale,
+        current.frameIndex,
+        state.tilePreview,
+      );
       const panX = event.clientX - rect.left - localX * nextScale - (rect.width - geometry.totalW) / 2;
       const panY = event.clientY - rect.top - localY * nextScale - (rect.height - geometry.totalH) / 2;
       state.setZoom(nextScale);
@@ -221,10 +314,35 @@ export function CanvasStage(): React.ReactElement {
     });
   }, []);
 
+  // Alt/Shift can be pressed or released without moving the pointer, so a
+  // window-level key listener keeps the shape preview in sync (Shift → square
+  // / circle, Alt → centre). Pointer events also carry the modifier state
+  // (see handlePointerMove), which recovers from a missed key event, e.g.
+  // after a focus change.
+  useEffect(() => {
+    const syncShapeModifiers = (event: KeyboardEvent): void => {
+      const interaction = interactionRef.current;
+      if (!interaction || (interaction.type !== 'rect' && interaction.type !== 'ellipse')) return;
+      // Keep a bare Alt press from opening the native menu mid-drag.
+      if (event.key === 'Alt') event.preventDefault();
+      const modifiers = shapeModifiersFrom(event);
+      const previous = shapeModifiersRef.current;
+      if (previous.center === modifiers.center && previous.regular === modifiers.regular) return;
+      shapeModifiersRef.current = modifiers;
+      previewRef.current = shapePreview(interaction, modifiers);
+      requestDraw();
+    };
+    window.addEventListener('keydown', syncShapeModifiers);
+    window.addEventListener('keyup', syncShapeModifiers);
+    return () => {
+      window.removeEventListener('keydown', syncShapeModifiers);
+      window.removeEventListener('keyup', syncShapeModifiers);
+    };
+  }, [requestDraw]);
+
   const updateCoords = useCallback((x: number | null, y: number | null) => {
     const reset = x === null || y === null;
     const text = reset ? '—' : `${x}, ${y}`;
-    if (magnifierLabelRef.current) magnifierLabelRef.current.textContent = text;
     if (text === coordsRef.current.text) return;
     const now = performance.now();
     if (!reset && now - coordsRef.current.at < 35) return;
@@ -244,14 +362,12 @@ export function CanvasStage(): React.ReactElement {
       const localY = Math.floor((event.clientY - rect.top - layout.originY - offsetY) / layout.scale);
       const inside = localX >= 0 && localY >= 0 && localX < layout.docWidth && localY < layout.frameHeight;
       if (!inside) {
-        cursorRef.current = { x: 0, y: 0, inside: false };
-        setHovering(false);
+        hoverRef.current = null;
         updateCoords(null, null);
         requestDraw();
         return null;
       }
-      cursorRef.current = { x: localX, y: layout.frameY + localY, inside: true };
-      setHovering(true);
+      hoverRef.current = { x: localX, y: localY };
       updateCoords(localX, localY);
       requestDraw();
       return { x: localX, y: layout.frameY + localY } as Point;
@@ -259,10 +375,42 @@ export function CanvasStage(): React.ReactElement {
     [requestDraw, updateCoords],
   );
 
+  /**
+   * Picks a colour from the side-by-side reference panel. Returns true when
+   * the click landed inside the reference rect (even for transparent pixels).
+   */
+  const pickReferenceColor = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>): boolean => {
+      const canvas = canvasRef.current;
+      const layout = layoutRef.current;
+      if (!canvas || !layout?.ref) return false;
+      const state = useTextureEditorStore.getState();
+      if (!state.compareEnabled || state.compareMode !== 'side-by-side') return false;
+      const referenceImage = state.reference;
+      if (!referenceImage) return false;
+      const rect = canvas.getBoundingClientRect();
+      const localX = event.clientX - rect.left - layout.ref.x;
+      const localY = event.clientY - rect.top - layout.ref.y;
+      if (localX < 0 || localY < 0 || localX >= layout.ref.w || localY >= layout.ref.h) {
+        return false;
+      }
+      const source = layout.ref.source;
+      const scale = Math.max(1e-6, layout.ref.scale);
+      const col = source.x + Math.min(source.w - 1, Math.max(0, Math.floor(localX / scale)));
+      const row = source.y + Math.min(source.h - 1, Math.max(0, Math.floor(localY / scale)));
+      const pixel = readPixel(referenceImage, col, row);
+      if (!pixel || pixel[3] < 8) return true;
+      state.useColor(rgbaToHex(pixel[0], pixel[1], pixel[2]));
+      return true;
+    },
+    [],
+  );
+
   const cancelInteraction = useCallback(() => {
     const interaction = interactionRef.current;
     interactionRef.current = null;
     previewRef.current = null;
+    shapeModifiersRef.current = { center: false, regular: false };
     if (interaction) {
       const state = useTextureEditorStore.getState();
       if (interaction.type === 'paint') state.endStroke(interaction.mode === 'erase' ? '橡皮' : '铅笔');
@@ -289,12 +437,21 @@ export function CanvasStage(): React.ReactElement {
       canvas.setPointerCapture(event.pointerId);
       return;
     }
-    if (!point) return;
-    if (event.button !== 0 && !(event.button === 2 && tool === 'rect')) return;
-    if (event.altKey || tool === 'picker') {
+    if (event.button !== 0 && !(event.button === 2 && (tool === 'rect' || tool === 'ellipse'))) {
+      return;
+    }
+    // Alt is the colour picker for every tool except the shape tools, where it
+    // centres the shape: Alt+dragging a rectangle / ellipse must not sample a
+    // colour and abort the drag.
+    if (tool === 'picker' || (event.altKey && !isShapeTool(tool))) {
+      // The reference panel is only pickable in side-by-side mode; clicks on
+      // the editable canvas keep sampling the current composite.
+      if (pickReferenceColor(event)) return;
+      if (!point) return;
       state.pickAt(point.x, point.y);
       return;
     }
+    if (!point) return;
     if (current.animation?.playing) state.togglePlayback();
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -315,10 +472,18 @@ export function CanvasStage(): React.ReactElement {
         previewRef.current = { kind: 'line', from: point, to: point, filled: false };
         requestDraw();
         break;
-      case 'rect': {
-        const filled = event.button === 2 || state.rectFilled;
-        interactionRef.current = { type: 'rect', from: point, to: point, filled };
-        previewRef.current = { kind: 'rect', from: point, to: point, filled };
+      case 'rect':
+      case 'ellipse': {
+        const modifiers = shapeModifiersFrom(event);
+        shapeModifiersRef.current = modifiers;
+        const interaction: ShapeInteraction = {
+          type: tool,
+          anchor: point,
+          point,
+          filled: event.button === 2,
+        };
+        interactionRef.current = interaction;
+        previewRef.current = shapePreview(interaction, modifiers);
         requestDraw();
         break;
       }
@@ -350,16 +515,21 @@ export function CanvasStage(): React.ReactElement {
         interaction.last = point;
         break;
       case 'line':
-      case 'rect':
         interaction.to = point;
-        previewRef.current = {
-          kind: interaction.type,
-          from: interaction.from,
-          to: point,
-          filled: interaction.type === 'rect' ? interaction.filled : false,
-        };
+        previewRef.current = { kind: 'line', from: interaction.from, to: point, filled: false };
         requestDraw();
         break;
+      case 'rect':
+      case 'ellipse': {
+        interaction.point = point;
+        // Pointer events carry the live modifier state as well, so a lost key
+        // event cannot leave the preview stuck on a stale modifier.
+        const modifiers = shapeModifiersFrom(event);
+        shapeModifiersRef.current = modifiers;
+        previewRef.current = shapePreview(interaction, modifiers);
+        requestDraw();
+        break;
+      }
       case 'move':
         state.moveTo(point.x - interaction.from.x, point.y - interaction.from.y);
         break;
@@ -384,8 +554,18 @@ export function CanvasStage(): React.ReactElement {
           state.strokeLineEnd(interaction.from, point ?? interaction.to, interaction.mode);
           break;
         case 'rect':
-          state.strokeRectEnd(interaction.from, point ?? interaction.to, interaction.filled);
+        case 'ellipse': {
+          // Commit with the modifier state of the release event: the last
+          // preview and the painted pixels both come from shapeBounds().
+          const modifiers = shapeModifiersFrom(event);
+          const bounds = shapeBounds(interaction.anchor, point ?? interaction.point, modifiers);
+          if (interaction.type === 'rect') {
+            state.strokeRectEnd(bounds.from, bounds.to, interaction.filled);
+          } else {
+            state.strokeEllipseEnd(bounds.from, bounds.to, interaction.filled);
+          }
           break;
+        }
         case 'move':
           state.moveEnd();
           break;
@@ -399,10 +579,10 @@ export function CanvasStage(): React.ReactElement {
   };
 
   const handlePointerLeave = (): void => {
-    if (interactionRef.current) return;
-    cursorRef.current = { x: 0, y: 0, inside: false };
-    setHovering(false);
-    updateCoords(null, null);
+    // Hide the brush cursor even during a captured drag: the pointer is no
+    // longer over the editable canvas (e.g. it moved onto the compare panel).
+    hoverRef.current = null;
+    if (!interactionRef.current) updateCoords(null, null);
     requestDraw();
   };
 
@@ -442,7 +622,7 @@ export function CanvasStage(): React.ReactElement {
 
   // ---- reference blink ----------------------------------------------------
   useEffect(() => {
-    if (compareMode !== 'blink' || !reference) return;
+    if (!compareEnabled || compareMode !== 'blink' || !reference) return;
     let raf = 0;
     let lastPhase = -1;
     const loop = (): void => {
@@ -456,7 +636,7 @@ export function CanvasStage(): React.ReactElement {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [compareMode, reference, requestDraw]);
+  }, [compareEnabled, compareMode, reference, requestDraw]);
 
   const getReferenceCanvas = (image: RgbaImage): HTMLCanvasElement => {
     const cached = refCanvasRef.current;
@@ -500,11 +680,13 @@ export function CanvasStage(): React.ReactElement {
     }
     redrawComposite(current);
 
-    const geometry = geometryFor(
+    const geometry = stageGeometry(
       current,
       state.reference,
+      state.compareEnabled,
       state.compareMode,
       state.zoom,
+      state.compareScale,
       current.frameIndex,
       state.tilePreview,
     );
@@ -516,6 +698,7 @@ export function CanvasStage(): React.ReactElement {
     const tileH = Math.max(1, current.frameHeight * scale);
     const editX = state.tilePreview ? originX + tileW : originX;
     const editY = state.tilePreview ? originY + tileH : originY;
+    const refX = originX + geometry.mainW + FRAME_GAP;
     layoutRef.current = {
       originX,
       originY,
@@ -528,6 +711,17 @@ export function CanvasStage(): React.ReactElement {
       tile: state.tilePreview,
       tileW,
       tileH,
+      ref:
+        geometry.side && geometry.refSource
+          ? {
+              x: refX,
+              y: originY,
+              w: geometry.refW,
+              h: geometry.refH,
+              scale: geometry.refScale,
+              source: geometry.refSource,
+            }
+          : null,
     };
 
     if (!checkerRef.current) {
@@ -587,13 +781,12 @@ export function CanvasStage(): React.ReactElement {
     }
     ctx.restore();
 
-    // Reference texture (§4.5); disabled in continuous mode so the repeated
-    // pattern remains easy to read.
-    if (!state.tilePreview && state.reference && geometry.refSource) {
+    // Reference texture (§4.5). Only drawn when the comparison is explicitly
+    // enabled; a closed comparison must not influence the fit geometry.
+    if (geometry.compare && geometry.refSource && state.reference) {
       const source = geometry.refSource;
       const refCanvas = getReferenceCanvas(state.reference);
-      if (state.compareMode === 'side-by-side') {
-        const refX = originX + geometry.mainW + FRAME_GAP;
+      if (geometry.side) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(refX, originY, geometry.refW, geometry.refH);
@@ -635,8 +828,8 @@ export function CanvasStage(): React.ReactElement {
           source.h,
           originX,
           originY,
-          geometry.refW,
-          geometry.refH,
+          geometry.mainW,
+          geometry.mainH,
         );
         ctx.restore();
       } else if (state.compareMode === 'blink') {
@@ -651,8 +844,8 @@ export function CanvasStage(): React.ReactElement {
             source.h,
             originX,
             originY,
-            geometry.refW,
-            geometry.refH,
+            geometry.mainW,
+            geometry.mainH,
           );
         }
         ctx.fillStyle = 'rgba(226,180,85,0.9)';
@@ -722,7 +915,9 @@ export function CanvasStage(): React.ReactElement {
       ctx.restore();
     }
 
-    // Line / rect preview (Bresenham pixels).
+    // Line / shape preview (rasterised pixels, clipped to the frame). Shape
+    // previews are dispatched through SHAPE_PREVIEWS so a new shape tool only
+    // adds an entry there and reuses the modifier / commit logic.
     const preview = previewRef.current;
     if (preview) {
       const area: Rect = { x: 0, y: frameY, w: current.width, h: current.frameHeight };
@@ -736,7 +931,7 @@ export function CanvasStage(): React.ReactElement {
               area,
               state.symmetry,
             )
-          : rectPreviewPoints(
+          : SHAPE_PREVIEWS[preview.kind](
               current.width,
               preview.from,
               preview.to,
@@ -780,60 +975,28 @@ export function CanvasStage(): React.ReactElement {
       ctx.strokeRect(originX + 0.5, originY + 0.5, geometry.mainW - 1, geometry.mainH - 1);
     }
 
-    // Magnifier.
-    const magnifierCanvas = magnifierRef.current;
-    if (magnifierCanvas) {
-      const magCtx = magnifierCanvas.getContext('2d');
-      if (magCtx) {
-        magCtx.setTransform(1, 0, 0, 1, 0, 0);
-        magCtx.clearRect(0, 0, magnifierCanvas.width, magnifierCanvas.height);
-        const cursor = cursorRef.current;
-        if (state.magnifier && cursor.inside) {
-          const size = magnifierCanvas.width;
-          const cell = size / MAGNIFIER_CELLS;
-          const half = Math.floor(MAGNIFIER_CELLS / 2);
-          const sourceX = Math.max(0, Math.min(current.width - MAGNIFIER_CELLS, cursor.x - half));
-          const sourceY = Math.max(
-            frameY,
-            Math.min(frameY + current.frameHeight - MAGNIFIER_CELLS, cursor.y - half),
-          );
-          magCtx.imageSmoothingEnabled = false;
-          magCtx.fillStyle = '#0f1115';
-          magCtx.fillRect(0, 0, size, size);
-          magCtx.drawImage(
-            current.composite,
-            sourceX,
-            sourceY,
-            MAGNIFIER_CELLS,
-            MAGNIFIER_CELLS,
-            0,
-            0,
-            size,
-            size,
-          );
-          magCtx.strokeStyle = 'rgba(255,255,255,0.1)';
-          magCtx.lineWidth = 1;
-          for (let i = 1; i < MAGNIFIER_CELLS; i++) {
-            magCtx.beginPath();
-            magCtx.moveTo(i * cell, 0);
-            magCtx.lineTo(i * cell, size);
-            magCtx.stroke();
-            magCtx.beginPath();
-            magCtx.moveTo(0, i * cell);
-            magCtx.lineTo(size, i * cell);
-            magCtx.stroke();
-          }
-          const centerX = (cursor.x - sourceX) * cell;
-          const centerY = (cursor.y - sourceY) * cell;
-          magCtx.strokeStyle = '#6cc07d';
-          magCtx.lineWidth = 2;
-          magCtx.strokeRect(centerX + 1, centerY + 1, cell - 2, cell - 2);
-        }
-      }
-    }
-
-    if (!cursorRef.current.inside && magnifierLabelRef.current) {
-      magnifierLabelRef.current.textContent = '—';
+    // Square brush cursor: the exact N×N footprint of the next stamp. Drawn on
+    // the canvas (never a CSS cursor) with a black+white double outline so it
+    // stays readable on light and dark textures. Clipped to the editable frame
+    // and suppressed over the comparison panel (hover is null there).
+    const hover = hoverRef.current;
+    if (hover && !spaceHeld && BRUSH_CURSOR_TOOLS.has(tool)) {
+      const edge = normalizeBrushSize(state.brushSize);
+      const offset = brushOffset(edge);
+      const cursorX = editX + (hover.x + offset) * scale;
+      const cursorY = editY + (hover.y + offset) * scale;
+      const cursorSize = Math.max(1, edge * scale);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(editX, editY, tileW, tileH);
+      ctx.clip();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+      ctx.strokeRect(cursorX, cursorY, cursorSize, cursorSize);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeRect(cursorX, cursorY, cursorSize, cursorSize);
+      ctx.restore();
     }
   };
 
@@ -856,11 +1019,71 @@ export function CanvasStage(): React.ReactElement {
         ? 'copy'
         : 'crosshair';
 
+  const handleDragOver = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!acceptsTextureDrop(event.dataTransfer)) return;
+    // Preventing the default is what allows the drop and stops the browser /
+    // Electron from treating the file as a navigation.
+    event.preventDefault();
+    event.stopPropagation();
+    acceptDrop(event.dataTransfer);
+    setDropActive(true);
+  };
+
+  const handleDragLeave = (event: ReactDragEvent<HTMLDivElement>): void => {
+    event.stopPropagation();
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setDropActive(false);
+  };
+
+  const handleDrop = (event: ReactDragEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDropActive(false);
+    const transfer = event.dataTransfer;
+    const notify = useUiStore.getState().notify;
+    const asset = readAssetDrag(transfer);
+    if (asset) {
+      // Model drags are not texture sources; ignore them without side effects.
+      if (asset.kind !== 'texture') return;
+      void (async () => {
+        const result = await pasteTextureFromPath(asset.path);
+        if (!result.ok) {
+          notify('warning', '粘贴贴图失败', result.error);
+          return;
+        }
+        notify(
+          'success',
+          '已粘贴到新图层',
+          result.clipped ? '已按左上角粘贴，超出部分被裁剪' : asset.path,
+        );
+      })();
+      return;
+    }
+    const file = droppedFiles(transfer).find((item) => /\.png$/i.test(item.name));
+    if (!file) return;
+    void (async () => {
+      const result = await pasteTextureFromFile(file);
+      if (!result.ok) {
+        notify('warning', '粘贴贴图失败', result.error);
+        return;
+      }
+      notify(
+        'success',
+        '已粘贴到新图层',
+        result.clipped ? '已按左上角粘贴，超出部分被裁剪' : file.name,
+      );
+    })();
+  };
+
   return (
     <div
       ref={containerRef}
-      className="lh-tex-stage"
+      className={`lh-tex-stage ${dropActive ? 'lh-tex-stage-drop' : ''}`}
       tabIndex={0}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       onKeyDown={(event) => {
         if (event.code === 'Space') {
           event.preventDefault();
@@ -893,12 +1116,6 @@ export function CanvasStage(): React.ReactElement {
         </div>
       ) : null}
       {tilePreview ? <div className="lh-tex-stage-badge lh-tex-stage-badge-tile">连续贴图 3×3 · 中间方块可绘制</div> : null}
-      <div className={`lh-tex-magnifier ${magnifier && hovering ? '' : 'hidden'}`}>
-        <canvas ref={magnifierRef} width={264} height={264} />
-        <span className="lh-mono" ref={magnifierLabelRef}>
-          —
-        </span>
-      </div>
     </div>
   );
 }

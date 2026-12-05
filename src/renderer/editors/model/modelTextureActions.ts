@@ -1,0 +1,573 @@
+// Shared texture actions for the model workspace.
+//
+// Historically the texture dialogs owned `bindTextureToOpenModel`; round 2 also
+// needs it for drag & drop / Ctrl+V, so the logic lives here and the dialogs
+// import it. The hook at the bottom wires the model panel (and the right model
+// sidebar) to internal asset drags, OS file drops and the in-app asset
+// clipboard without duplicating binding rules.
+
+import { createElement, useCallback, useEffect, useRef, useState } from 'react';
+import { type FaceName, type ModelElement, modelNameFromPath } from '@shared/model/modelFormat';
+import { bindTextureToModel, textureRefFromPath } from '@shared/model/textureBinding';
+import { api, errorMessage } from '../../api';
+import {
+  useAssetClipboardStore,
+  type CopiedAsset,
+} from '../../store/clipboardStore';
+import { useProjectStore } from '../../store/projectStore';
+import { useUiStore, type NotificationKind } from '../../store/uiStore';
+import { matchesShortcut } from '../../shortcuts';
+import {
+  ASSET_DRAG_MIME,
+  acceptDrop,
+  droppedFiles,
+  hasOsFileDrag,
+  readAssetDrag,
+} from '../../utils/assetTransfer';
+import {
+  canPasteElementInto,
+  elementClipboardWins,
+  pasteClipboardInto,
+  useElementClipboardStore,
+  type CopiedItem,
+  type PasteClipboardResult,
+} from './elementClipboard';
+import {
+  createGroup,
+  getSelectedGroup,
+  readModelGroups,
+  useElementGroupSelectionStore,
+  writeModelGroups,
+} from './elementGroups';
+import { useModelSession } from './session';
+
+export interface TextureBindingOutcome {
+  slot: string;
+  boundFaces: FaceName[];
+  createdSlot: boolean;
+}
+
+/** Bare refs / blockstate paths decide `assets/<namespace>` defaults. */
+function modelAssetPath(): string | null {
+  const session = useModelSession.getState();
+  if (session.path) return session.path;
+  return useProjectStore.getState().activePath;
+}
+
+function namespaceFor(path: string | null): string {
+  return /assets\/([^/]+)\//.exec(path ?? '')?.[1] ?? useModelSession.getState().namespace ?? 'minecraft';
+}
+
+function isItemModel(path: string | null): boolean {
+  return /\/models\/item\//.test(path ?? '');
+}
+
+/** True for `assets/<ns>/models|blockstates/**.json`. */
+function isModelLikePath(path: string | null): boolean {
+  return !!path && /\/(?:models|blockstates)\/.+\.json$/i.test(path.replace(/\\/g, '/'));
+}
+
+/**
+ * Binds a freshly created/imported PNG into the open model document: adds (or
+ * reuses) a texture slot, points the selected faces at `#<slot>` and persists
+ * the model JSON. One `mutateModel` call keeps slot + face changes in a single
+ * undo step.
+ *
+ * Returns null when no model is loaded (blockstate / no editor), so the texture
+ * keeps the legacy stand-alone behaviour.
+ */
+export async function bindTextureToOpenModel(
+  target: string,
+  notify: (kind: NotificationKind, text: string, detail?: string) => void,
+): Promise<TextureBindingOutcome | null> {
+  const session = useModelSession.getState();
+  const model = session.model;
+  if (!model) return null;
+  const ref = textureRefFromPath(target);
+  if (!ref) return null;
+  const binding = bindTextureToModel(model, ref, {
+    elementIndex: session.selectedElement >= 0 ? session.selectedElement : null,
+    faces: session.selectedFaces,
+  });
+  if (binding.createdSlot || binding.elements) {
+    session.mutateModel((draft) => {
+      draft.textures = binding.textures;
+      if (binding.elements) draft.elements = binding.elements;
+    }, `texture-bind-${target}`);
+    // Write the model JSON back immediately; on failure the in-memory binding is
+    // kept (still undoable) and the user is told to save from the model editor.
+    const saved = await useModelSession.getState().save();
+    if (!saved) {
+      notify('warning', '贴图已加入模型，但模型未保存', '槽位绑定保留在内存中，请在模型编辑器中手动保存');
+    }
+  }
+  return { slot: binding.slot, boundFaces: binding.boundFaces, createdSlot: binding.createdSlot };
+}
+
+/** Notification suffix with the slot number (and bound-face count). */
+export function textureBindingNote(outcome: TextureBindingOutcome | null): string {
+  if (!outcome || !outcome.slot) return '';
+  const faces = outcome.boundFaces.length > 0 ? `，已绑定 ${outcome.boundFaces.length} 个面` : '';
+  return `（槽位 #${outcome.slot}${faces}）`;
+}
+
+/**
+ * Adds an existing project texture to the open model's texture library and
+ * binds it to the selected faces (round 1 dialog behaviour, reused by drop and
+ * paste). Returns null when nothing could be bound.
+ */
+export async function addTextureToOpenModel(
+  target: string,
+  notify: (kind: NotificationKind, text: string, detail?: string) => void = useUiStore.getState().notify,
+): Promise<TextureBindingOutcome | null> {
+  const ref = textureRefFromPath(target);
+  if (!ref) {
+    notify('warning', '无法加入贴图库', `该文件不是 assets/<命名空间>/textures 下的 PNG：${target}`);
+    return null;
+  }
+  if (!useModelSession.getState().model) {
+    notify('warning', '当前没有打开的模型', target);
+    return null;
+  }
+  const outcome = await bindTextureToOpenModel(target, notify);
+  if (!outcome) return null;
+  notify('success', `已加入贴图库${textureBindingNote(outcome)}`, target);
+  return outcome;
+}
+
+/** Opens an internal project model / blockstate in the workspace. */
+export function openModelAsset(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/');
+  if (!isModelLikePath(normalized)) {
+    useUiStore.getState().notify('warning', '无法打开该文件', `不是模型或 blockstate JSON：${normalized}`);
+    return false;
+  }
+  const inProject = (useProjectStore.getState().info?.files ?? []).some((file) => file.path === normalized);
+  if (!inProject) {
+    useUiStore.getState().notify('warning', '模型不在项目内', normalized);
+    return false;
+  }
+  useProjectStore.getState().setActivePath(normalized);
+  useUiStore.getState().openEditor('model');
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Element clipboard (复制 / 粘贴元素，支持跨模型文件)
+// ---------------------------------------------------------------------------
+
+/** Toast / tooltip name for a clipboard item's source model. */
+function elementSourceLabel(copied: CopiedItem): string {
+  return copied.label?.trim() || modelNameFromPath(copied.sourcePath) || copied.sourcePath || '当前模型';
+}
+
+/** Source path + display label of the model currently open in the editor. */
+function currentModelSource(): { sourcePath: string; label: string } {
+  const session = useModelSession.getState();
+  const sourcePath = session.path ?? useProjectStore.getState().activePath ?? '';
+  return { sourcePath, label: modelNameFromPath(sourcePath) ?? '' };
+}
+
+/**
+ * Copies `model.elements[index]` (default: the selected element) into the
+ * element clipboard. Returns false when there is no element to copy, so the
+ * Ctrl+C handler can leave the OS copy behaviour untouched.
+ */
+export function copyModelElement(index?: number): boolean {
+  const session = useModelSession.getState();
+  const target = index ?? session.selectedElement;
+  const element = session.model?.elements?.[target];
+  if (!element || target < 0) return false;
+  const { sourcePath, label } = currentModelSource();
+  const copied = useElementClipboardStore.getState().copyElement(element, sourcePath, label);
+  if (!copied) return false;
+  useUiStore.getState().notify(
+    'success',
+    `已复制元素（来自 ${elementSourceLabel(copied)}）`,
+    sourcePath || undefined,
+  );
+  return true;
+}
+
+/**
+ * Copies a whole element group: every member element in the group's stored
+ * order, plus the group name. Pasting (see `pasteModelElement`) appends all of
+ * them and recreates the group in the target model.
+ */
+export function copyModelGroup(groupId: string | null | undefined): boolean {
+  const session = useModelSession.getState();
+  const elements = session.model?.elements;
+  if (!session.path || !elements) return false;
+  const groups = readModelGroups(session.path, elements.length);
+  const group = groups.find((item) => item.id === groupId);
+  if (!group) return false;
+  const members = group.elements
+    .map((index) => elements[index])
+    .filter((element): element is ModelElement => Boolean(element));
+  if (members.length === 0) {
+    useUiStore.getState().notify(
+      'warning',
+      `组「${group.name}」没有可复制的元素`,
+      '先给该组加入元素，或改复制单个元素',
+    );
+    return false;
+  }
+  const { sourcePath, label } = currentModelSource();
+  const copied = useElementClipboardStore
+    .getState()
+    .copyGroup(members, group.name, sourcePath, label);
+  if (!copied) return false;
+  useUiStore.getState().notify(
+    'success',
+    `已复制组「${copied.name}」（${members.length} 个元素）`,
+    sourcePath || undefined,
+  );
+  return true;
+}
+
+/** Ctrl+C target: the selected element (kept for the sidebar row buttons). */
+export function copySelectedElement(): boolean {
+  return copyModelElement();
+}
+
+/**
+ * Ctrl+C target: the highlighted element group when the element list has one
+ * selected, otherwise the selected element. Both branches fill the same
+ * clipboard, so Ctrl+V / the 「粘贴」 button stay content-agnostic.
+ */
+export function copyModelSelection(): boolean {
+  const session = useModelSession.getState();
+  const elementCount = session.model?.elements?.length ?? 0;
+  const groups = session.path ? readModelGroups(session.path, elementCount) : [];
+  const group = getSelectedGroup(groups);
+  if (group) return copyModelGroup(group.id);
+  return copySelectedElement();
+}
+
+/** Unique history key per paste, so consecutive pastes are separate undo steps. */
+let pasteSequence = 0;
+
+/**
+ * Appends the element clipboard content (one element, or every element of a
+ * copied group) to the current model document.
+ *
+ * - one `mutateModel` call → one undo entry (`element-paste-<n>`) and `dirty`;
+ * - deep-clones the clipboard content, so pasting twice yields independent
+ *   elements and the clipboard itself is never edited;
+ * - a group paste also creates a same-named group in the target model (renamed
+ *   `名称 2` when the name is taken there) and stores it in the project settings;
+ * - selects the first new element and notifies, but never saves the model.
+ *
+ * Returns false (with a warning toast) when the clipboard is empty or the
+ * current document cannot own elements (blockstate / parent-only model).
+ */
+export function pasteModelElement(): boolean {
+  const session = useModelSession.getState();
+  const copied = useElementClipboardStore.getState().copied;
+  if (!copied) {
+    useUiStore.getState().notify(
+      'warning',
+      '剪贴板里没有元素或组',
+      '先在元素列表选中一个元素或组，按 Ctrl+C 或点击行内的「复制」',
+    );
+    return false;
+  }
+  if (session.kind !== 'model' || !session.model) {
+    useUiStore.getState().notify(
+      'warning',
+      '当前文件不能粘贴元素',
+      'blockstate 文件没有 elements，请切换到方块模型后再粘贴',
+    );
+    return false;
+  }
+  if (!canPasteElementInto(session.model)) {
+    useUiStore.getState().notify(
+      'warning',
+      '该模型没有 elements',
+      '当前模型仅继承父模型几何；请先在元素列表点「＋」新增一个元素',
+    );
+    return false;
+  }
+  const plan: { result: PasteClipboardResult | null } = { result: null };
+  session.mutateModel((draft) => {
+    plan.result = pasteClipboardInto(draft, copied);
+  }, `element-paste-${++pasteSequence}`);
+  const pasted = plan.result;
+  if (!pasted) return false;
+  const firstIndex = pasted.indexes[0] ?? -1;
+  useModelSession.getState().selectElement(firstIndex);
+  const source = elementSourceLabel(copied);
+  if (copied.kind === 'group' && pasted.groupName) {
+    const target = useModelSession.getState();
+    const elementCount = target.model?.elements?.length ?? 0;
+    const created = createGroup(
+      readModelGroups(target.path, elementCount),
+      pasted.groupName,
+      pasted.indexes,
+    );
+    void writeModelGroups(target.path, created.groups, elementCount);
+    useUiStore.getState().notify(
+      'success',
+      `已粘贴组「${created.group.name}」（${pasted.indexes.length} 个元素）`,
+      `来自 ${source} · 已选中 #${firstIndex + 1}`,
+    );
+    return true;
+  }
+  useUiStore.getState().notify(
+    'success',
+    '已粘贴元素',
+    `来自 ${source} · 已选中 #${firstIndex + 1}`,
+  );
+  return true;
+}
+
+// The element / group clipboard survives model-file switches (cross-file paste)
+// but is dropped when another project is opened / the project is closed.
+let clipboardProject: string | null = useProjectStore.getState().info?.filePath ?? null;
+useProjectStore.subscribe((state) => {
+  const next = state.info?.filePath ?? null;
+  if (next === clipboardProject) return;
+  clipboardProject = next;
+  useElementClipboardStore.getState().clear();
+  useElementGroupSelectionStore.getState().clear();
+});
+
+// ---------------------------------------------------------------------------
+// OS file imports (drop)
+// ---------------------------------------------------------------------------
+
+/** `my texture.png` → `mytexture`; only `[a-zA-Z0-9_.-]` survives. */
+function safeAssetBaseName(fileName: string): string {
+  const base = fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_.-]/g, '')
+    .slice(0, 64);
+  return base || 'texture';
+}
+
+/** First free `folder/<base>[-N]<extension>` (case-insensitive). */
+function uniqueAssetTarget(
+  files: ReadonlyArray<{ path: string }>,
+  folder: string,
+  base: string,
+  extension: string,
+): string {
+  const existing = new Set(files.map((file) => file.path.toLowerCase()));
+  for (let index = 0; index < 1000; index++) {
+    const suffix = index === 0 ? '' : `-${index}`;
+    const target = `${folder}/${base}${suffix}${extension}`;
+    if (!existing.has(target.toLowerCase())) return target;
+  }
+  return `${folder}/${base}-${Date.now()}${extension}`;
+}
+
+async function importOsPng(file: File): Promise<string> {
+  const targetPath = modelAssetPath();
+  const folder = `assets/${namespaceFor(targetPath)}/textures/${isItemModel(targetPath) ? 'item' : 'block'}`;
+  const target = uniqueAssetTarget(
+    useProjectStore.getState().info?.files ?? [],
+    folder,
+    safeAssetBaseName(file.name),
+    '.png',
+  );
+  await api.project.writeFile(target, new Uint8Array(await file.arrayBuffer()));
+  await useProjectStore.getState().refresh();
+  return target;
+}
+
+async function importOsModel(file: File): Promise<string> {
+  const text = (await file.text()).replace(/^\uFEFF/, '');
+  // Fail before writing when the file is not valid JSON.
+  JSON.parse(text);
+  const targetPath = modelAssetPath();
+  const target = uniqueAssetTarget(
+    useProjectStore.getState().info?.files ?? [],
+    `assets/${namespaceFor(targetPath)}/models/block`,
+    safeAssetBaseName(file.name),
+    '.json',
+  );
+  await api.project.writeFile(target, new TextEncoder().encode(text));
+  await useProjectStore.getState().refresh();
+  return target;
+}
+
+// ---------------------------------------------------------------------------
+// Drop / paste handling
+// ---------------------------------------------------------------------------
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+async function handleClipboardAsset(asset: CopiedAsset): Promise<void> {
+  if (asset.kind === 'model') {
+    openModelAsset(asset.path);
+    return;
+  }
+  await addTextureToOpenModel(asset.path);
+}
+
+async function handleDrop(dataTransfer: DataTransfer | null): Promise<void> {
+  const asset = readAssetDrag(dataTransfer);
+  if (asset) {
+    if (asset.kind === 'model') {
+      openModelAsset(asset.path);
+      return;
+    }
+    await addTextureToOpenModel(asset.path);
+    return;
+  }
+
+  const files = droppedFiles(dataTransfer);
+  for (const file of files) {
+    try {
+      if (/\.png$/i.test(file.name)) {
+        const target = await importOsPng(file);
+        await addTextureToOpenModel(target);
+      } else if (/\.json$/i.test(file.name)) {
+        const target = await importOsModel(file);
+        openModelAsset(target);
+      } else {
+        useUiStore.getState().notify('warning', '不支持拖入该文件类型', file.name);
+      }
+    } catch (err) {
+      useUiStore.getState().notify('error', '拖入文件失败', `${file.name}：${errorMessage(err)}`);
+    }
+  }
+}
+
+/** True when a drag carries an internal asset payload or OS files. */
+function dragHasAsset(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  if (hasOsFileDrag(dataTransfer)) return true;
+  return Array.from(dataTransfer.types ?? []).includes(ASSET_DRAG_MIME);
+}
+
+export interface ModelAssetDropHandlers {
+  onDragEnter(event: React.DragEvent<HTMLElement>): void;
+  onDragOver(event: React.DragEvent<HTMLElement>): void;
+  onDragLeave(event: React.DragEvent<HTMLElement>): void;
+  onDrop(event: React.DragEvent<HTMLElement>): void;
+}
+
+export interface ModelAssetDrop {
+  /** True while a supported drag hovers the host element. */
+  dragging: boolean;
+  /** Attach to the host element (`ModelEditor` root / model sidebar). */
+  dropProps: ModelAssetDropHandlers;
+  /** Highlight layer rendered inside the host element. */
+  overlay: React.ReactNode;
+}
+
+/**
+ * Drag & drop + Ctrl+C / Ctrl+V target shared by the model panel root and the
+ * right model sidebar.
+ *
+ * - internal texture: add to the texture library + bind the selected faces;
+ * - internal model: open it in the model editor;
+ * - OS PNG: import under the model namespace, then bind;
+ * - OS JSON: import as `assets/<ns>/models/block/<name>.json`, then open;
+ * - Ctrl+C: copy the selected group (when the element list highlights one), else
+ *   the selected element into the element clipboard;
+ * - Ctrl+V: paste the newest clipboard — element / group (incl. across model
+ *   files, a group recreates its grouping in the target) when the element
+ *   clipboard was filled last, otherwise the in-app asset clipboard.
+ */
+export function useModelAssetDrop(): ModelAssetDrop {
+  const [dragging, setDragging] = useState(false);
+  const depthRef = useRef(0);
+
+  const onDragEnter = useCallback((event: React.DragEvent<HTMLElement>): void => {
+    if (!dragHasAsset(event.dataTransfer)) return;
+    event.preventDefault();
+    depthRef.current += 1;
+    setDragging(true);
+  }, []);
+
+  const onDragOver = useCallback((event: React.DragEvent<HTMLElement>): void => {
+    if (!dragHasAsset(event.dataTransfer)) return;
+    event.preventDefault();
+    acceptDrop(event.dataTransfer);
+  }, []);
+
+  const onDragLeave = useCallback((event: React.DragEvent<HTMLElement>): void => {
+    event.preventDefault();
+    depthRef.current = Math.max(0, depthRef.current - 1);
+    if (depthRef.current === 0) setDragging(false);
+  }, []);
+
+  const onDrop = useCallback((event: React.DragEvent<HTMLElement>): void => {
+    if (!dragHasAsset(event.dataTransfer)) return;
+    event.preventDefault();
+    depthRef.current = 0;
+    setDragging(false);
+    void handleDrop(event.dataTransfer);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // The panel root and the model sidebar both mount this hook; the first
+      // handler claims the shortcut, the second sees `defaultPrevented`.
+      if (event.defaultPrevented) return;
+      // Element copy/paste use the user-customisable shortcut registry.
+      const copyAction = matchesShortcut(event, 'model.copyElement');
+      const pasteAction = matchesShortcut(event, 'model.pasteElement');
+      if (!copyAction && !pasteAction) return;
+      if (useUiStore.getState().activeEditor !== 'model') return;
+      // Only a model / blockstate document makes the model panel meaningful.
+      if (!isModelLikePath(useProjectStore.getState().activePath)) return;
+      if (isTextEntryTarget(event.target)) return;
+      // Never steal the tree's own copy / paste shortcuts.
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest('.lh-project-tree, .lh-tree-embedded, .lh-tex-editor')
+      ) {
+        return;
+      }
+      // Do not copy / paste into an open dialog (import / create / settings…).
+      if (document.querySelector('.lh-modal-backdrop')) return;
+
+      if (copyAction) {
+        // No selected element / group → keep the system copy (e.g. selected text).
+        if (!copyModelSelection()) return;
+        event.preventDefault();
+        return;
+      }
+
+      // Paste: whichever clipboard was filled last wins. Copying a texture in
+      // the project tree (asset clipboard) therefore still pastes the texture,
+      // while copying a model element / group pastes that content — even across
+      // files. Elements and groups share the same `copiedAt` clock.
+      const copied = useElementClipboardStore.getState().copied;
+      const asset = useAssetClipboardStore.getState().asset;
+      if (copied && elementClipboardWins(copied.copiedAt, asset?.copiedAt)) {
+        event.preventDefault();
+        pasteModelElement();
+        return;
+      }
+      if (!asset) return;
+      event.preventDefault();
+      void handleClipboardAsset(asset);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return {
+    dragging,
+    dropProps: { onDragEnter, onDragOver, onDragLeave, onDrop },
+    overlay: dragging
+      ? createElement(
+          'div',
+          { className: 'lh-mmodel-drop-overlay', 'aria-hidden': true },
+          createElement(
+            'span',
+            { className: 'lh-mmodel-drop-overlay-text' },
+            '松开：贴图加入贴图库 / 模型直接打开',
+          ),
+        )
+      : null,
+  };
+}
