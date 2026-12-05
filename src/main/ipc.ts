@@ -1,7 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { IPC } from '@shared/ipcChannels';
+import { APP_VERSION } from '@shared/appVersion';
 import type {
   AppEvent,
   BatchExportRequest,
@@ -15,6 +17,7 @@ import type {
   PackImportRequest,
   ProgressState,
   ProjectConfig,
+  QqGroupResult,
   ReferenceSourceKind,
   SaveFileOptions,
   UpdatePreferences,
@@ -32,6 +35,7 @@ import { HomeService } from './services/homeService';
 import { LogService } from './services/logService';
 import { UpdateService } from './services/updateService';
 import { ensureOfficialClientJar } from './services/minecraftService';
+import { DEFAULT_USER_DATA_DIR, changeDataDirectory } from './services/dataDir';
 import { pathExists } from './utils/fsx';
 import { packThumbnail } from './utils/thumbnail';
 
@@ -52,6 +56,47 @@ function detectResourcePacksDir(): string | null {
     }
   }
   return null;
+}
+
+/** QQ group shown in About and the README. */
+const QQ_GROUP = '1136436393';
+
+/** Windows process names used by the classic and NT QQ clients. */
+function detectQqRunning(): Promise<boolean> {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile(
+      'tasklist',
+      ['/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 3000, maxBuffer: 2 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error) {
+          resolve(false);
+          return;
+        }
+        resolve(/\b(?:QQ|QQNT|QQProtect|QQScLauncher)\.exe\b/i.test(stdout));
+      },
+    );
+  });
+}
+
+/**
+ * Opens the QQ group card when QQ is running; otherwise copies the group number
+ * so the renderer can tell the user to search for it manually.
+ */
+async function joinQqGroup(): Promise<QqGroupResult> {
+  const running = await detectQqRunning();
+  if (running) {
+    const url = `mqqapi://card/show_pslcard?src_type=internal&version=1&uin=${QQ_GROUP}&card_type=group&source=qrcode`;
+    try {
+      await shell.openExternal(url);
+      return { group: QQ_GROUP, running: true, opened: true, copied: false };
+    } catch (err) {
+      console.warn('[qq] 打开 QQ 加群页失败，改为复制群号', err);
+    }
+  }
+  clipboard.writeText(QQ_GROUP);
+  return { group: QQ_GROUP, running, opened: false, copied: true };
 }
 
 let store: ProjectStore | null = null;
@@ -98,6 +143,23 @@ export async function initServices(): Promise<void> {
   await homeService.load();
   updateService = new UpdateService(userDataDir, app.getVersion(), (input, init) => net.fetch(input, init));
   await updateService.load();
+}
+
+/**
+ * Refreshes the version/adapter table in the background (at most once per six
+ * hours). Keeps future Mojang format changes flowing without a manual click in
+ * Settings, while a failed fetch stays silent.
+ */
+export async function refreshVersionDataInBackground(): Promise<void> {
+  if (!versionService) return;
+  const updatedAt = Date.parse(versionService.data.updatedAt);
+  if (Number.isFinite(updatedAt) && Date.now() - updatedAt < 6 * 60 * 60 * 1000) return;
+  try {
+    const result = await versionService.update(false);
+    if (result.updated) emit({ type: 'versions:updated', source: result.source });
+  } catch (error) {
+    getLogService().warn('versions', '后台版本/适配规则更新失败', String(error));
+  }
 }
 
 /**
@@ -295,17 +357,37 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.appInfo,
     wrap(async () => ({
-      appVersion: app.getVersion(),
+      appVersion: APP_VERSION,
       electron: process.versions.electron,
       chromium: process.versions.chrome,
       node: process.versions.node,
       platform: process.platform,
       userDataPath: app.getPath('userData'),
+      defaultUserDataPath: DEFAULT_USER_DATA_DIR,
+      customDataDir: path.resolve(app.getPath('userData')) !== path.resolve(DEFAULT_USER_DATA_DIR),
       appName: '灵织绘梦 · 材质工坊',
       documentsPath: app.getPath('documents'),
       minecraftResourcePacksDir: detectResourcePacksDir(),
       logsPath: getLogService().directory,
     })),
+  );
+
+  ipcMain.handle(
+    IPC.appJoinQqGroup,
+    wrap(async () => joinQqGroup()),
+  );
+
+  ipcMain.handle(
+    IPC.appSetDataDir,
+    wrap(async (target: string | null) => {
+      const result = await changeDataDirectory(target);
+      // Give IPC a moment to deliver the result before the relaunch cuts it off.
+      setTimeout(() => {
+        app.relaunch();
+        app.exit(0);
+      }, 900);
+      return result;
+    }),
   );
 
   ipcMain.handle(
@@ -327,6 +409,20 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const result = await dialog.showOpenDialog(win!, {
         title: title ?? '选择文件夹',
         properties: ['openDirectory', 'createDirectory'],
+      });
+      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.dialogOpenImage,
+    wrap(async (defaultPath?: string) => {
+      const win = getWindow();
+      const result = await dialog.showOpenDialog(win!, {
+        title: '选择贴图',
+        defaultPath: defaultPath || undefined,
+        properties: ['openFile'],
+        filters: [{ name: 'PNG 贴图', extensions: ['png'] }],
       });
       return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
     }),
@@ -534,6 +630,19 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   );
 
   ipcMain.handle(
+    IPC.projectImportFile,
+    wrap(async (sourcePath: string, targetPath: string) => {
+      if (!/\.png$/i.test(sourcePath)) throw new Error('只能导入 .png 贴图');
+      const current = requireStore();
+      const data = new Uint8Array(await fs.promises.readFile(sourcePath));
+      const entry = await current.writeFile(targetPath, data);
+      await current.setProgress(targetPath, 'modified');
+      updateWindowTitle(current);
+      return entry;
+    }),
+  );
+
+  ipcMain.handle(
     IPC.projectDeleteFile,
     wrap(async (relPath: string) => {
       const current = requireStore();
@@ -678,11 +787,16 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const win = getWindow();
       let outputPath = request.outputPath;
       if (!outputPath) {
-        const suffix = `${current.config.name}-${request.target.edition}-${request.target.version}`;
+        const suffix = `${current.config.name}-${current.config.packVersion}-${request.target.edition}-${request.target.version}`;
+        const extension = exportEngine.exportArchiveExtension(request.target.edition);
+        const filter =
+          request.target.edition === 'bedrock'
+            ? { name: 'Minecraft 基岩版资源包', extensions: ['mcpack'] }
+            : { name: 'ZIP', extensions: ['zip'] };
         const result = await dialog.showSaveDialog(win!, {
           title: '导出材质包',
-          defaultPath: path.join(app.getPath('documents'), `${suffix}.zip`),
-          filters: [{ name: 'ZIP', extensions: ['zip'] }],
+          defaultPath: path.join(app.getPath('documents'), `${suffix}.${extension}`),
+          filters: [filter],
         });
         if (result.canceled || !result.filePath) throw new Error('已取消导出');
         outputPath = result.filePath;
@@ -701,6 +815,12 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
         `${result.fileCount} 个文件 · ${result.bytes} 字节`,
       );
+      if (result.changeReportPath) {
+        getLogService().info('export', `变更说明已生成：${result.changeReportPath}`);
+      }
+      if (result.changeReportError) {
+        getLogService().warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputPath);
+      }
       return result;
     }),
   );
@@ -739,6 +859,12 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
           ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
         ].join('\n'),
       );
+      if (result.changeReportPath) {
+        log.info('export', `变更说明已生成：${result.changeReportPath}`);
+      }
+      if (result.changeReportError) {
+        log.warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputDir);
+      }
       return result;
     }),
   );
@@ -893,6 +1019,13 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.referenceListFiles,
     wrap(async () => reference.listReferenceFiles(requireStore())),
+  );
+
+  ipcMain.handle(
+    IPC.referenceCopyToProject,
+    wrap(async (paths: string[], options?: { overwrite?: boolean }) =>
+      reference.copyReferenceToProject(requireStore(), paths, options),
+    ),
   );
 
   ipcMain.handle(

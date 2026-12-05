@@ -20,11 +20,13 @@ const EXTRA_LABELS: Record<string, string> = {
   preview: '预览',
   queue: '绘制队列',
   diff: '文件对比',
+  reference: '原版预览',
 };
 
 /** Height 46px tab strip between the workspace header and the body. */
 export function WorkspaceTabs(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
+  const activeSource = useProjectStore((s) => s.activeSource);
   const activeEditor = useUiStore((s) => s.activeEditor);
   const extraEditors = useUiStore((s) => s.extraEditors);
   const openEditor = useUiStore((s) => s.openEditor);
@@ -45,6 +47,7 @@ export function WorkspaceTabs(): React.ReactElement {
   }, [activeEditor, extraEditors]);
 
   const displayPath = info ? info.filePath.replace(/\\/g, '/') : '';
+  const referenceMode = activeSource === 'reference';
 
   const zoomBy = (factor: number): void => {
     const store = useTextureEditorStore.getState();
@@ -82,6 +85,8 @@ export function WorkspaceTabs(): React.ReactElement {
                 type="button"
                 className={`lh-workspace-editor-tab${activeEditor === tab.id ? ' active' : ''}`}
                 aria-pressed={activeEditor === tab.id}
+                disabled={referenceMode}
+                title={referenceMode ? '原版文件为只读预览；复制到项目后可编辑' : undefined}
                 onClick={() => openEditor(tab.id)}
               >
                 {tab.label}
@@ -100,40 +105,61 @@ export function WorkspaceTabs(): React.ReactElement {
                   type="button"
                   className="lh-workspace-extra-label"
                   aria-pressed={activeEditor === view}
+                  disabled={referenceMode && view !== 'reference'}
+                  title={referenceMode && view !== 'reference' ? '原版文件为只读预览' : undefined}
                   onClick={() => openEditor(view)}
                 >
                   {EXTRA_LABELS[view] ?? view}
                 </button>
-                <button
-                  type="button"
-                  className="lh-workspace-extra-close"
-                  title={`关闭${EXTRA_LABELS[view] ?? view}`}
-                  aria-label={`关闭${EXTRA_LABELS[view] ?? view}`}
-                  onClick={() => closeEditor(view)}
-                >
-                  ✕
-                </button>
+                {view !== 'reference' && (
+                  <button
+                    type="button"
+                    className="lh-workspace-extra-close"
+                    title={`关闭${EXTRA_LABELS[view] ?? view}`}
+                    aria-label={`关闭${EXTRA_LABELS[view] ?? view}`}
+                    onClick={() => closeEditor(view)}
+                  >
+                    ✕
+                  </button>
+                )}
+                {view === 'reference' && (
+                  <button
+                    type="button"
+                    className="lh-workspace-extra-close"
+                    title="关闭原版预览"
+                    aria-label="关闭原版预览"
+                    onClick={() => {
+                      // Leaving the read-only viewer returns to the project side.
+                      useProjectStore.getState().setActivePath(null, 'project');
+                      closeEditor(view);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             </Fragment>
           ))}
         </nav>
 
-        <div className="lh-workspace-zoom" role="group" aria-label="缩放">
-          <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
-            −
-          </button>
-          <button
-            type="button"
-            className="lh-workspace-zoom-value"
-            title="适应窗口"
-            onClick={() => requestFit()}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button type="button" className="lh-workspace-zoom-btn" title="放大" onClick={() => zoomBy(1.2)}>
-            +
-          </button>
-        </div>
+        {!referenceMode && (
+          <div className="lh-workspace-zoom" role="group" aria-label="缩放">
+            <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
+              −
+            </button>
+            <button
+              type="button"
+              className="lh-workspace-zoom-value"
+              title="适应窗口"
+              onClick={() => requestFit()}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button type="button" className="lh-workspace-zoom-btn" title="放大" onClick={() => zoomBy(1.2)}>
+              +
+            </button>
+          </div>
+        )}
 
         {extraEditors.length === 0 && (
           <span className="lh-workspace-tabs-path" title={info?.filePath ?? ''}>

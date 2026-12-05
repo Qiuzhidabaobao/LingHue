@@ -1,7 +1,10 @@
 import type { BedrockVersionEntry, JavaVersionEntry, PathTransform, VersionData } from '@shared/types';
+import { BUILTIN_VERSION_ADAPTERS } from './versionAdapters';
 
 // Built-in offline version table (§4.2). The online update merges newer entries
 // on top of this data, so shipping a stale table never blocks new MC versions.
+// Format capability switches (1.21.4 items/, 1.21.9 min_format) live in
+// `versionAdapters.ts` and are merged into `javaAdapters` below.
 //
 // Java `pack_format` source: Minecraft Wiki "Pack format" (resource pack column).
 // Only release versions are listed; snapshots are intentionally omitted because
@@ -227,9 +230,10 @@ export const BUILTIN_PATH_TRANSFORMS: PathTransform[] = [
 
 export const BUILTIN_VERSION_DATA: VersionData = {
   formatVersion: 1,
-  updatedAt: '2026-12-03T00:00:00.000Z',
+  updatedAt: '2026-12-05T00:00:00.000Z',
   source: 'builtin',
   java: BUILTIN_JAVA_VERSIONS,
   bedrock: BUILTIN_BEDROCK_VERSIONS,
   pathTransforms: BUILTIN_PATH_TRANSFORMS,
+  javaAdapters: BUILTIN_VERSION_ADAPTERS,
 };

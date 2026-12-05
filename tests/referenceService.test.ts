@@ -6,6 +6,7 @@ import { ProjectStore } from '@main/services/projectStore';
 import {
   MAX_REFERENCE_BYTES,
   clearReference,
+  copyReferenceToProject,
   importReference,
   listReferenceFiles,
   readReferenceFile,
@@ -52,7 +53,7 @@ afterEach(async () => {
 });
 
 describe('referenceService (M5 §4.5 原版包导入)', () => {
-  it('indexes only textures/lang/models/blockstates and normalises paths', async () => {
+  it('indexes every non-sound asset, root pack files and normalises paths', async () => {
     const current = await newStore();
     const jarPath = await writeZip('vanilla.jar', [
       { path: 'assets/minecraft/textures/block/stone.png', data: bytes([1, 2, 3]) },
@@ -61,12 +62,17 @@ describe('referenceService (M5 §4.5 原版包导入)', () => {
       { path: 'assets/minecraft/lang/zh_cn.json', data: bytes([123, 125]) },
       { path: 'assets/minecraft/models/block/stone.json', data: bytes([123, 125]) },
       { path: 'assets/minecraft/blockstates/stone.json', data: bytes([123, 125]) },
+      { path: 'assets/minecraft/font/default.json', data: bytes([123, 125]) },
+      { path: 'assets/minecraft/icons.png', data: bytes([7]) },
+      { path: 'assets/minecraft/shaders/core/position.vsh', data: bytes([35]) },
+      { path: 'assets/minecraft/sounds.json', data: bytes([123, 125]) },
       { path: 'assets/minecraft/sounds/block/stone.ogg', data: bytes([0]) },
       { path: 'assets/mymod/textures/gui/icon.png', data: bytes([5]) },
       { path: 'textures/block/legacy.png', data: bytes([6]) },
       { path: 'META-INF/MANIFEST.MF', data: bytes([0]) },
       { path: 'net/minecraft/Some.class', data: bytes([0]) },
       { path: 'pack.mcmeta', data: bytes([0]) },
+      { path: 'pack.png', data: bytes([1]) },
       { path: 'README.md', data: bytes([0]) },
     ]);
 
@@ -74,23 +80,26 @@ describe('referenceService (M5 §4.5 原版包导入)', () => {
     expect(summary.available).toBe(true);
     expect(summary.sourceKind).toBe('jar');
     expect(summary.readable).toBe(true);
-    expect(summary.fileCount).toBe(7);
+    expect(summary.fileCount).toBe(13);
 
     const files = await listReferenceFiles(current);
     const paths = files.map((entry) => entry.path);
     expect(paths.slice().sort()).toEqual(
       [
         'assets/minecraft/blockstates/stone.json',
+        'assets/minecraft/font/default.json',
+        'assets/minecraft/icons.png',
         'assets/minecraft/lang/zh_cn.json',
         'assets/minecraft/models/block/stone.json',
+        'assets/minecraft/shaders/core/position.vsh',
+        'assets/minecraft/sounds.json',
         'assets/minecraft/textures/block/dirt.png',
         'assets/minecraft/textures/block/legacy.png',
         'assets/minecraft/textures/block/stone.png',
         'assets/mymod/textures/gui/icon.png',
+        'pack.mcmeta',
+        'pack.png',
       ].sort(),
-    );
-    expect(paths.every((entry) => /^assets\/[^/]+\/(textures|lang|models|blockstates)\//.test(entry))).toBe(
-      true,
     );
     expect(paths.some((entry) => entry.startsWith('META-INF') || entry.endsWith('.class'))).toBe(false);
     expect(paths.some((entry) => entry.includes('/sounds/'))).toBe(false);
@@ -103,6 +112,9 @@ describe('referenceService (M5 §4.5 原版包导入)', () => {
 
     const dirt = await readReferenceFile(current, 'assets/minecraft/textures/block/dirt.png');
     expect(Array.from(dirt)).toEqual([4]);
+    const font = await readReferenceFile(current, 'assets/minecraft/font/default.json');
+    expect(Array.from(font)).toEqual([123, 125]);
+    expect(Array.from(await readReferenceFile(current, 'pack.mcmeta'))).toEqual([0]);
     await expect(readReferenceFile(current, 'assets/minecraft/textures/block/missing.png')).rejects.toThrow(
       /没有该文件/,
     );
@@ -175,7 +187,71 @@ describe('referenceService (M5 §4.5 原版包导入)', () => {
       { path: 'assets/minecraft/sounds/a.ogg', data: bytes([1]) },
       { path: 'META-INF/MANIFEST.MF', data: bytes([1]) },
     ]);
-    await expect(importReference(current, 'jar', jarPath)).rejects.toThrow(/textures\/ lang\/ models\/ blockstates/);
+    await expect(importReference(current, 'jar', jarPath)).rejects.toThrow(/可索引的资源文件/);
+  });
+
+  it('copies reference files and folders into the project', async () => {
+    const current = await newStore();
+    const jarPath = await writeZip('copy.jar', [
+      { path: 'assets/minecraft/textures/block/stone.png', data: bytes([1, 2, 3]) },
+      { path: 'assets/minecraft/textures/block/dirt.png', data: bytes([4]) },
+      { path: 'assets/minecraft/font/default.json', data: bytes([123, 125]) },
+      { path: 'pack.mcmeta', data: bytes([9]) },
+    ]);
+    await importReference(current, 'jar', jarPath);
+
+    // Single file copy.
+    const single = await copyReferenceToProject(current, [
+      'assets/minecraft/textures/block/stone.png',
+    ]);
+    expect(single.copied).toEqual(['assets/minecraft/textures/block/stone.png']);
+    expect(single.skipped).toEqual([]);
+    expect(Array.from(await current.readFile('assets/minecraft/textures/block/stone.png'))).toEqual([
+      1, 2, 3,
+    ]);
+    const session = await current.sessionInfo();
+    expect(session.config.progress['assets/minecraft/textures/block/stone.png']?.state).toBe('modified');
+
+    // Second copy skips the existing project file.
+    const skipped = await copyReferenceToProject(current, [
+      'assets/minecraft/textures/block/stone.png',
+    ]);
+    expect(skipped.copied).toEqual([]);
+    expect(skipped.skipped).toEqual(['assets/minecraft/textures/block/stone.png']);
+
+    // Overwrite restores the vanilla bytes.
+    await current.writeFile('assets/minecraft/textures/block/stone.png', bytes([7]));
+    const overwritten = await copyReferenceToProject(
+      current,
+      ['assets/minecraft/textures/block/stone.png'],
+      { overwrite: true },
+    );
+    expect(overwritten.overwritten).toEqual(['assets/minecraft/textures/block/stone.png']);
+    expect(Array.from(await current.readFile('assets/minecraft/textures/block/stone.png'))).toEqual([
+      1, 2, 3,
+    ]);
+
+    // Directory copy copies every file below the prefix.
+    const folder = await copyReferenceToProject(current, ['assets/minecraft/font']);
+    expect(folder.copied).toEqual(['assets/minecraft/font/default.json']);
+    expect(Array.from(await current.readFile('assets/minecraft/font/default.json'))).toEqual([
+      123, 125,
+    ]);
+
+    // Root pack files can be copied too (the project already has its own
+    // pack.mcmeta, so an overwrite is required).
+    const root = await copyReferenceToProject(current, ['pack.mcmeta'], { overwrite: true });
+    expect(root.copied).toEqual(['pack.mcmeta']);
+    const copiedMeta = JSON.parse(new TextDecoder().decode(await current.readFile('pack.mcmeta')));
+    expect(copiedMeta.pack.version).toBe('v1.0');
+    expect(copiedMeta.pack.game_version).toBe('1.21.4');
+  });
+
+  it('rejects copying when the reference pack is missing', async () => {
+    const current = await newStore();
+    await expect(
+      copyReferenceToProject(current, ['assets/minecraft/textures/block/stone.png']),
+    ).rejects.toThrow(/尚未导入/);
   });
 
   it('rejects an archive larger than the 200 MB limit before reading it', async () => {

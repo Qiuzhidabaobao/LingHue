@@ -2,6 +2,7 @@ import type {
   BatchExportRequest,
   BatchExportResult,
   BedrockVersionEntry,
+  ChangeReportBaseline,
   Edition,
   ExportMode,
   ExportRequest,
@@ -14,7 +15,24 @@ import type {
   ValidationIssue,
   VersionData,
 } from '@shared/types';
-import { mapExportPath, transformJavaPath, type PathMapContext } from '@shared/export/pathMap';
+import { isLegacyJavaVersion, mapExportPath, type PathMapContext } from '@shared/export/pathMap';
+import {
+  buildChangeReport,
+  buildChangeReportFileName,
+  compareProjectFiles,
+  isChangeReportPath,
+  withReportNameSuffix,
+} from '@shared/export/changeReport';
+import {
+  resolveItemModelFormat,
+  resolvePackMetaFormatStyle,
+  resolvePackMetaSchema,
+} from '@shared/export/versionCapabilities';
+import {
+  legacyBlockstateModelRef,
+  legacyParentRef,
+  legacyTextureRef,
+} from '@shared/export/legacyNames';
 import { packSupportedRange, parsePackMeta } from '@shared/packmeta';
 import { parseAnimationMeta, toFlipbookEntry } from '@shared/animation';
 import {
@@ -120,53 +138,90 @@ function packDescription(store: ProjectStore): string {
 }
 
 function isLegacyJavaTarget(versions: VersionData, versionId: string): boolean {
-  const entry = versions.java.find((version) => version.id === versionId);
-  if (entry) return entry.langFormat === 'legacy';
-  return compareVersionIds(versionId, '1.13') < 0;
+  return isLegacyJavaVersion(versions, versionId);
 }
 
-/** Maps a model texture slot reference (`block/stone`) through the rename table. */
-function flattenTextureRef(ref: string, targetVersion: string, versions: VersionData): string {
-  const colon = ref.indexOf(':');
-  const namespace = colon > 0 ? ref.slice(0, colon) : 'minecraft';
-  const rest = colon > 0 ? ref.slice(colon + 1) : ref;
-  if (namespace !== 'minecraft' || rest.length === 0) return ref;
-
-  const texturePath = `assets/minecraft/textures/${rest}.png`;
-  const mapped = transformJavaPath(texturePath, targetVersion, versions);
-  const prefix = 'assets/minecraft/textures/';
-  if (!mapped.startsWith(prefix) || !mapped.endsWith('.png')) return ref;
-  const mappedRest = mapped.slice(prefix.length, -'.png'.length);
-  return colon > 0 ? `${namespace}:${mappedRest}` : mappedRest;
-}
+// ---------------------------------------------------------------------------
+// Java < 1.13 JSON conversion
+// ---------------------------------------------------------------------------
 
 /**
- * Java < 1.13 models must reference the flattened texture folders
- * (`blocks/stone`), otherwise a model included in an old-version pack points at
- * a texture path that no longer exists. Only model files are touched; blockstate
- * and parent paths keep their names across 1.13.
+ * Rewrites a model JSON document for a 1.12.2 target:
+ *   * `textures` values (`block/oak_planks` → `blocks/planks_oak`)
+ *   * `parent` references (`block/white_carpet` → `block/carpet_white`)
+ *
+ * Unknown fields are preserved by mutating the parsed document and re-emitting
+ * it with the shared pretty-JSON helper.
  */
-function rewriteLegacyModelTextures(data: Uint8Array, targetVersion: string, versions: VersionData): Uint8Array {
+function rewriteLegacyModelJson(data: Uint8Array): Uint8Array {
   let parsed: unknown;
   try {
     parsed = JSON.parse(strFromU8(data));
   } catch {
     return data;
   }
-  if (!isRecord(parsed) || !isRecord(parsed.textures)) return data;
+  if (!isRecord(parsed)) return data;
 
   let changed = false;
-  const textures: Record<string, unknown> = { ...parsed.textures };
-  for (const [slot, value] of Object.entries(textures)) {
-    if (typeof value !== 'string' || value.startsWith('#')) continue;
-    const mapped = flattenTextureRef(value, targetVersion, versions);
-    if (mapped !== value) {
-      textures[slot] = mapped;
+  if (typeof parsed.parent === 'string') {
+    const mapped = legacyParentRef(parsed.parent);
+    if (mapped.name !== parsed.parent) {
+      parsed.parent = mapped.name;
       changed = true;
     }
   }
-  if (!changed) return data;
-  return jsonToBytes({ ...parsed, textures });
+  if (isRecord(parsed.textures)) {
+    const textures = parsed.textures;
+    for (const [slot, value] of Object.entries(textures)) {
+      if (typeof value !== 'string' || value.startsWith('#')) continue;
+      const mapped = legacyTextureRef(value);
+      if (mapped.name !== value) {
+        textures[slot] = mapped.name;
+        changed = true;
+      }
+    }
+  }
+  return changed ? jsonToBytes(parsed) : data;
+}
+
+/**
+ * Rewrites a blockstate JSON document for a 1.12.2 target. 1.12.2 blockstates
+ * reference models without the modern `block/` folder
+ * (`block/oak_slab` → `half_slab_oak`), including `variants` arrays and
+ * `multipart[*].apply`.
+ */
+function rewriteLegacyBlockstateJson(data: Uint8Array): Uint8Array {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(strFromU8(data));
+  } catch {
+    return data;
+  }
+  if (!isRecord(parsed)) return data;
+
+  let changed = false;
+  const rewriteVariantValue = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) rewriteVariantValue(item);
+      return;
+    }
+    if (!isRecord(value) || typeof value.model !== 'string') return;
+    const mapped = legacyBlockstateModelRef(value.model);
+    if (mapped.name !== value.model) {
+      value.model = mapped.name;
+      changed = true;
+    }
+  };
+
+  if (isRecord(parsed.variants)) {
+    for (const value of Object.values(parsed.variants)) rewriteVariantValue(value);
+  }
+  if (Array.isArray(parsed.multipart)) {
+    for (const entry of parsed.multipart) {
+      if (isRecord(entry)) rewriteVariantValue(entry.apply);
+    }
+  }
+  return changed ? jsonToBytes(parsed) : data;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -235,6 +290,78 @@ async function readJsonObject(
       message: `${relativePath} 解析失败：${errorMessage(error)}`,
     });
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Legacy (≤1.12.2) rename coverage warnings
+// ---------------------------------------------------------------------------
+
+type LegacyUnmappedReporter = (path: string, name: string, reason?: string) => void;
+
+/**
+ * Reads model / blockstate JSON once and reports references that the 1.12.2
+ * rename table cannot convert. The files themselves are still exported; the
+ * warning tells the author which resource has no old-version counterpart.
+ *
+ * Version overlay trees are skipped here for the same reason as
+ * `validateJavaReferences`: they target another asset layout.
+ */
+async function collectLegacyUnmappedWarnings(
+  store: ProjectStore,
+  files: FileEntry[],
+  report: LegacyUnmappedReporter,
+): Promise<void> {
+  for (const file of files) {
+    const normalized = file.path.replace(/\\/g, '/');
+    if (!normalized.startsWith('assets/')) continue;
+    const isModel = /^assets\/[^/]+\/models\/.+\.json$/i.test(normalized);
+    const isBlockstate = /^assets\/[^/]+\/blockstates\/.+\.json$/i.test(normalized);
+    if (!isModel && !isBlockstate) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(strFromU8(await store.readFile(file.path)));
+    } catch {
+      // `validateJavaReferences` already reports unreadable JSON.
+      continue;
+    }
+    if (!isRecord(parsed)) continue;
+
+    if (isModel) {
+      if (typeof parsed.parent === 'string') {
+        const mapped = legacyParentRef(parsed.parent);
+        if (mapped.unmapped) report(file.path, parsed.parent, mapped.reason);
+      }
+      if (isRecord(parsed.textures)) {
+        for (const value of Object.values(parsed.textures)) {
+          if (typeof value !== 'string' || value.startsWith('#')) continue;
+          const mapped = legacyTextureRef(value);
+          if (mapped.unmapped) report(file.path, value, mapped.reason);
+        }
+      }
+      continue;
+    }
+
+    const variants: unknown[] = [];
+    if (isRecord(parsed.variants)) {
+      for (const value of Object.values(parsed.variants)) {
+        if (Array.isArray(value)) variants.push(...value);
+        else variants.push(value);
+      }
+    }
+    if (Array.isArray(parsed.multipart)) {
+      for (const entry of parsed.multipart) {
+        if (!isRecord(entry)) continue;
+        if (Array.isArray(entry.apply)) variants.push(...entry.apply);
+        else variants.push(entry.apply);
+      }
+    }
+    for (const variant of variants) {
+      if (!isRecord(variant) || typeof variant.model !== 'string') continue;
+      const mapped = legacyBlockstateModelRef(variant.model);
+      if (mapped.unmapped) report(file.path, variant.model, mapped.reason);
+    }
   }
 }
 
@@ -374,6 +501,11 @@ async function validateJavaReferences(
 // Generated pack files
 // ---------------------------------------------------------------------------
 
+/** Returns `value` as an integer or as a `[major, 0]` pair (1.21.9+ accepts both). */
+function formatVersionValue(value: number, style: 'number' | 'pair'): number | [number, number] {
+  return style === 'pair' ? [value, 0] : value;
+}
+
 function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersion: string): GeneratedEntry {
   const entry = versions.java.find((version) => version.id === targetVersion);
   // project.json may pin an explicit pack_format; otherwise the target version
@@ -386,15 +518,37 @@ function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersi
   const projectMeta = parsePackMeta(store.packMeta);
   const pack: Record<string, unknown> = {
     ...projectMeta.pack,
-    pack_format: packFormat,
     description: packDescription(store),
   };
+  // Semantic pack version + the game version this archive targets. Keep the
+  // serialized order `version` before `game_version` (requested storage order).
+  delete pack.version;
+  delete pack.game_version;
+  pack.version = store.config.packVersion;
+  pack.game_version = targetVersion;
   const supported = packSupportedRange(projectMeta);
-  if (supported) {
-    // Widen the declared range so the exported target always loads.
-    pack.supported_formats = [Math.min(supported.min, packFormat), Math.max(supported.max, packFormat)];
-    if (pack.min_format !== undefined) pack.min_format = Math.min(supported.min, packFormat);
-    if (pack.max_format !== undefined) pack.max_format = Math.max(supported.max, packFormat);
+  // 1.21.9 replaced `pack_format` / `supported_formats` with min_format /
+  // max_format. The switch is data-driven (see `versionAdapters.ts`), so a
+  // future release that changes the schema again only needs a rule update.
+  const packMetaSchema = resolvePackMetaSchema(versions, targetVersion);
+  if (packMetaSchema === 'min_max') {
+    // A declared compatibility range is widened so the exported target always
+    // loads; without one the pack advertises exactly this format.
+    const min = supported ? Math.min(supported.min, packFormat) : packFormat;
+    const max = supported ? Math.max(supported.max, packFormat) : packFormat;
+    delete pack.pack_format;
+    delete pack.supported_formats;
+    const style = resolvePackMetaFormatStyle(versions, targetVersion);
+    pack.min_format = formatVersionValue(min, style);
+    pack.max_format = formatVersionValue(max, style);
+  } else {
+    pack.pack_format = packFormat;
+    if (supported) {
+      // Widen the declared range so the exported target always loads.
+      pack.supported_formats = [Math.min(supported.min, packFormat), Math.max(supported.max, packFormat)];
+      if (pack.min_format !== undefined) pack.min_format = Math.min(supported.min, packFormat);
+      if (pack.max_format !== undefined) pack.max_format = Math.max(supported.max, packFormat);
+    }
   }
 
   const document: Record<string, unknown> = { ...projectMeta, pack };
@@ -404,6 +558,175 @@ function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersi
     delete document.overlays;
   }
   return { path: 'pack.mcmeta', data: jsonToBytes(document) };
+}
+
+// ---------------------------------------------------------------------------
+// Java 1.21.4+ item model definitions (`assets/<ns>/items/*.json`)
+// ---------------------------------------------------------------------------
+
+/** Base/template item models that are not real items and need no definition. */
+const TEMPLATE_ITEM_MODEL_NAMES = new Set([
+  'generated',
+  'handheld',
+  'handheld_rod',
+  'handheld_mace',
+  'builtin_generated',
+  'template',
+]);
+
+const ITEM_MODEL_DEFINITION_LIMIT = 40;
+
+function isTemplateItemModelName(modelName: string): boolean {
+  const base = (modelName.split('/').pop() ?? modelName).toLowerCase();
+  if (TEMPLATE_ITEM_MODEL_NAMES.has(base)) return true;
+  return base.startsWith('template_') || base.endsWith('_template') || base.includes('_template_');
+}
+
+/**
+ * Splits an optional overlay prefix from an item-model source path:
+ *   `assets/minecraft/models/item/apple.json`   → prefix ``, ns `minecraft`
+ *   `1.21.2/assets/custom/models/item/apple.json` → prefix `1.21.2/`, ns `custom`
+ */
+function splitItemModelPath(filePath: string): { prefix: string; namespace: string; name: string } | null {
+  const match = /^(.*?)(?:assets\/([^/]+)\/models\/item\/(.+)\.json)$/i.exec(filePath);
+  if (!match) return null;
+  const prefix = match[1] ?? '';
+  const namespace = match[2]!;
+  const name = match[3]!;
+  if (!namespace || !name) return null;
+  return { prefix, namespace, name };
+}
+
+function splitItemDefinitionPath(filePath: string): { prefix: string; namespace: string; name: string } | null {
+  const match = /^(.*?)(?:assets\/([^/]+)\/items\/(.+)\.json)$/i.exec(filePath);
+  if (!match) return null;
+  const prefix = match[1] ?? '';
+  const namespace = match[2]!;
+  const name = match[3]!;
+  if (!namespace || !name) return null;
+  return { prefix, namespace, name };
+}
+
+/**
+ * 1.21.4 split every item into two files: `items/<id>.json` chooses the model
+ * and `models/item/<id>.json` remains the model itself. A project authored for
+ * ≤1.21.3 only has the latter, so exporting to 1.21.4+ needs a generated basic
+ * definition for every ordinary item:
+ *
+ *   { "model": { "type": "minecraft:model", "model": "<ns>:item/<id>" } }
+ *
+ * Models containing `overrides` (CustomModelData) cannot be converted fully
+ * automatically — they still get a basic definition but a warning explains the
+ * manual `select` / `range_dispatch` migration. Exporting 1.21.4+ definitions
+ * to a ≤1.21.3 target produces the opposite warning instead of silently
+ * shipping files the old version ignores.
+ */
+async function buildJavaItemModelDefinitions(
+  store: ProjectStore,
+  files: FileEntry[],
+  selectedSourcePaths: Set<string>,
+  versions: VersionData,
+  targetVersion: string,
+  occupiedPaths: Set<string>,
+  addIssue: AddIssue,
+): Promise<GeneratedEntry[]> {
+  const itemModelFormat = resolveItemModelFormat(versions, targetVersion);
+  const allDefinitions = files
+    .map((file) => ({ file, parts: splitItemDefinitionPath(file.path) }))
+    .filter((entry): entry is { file: FileEntry; parts: { prefix: string; namespace: string; name: string } } =>
+      Boolean(entry.parts),
+    );
+  // Only files actually included in this (possibly incremental) archive trigger
+  // warnings; the author-provided definitions of all files still suppress
+  // generated duplicates.
+  const definitions = allDefinitions.filter(({ file }) => selectedSourcePaths.has(file.path));
+
+  if (itemModelFormat === 'legacy') {
+    if (definitions.length === 0) return [];
+    definitions.slice(0, ITEM_MODEL_DEFINITION_LIMIT).forEach(({ file }) => {
+      addIssue({
+        severity: 'warning',
+        code: 'item-model.definitions-unsupported',
+        path: file.path,
+        message: `${file.path} 是 1.21.4+ 的 items 物品模型定义，在 ${targetVersion}（≤1.21.3）中无效；请手工转换为 models/item 的 overrides，程序不会生成错误的旧版模型。`,
+      });
+    });
+    if (definitions.length > ITEM_MODEL_DEFINITION_LIMIT) {
+      addIssue({
+        severity: 'info',
+        code: 'item-model.definitions-summary',
+        message: `另有 ${definitions.length - ITEM_MODEL_DEFINITION_LIMIT} 个 items 定义在旧版本无效，已截断显示`,
+      });
+    }
+    return [];
+  }
+
+  const existingDefinitions = new Set(
+    allDefinitions.map(
+      ({ parts }) => `${parts.prefix}assets/${parts.namespace}/items/${parts.name}.json`.toLowerCase(),
+    ),
+  );
+  const generated: GeneratedEntry[] = [];
+  let overridesWarnings = 0;
+
+  for (const file of files) {
+    if (!selectedSourcePaths.has(file.path)) continue;
+    const parts = splitItemModelPath(file.path);
+    if (!parts) continue;
+    if (isTemplateItemModelName(parts.name)) continue;
+    const outputPath = `${parts.prefix}assets/${parts.namespace}/items/${parts.name}.json`;
+    const key = outputPath.toLowerCase();
+    // The author already provided an items definition (or another planned file
+    // claims this exact path): never overwrite it.
+    if (existingDefinitions.has(key) || occupiedPaths.has(key)) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(strFromU8(await store.readFile(file.path)));
+    } catch (error) {
+      addIssue({
+        severity: 'warning',
+        code: 'item-model.parse-error',
+        path: file.path,
+        message: `物品模型 JSON 解析失败，无法判断是否需要 items 定义：${errorMessage(error)}`,
+      });
+      continue;
+    }
+    // 1.21.4+ keeps the vanilla/mod-provided items definition for ordinary
+    // models: overriding `models/item/<id>.json` is enough. A definition is
+    // only synthesized for the legacy `overrides` dispatch, which the new
+    // item-model system no longer reads. Generating one for every model would
+    // replace vanilla/mod item dispatch (bow, crossbow, trim, …) with a plain
+    // model and break those items.
+    const overrides = isRecord(parsed) && Array.isArray(parsed.overrides) ? parsed.overrides : [];
+    if (overrides.length === 0) continue;
+
+    generated.push({
+      path: outputPath,
+      data: jsonToBytes({
+        model: { type: 'minecraft:model', model: `${parts.namespace}:item/${parts.name}` },
+      }),
+    });
+    occupiedPaths.add(key);
+    overridesWarnings += 1;
+    if (overridesWarnings <= ITEM_MODEL_DEFINITION_LIMIT) {
+      addIssue({
+        severity: 'warning',
+        code: 'item-model.overrides-manual',
+        path: file.path,
+        message: `${file.path} 含 overrides / CustomModelData：已生成 1.21.4+ 基础 items 定义，但 overrides 需要手工迁移到 item model 的 select / range_dispatch 等结构。`,
+      });
+    }
+  }
+
+  if (overridesWarnings > ITEM_MODEL_DEFINITION_LIMIT) {
+    addIssue({
+      severity: 'info',
+      code: 'item-model.overrides-summary',
+      message: `另有 ${overridesWarnings - ITEM_MODEL_DEFINITION_LIMIT} 个物品模型的 overrides 需手工迁移，已截断显示`,
+    });
+  }
+  return generated;
 }
 
 function resolveBedrockVersions(
@@ -599,6 +922,23 @@ async function buildPlan(
     options.onProgress?.({ done, total, message });
   };
 
+  // 1.12.2 coverage warnings are capped so a pack with hundreds of custom
+  // textures does not flood the validation panel.
+  const LEGACY_WARNING_LIMIT = 40;
+  let legacyWarningCount = 0;
+  const legacyTarget = edition === 'java' && isLegacyJavaTarget(versions, target.version);
+  const reportLegacyUnmapped: LegacyUnmappedReporter = (filePath, name, reason) => {
+    if (!legacyTarget) return;
+    legacyWarningCount += 1;
+    if (legacyWarningCount > LEGACY_WARNING_LIMIT) return;
+    addIssue({
+      severity: 'warning',
+      code: 'legacy.unmapped-name',
+      path: filePath,
+      message: `旧版资源名未覆盖：${name}${reason ? `（${reason}）` : ''}；已按原文件名导出`,
+    });
+  };
+
   const candidates: Candidate[] = [];
   for (let index = 0; index < files.length; index++) {
     const file = files[index]!;
@@ -633,6 +973,9 @@ async function buildPlan(
     if (edition === 'bedrock' && isSkippedBedrockResource(file.path)) {
       skipped.push(file.path);
       continue;
+    }
+    if (legacyTarget && mapped.legacyUnmappedName) {
+      reportLegacyUnmapped(file.path, mapped.legacyUnmappedName, mapped.legacyUnmappedReason);
     }
 
     try {
@@ -674,6 +1017,17 @@ async function buildPlan(
         code: 'path.duplicate',
         path: group[0]!.outputPath,
         message: `多个文件映射到同一导出路径：${sourceList}`,
+      });
+    }
+    if (legacyTarget) {
+      // 1.13 flattening merged several block families (oak_log/oak_wood ⇄
+      // log_oak); make the collision explicit instead of silently overwriting
+      // one of the sources while packing.
+      addIssue({
+        severity: 'warning',
+        code: 'legacy.name-collision',
+        path: group[0]!.outputPath,
+        message: `多个现代资源映射到同一 1.12.2 名称 ${group[0]!.outputPath}：${sourceList}`,
       });
     }
   }
@@ -728,12 +1082,14 @@ async function buildPlan(
             message: `语言文件格式转换失败：${errorMessage(error)}`,
           });
         }
-      } else if (
-        edition === 'java' &&
-        isLegacyJavaTarget(versions, target.version) &&
-        /^assets\/[^/]+\/models\/.+\.json$/i.test(entry.file.path)
-      ) {
-        data = rewriteLegacyModelTextures(data, target.version, versions);
+      } else if (edition === 'java' && isLegacyJavaTarget(versions, target.version)) {
+        // 1.12.2 needs model/blockstate JSON references converted as well; the
+        // file names themselves were already renamed by `mapExportPath`.
+        if (/^assets\/[^/]+\/models\/.+\.json$/i.test(entry.file.path)) {
+          data = rewriteLegacyModelJson(data);
+        } else if (/^assets\/[^/]+\/blockstates\/.+\.json$/i.test(entry.file.path)) {
+          data = rewriteLegacyBlockstateJson(data);
+        }
       }
       entry.data = data;
       if (index % 16 === 0 || index === selected.length - 1) {
@@ -774,11 +1130,37 @@ async function buildPlan(
 
   if (edition === 'java') {
     await validateJavaReferences(store, files, fileSet, referencePaths, addIssue, referenceHashes.size > 0);
+    if (legacyTarget) {
+      await collectLegacyUnmappedWarnings(store, files, reportLegacyUnmapped);
+      if (legacyWarningCount > LEGACY_WARNING_LIMIT) {
+        addIssue({
+          severity: 'info',
+          code: 'legacy.unmapped-summary',
+          message: `另有 ${legacyWarningCount - LEGACY_WARNING_LIMIT} 个旧版资源名未覆盖，已截断显示`,
+        });
+      }
+    }
   }
 
   const generated: GeneratedEntry[] = [];
   if (edition === 'java') {
     generated.push(buildJavaMcmeta(store, versions, target.version));
+    // Generated definitions must not collide with files the archive already
+    // contains (incremental export may omit some project files, but an
+    // author-provided items file is still authoritative).
+    const occupiedPaths = new Set(selected.map((entry) => entry.outputPath.toLowerCase()));
+    const selectedSourcePaths = new Set(selected.map((entry) => entry.file.path));
+    generated.push(
+      ...(await buildJavaItemModelDefinitions(
+        store,
+        files,
+        selectedSourcePaths,
+        versions,
+        target.version,
+        occupiedPaths,
+        addIssue,
+      )),
+    );
   } else {
     generated.push(buildBedrockManifest(store, versions, target.version));
     generated.push(await buildBedrockTerrain(store, files, fileSet, context, addIssue));
@@ -876,7 +1258,7 @@ export async function validateExport(
     autoIncluded: uniqueStrings(plans.flatMap((plan) => plan.autoIncluded)),
     canExport: !issues.some((issue) => issue.severity === 'error'),
     // Multi-version exports validate several targets at once; showing the sum
-    // matches the "N files will be packed" summary across all ZIPs.
+    // matches the "N files will be packed" summary across all archives.
     counts: plans.reduce(
       (sum, plan) => ({
         included: sum.included + plan.counts.included,
@@ -888,7 +1270,92 @@ export async function validateExport(
 }
 
 /**
- * Builds and writes one ZIP for exactly one target (§4.8). The output path is
+ * Builds and writes the optional human-readable change report (§ export).
+ *
+ * The baseline is the project's latest snapshot manifest; without a snapshot
+ * every project file counts as newly added. When the export dialog captures the
+ * change set before its auto snapshot, `baseline` overrides the manifest lookup.
+ * Identical content already present in the folder is reused so exporting several
+ * targets into one directory writes a single TXT instead of one per archive.
+ */
+async function writeChangeReport(
+  store: ProjectStore,
+  dir: string,
+  baseline?: ChangeReportBaseline,
+): Promise<string> {
+  const manifest = await store.loadSnapshotManifest();
+  const latest =
+    manifest.snapshots.length > 0 ? manifest.snapshots[manifest.snapshots.length - 1]! : null;
+  const current = store.listFiles().filter((file) => isChangeReportPath(file.path));
+  const changes = baseline
+    ? {
+        added: [...new Set(baseline.added.filter(isChangeReportPath))].sort(),
+        modified: [...new Set(baseline.modified.filter(isChangeReportPath))].sort(),
+      }
+    : compareProjectFiles(current, latest?.files ?? null);
+  const content = buildChangeReport({
+    projectName: store.config.name,
+    packVersion: store.config.packVersion,
+    updatedAt: store.config.updatedAt,
+    added: changes.added,
+    modified: changes.modified,
+  });
+
+  await ensureDir(dir);
+  const base = buildChangeReportFileName(
+    store.config.name,
+    store.config.packVersion,
+    store.config.updatedAt,
+  );
+  const prefix = base.replace(/\.txt$/i, '');
+
+  // Same project state exported twice into the same folder → reuse the existing
+  // identical report ("相同内容只写一次").
+  try {
+    const names = await fs.readdir(dir);
+    for (const name of names) {
+      if (!name.toLowerCase().endsWith('.txt')) continue;
+      if (!name.startsWith(prefix)) continue;
+      const candidate = path.join(dir, name);
+      try {
+        if ((await fs.readFile(candidate, 'utf8')) === content) return candidate;
+      } catch {
+        // Unreadable candidate: fall through and write a new file.
+      }
+    }
+  } catch {
+    // Folder listing failed (permissions / race): a new report is still useful.
+  }
+
+  for (let index = 0; index < 1000; index += 1) {
+    const candidate = path.join(dir, withReportNameSuffix(base, index));
+    try {
+      await fs.access(candidate);
+      continue;
+    } catch {
+      await writeFileAtomic(candidate, content);
+      return candidate;
+    }
+  }
+  throw new Error('无法为变更说明生成唯一文件名');
+}
+
+/** Runs the report step without letting a failure break the archive export. */
+async function tryWriteChangeReport(
+  store: ProjectStore,
+  dir: string,
+  baseline?: ChangeReportBaseline,
+): Promise<{ changeReportPath: string | null; changeReportError?: string }> {
+  try {
+    return { changeReportPath: await writeChangeReport(store, dir, baseline) };
+  } catch (error) {
+    return { changeReportPath: null, changeReportError: errorMessage(error) };
+  }
+}
+
+/**
+ * Builds and writes one export archive for exactly one target (§4.8). Java uses
+ * a `.zip`, Bedrock a `.mcpack` (both are ZIP containers). The output path is
  * provided by the IPC save dialog and is written atomically.
  */
 export async function runExport(
@@ -938,10 +1405,18 @@ export async function runExport(
     seen.add(entry.path);
   }
 
-  onProgress?.({ done: 0, total: entries.length, message: `正在写入 ZIP（${entries.length} 个文件）…` });
+  onProgress?.({ done: 0, total: entries.length, message: `正在写入导出包（${entries.length} 个文件）…` });
   const archive = packZip(entries);
   await writeFileAtomic(request.outputPath, archive);
   onProgress?.({ done: entries.length, total: entries.length, message: '导出完成' });
+
+  let changeReportPath: string | null = null;
+  let changeReportError: string | undefined;
+  if (request.includeChangeReport) {
+    const report = await tryWriteChangeReport(store, path.dirname(request.outputPath), request.changeReportBaseline);
+    changeReportPath = report.changeReportPath;
+    changeReportError = report.changeReportError;
+  }
 
   return {
     target: request.target,
@@ -957,6 +1432,8 @@ export async function runExport(
       sourcePath: entry.sourcePath,
       size: entry.data.byteLength,
     })),
+    changeReportPath,
+    changeReportError,
   };
 }
 
@@ -968,12 +1445,23 @@ function safeFileName(value: string): string {
     .slice(0, 80);
 }
 
-/** Picks a non-existing `<prefix>-<edition>-<version>[-n].zip` path. */
-async function uniqueOutputPath(dir: string, prefix: string, target: ExportTarget): Promise<string> {
-  const base = `${safeFileName(prefix) || 'LingHue'}-${target.edition}-${safeFileName(target.version) || 'version'}`;
+/** File extension used by the export archive for a target edition. */
+export function exportArchiveExtension(edition: Edition): 'zip' | 'mcpack' {
+  return edition === 'bedrock' ? 'mcpack' : 'zip';
+}
+
+/** Picks a non-existing `<prefix>-<edition>-<version>[-n].<zip|mcpack>` path. */
+async function uniqueOutputPath(
+  dir: string,
+  prefix: string,
+  packVersion: string,
+  target: ExportTarget,
+): Promise<string> {
+  const base = `${safeFileName(prefix) || 'LingHue'}-${safeFileName(packVersion) || 'v1.0'}-${target.edition}-${safeFileName(target.version) || 'version'}`;
+  const extension = exportArchiveExtension(target.edition);
   for (let index = 0; index < 1000; index++) {
     const suffix = index === 0 ? '' : `-${index + 1}`;
-    const candidate = path.join(dir, `${base}${suffix}.zip`);
+    const candidate = path.join(dir, `${base}${suffix}.${extension}`);
     try {
       await fs.access(candidate);
       continue;
@@ -985,10 +1473,11 @@ async function uniqueOutputPath(dir: string, prefix: string, target: ExportTarge
 }
 
 /**
- * Multi-version ("batch") export: writes one ZIP per selected target into the
- * same folder in a single operation. Every target goes through the normal
- * `runExport` pipeline, so validation, incremental rules and generated
- * pack.mcmeta / manifest files are identical to a single export.
+ * Multi-version ("batch") export: writes one archive per selected target into
+ * the same folder in a single operation (Java `.zip`, Bedrock `.mcpack`). Every
+ * target goes through the normal `runExport` pipeline, so validation,
+ * incremental rules and generated pack.mcmeta / manifest files are identical to
+ * a single export.
  */
 export async function runBatchExport(
   store: ProjectStore,
@@ -1011,10 +1500,17 @@ export async function runBatchExport(
 
   for (const target of targets) {
     try {
-      const outputPath = await uniqueOutputPath(outputDir, prefix, target);
+      const outputPath = await uniqueOutputPath(outputDir, prefix, store.config.packVersion, target);
       const result = await runExport(
         store,
-        { target, mode: request.mode, outputPath, force: request.force },
+        {
+          target,
+          mode: request.mode,
+          outputPath,
+          force: request.force,
+          // One report per folder, written after every archive succeeded.
+          includeChangeReport: false,
+        },
         versions,
         (progress) => onProgress?.(target, progress),
       );
@@ -1024,5 +1520,16 @@ export async function runBatchExport(
     }
   }
 
-  return { results, failures, outputDir };
+  // The batch writes every target into `outputDir`; one deduplicated TXT covers
+  // the whole folder (no per-target duplicates).
+  let changeReportPath: string | null = null;
+  let changeReportError: string | undefined;
+  if (request.includeChangeReport && results.length > 0) {
+    const report = await tryWriteChangeReport(store, outputDir, request.changeReportBaseline);
+    changeReportPath = report.changeReportPath;
+    changeReportError = report.changeReportError;
+    for (const result of results) result.changeReportPath = changeReportPath;
+  }
+
+  return { results, failures, outputDir, changeReportPath, changeReportError };
 }

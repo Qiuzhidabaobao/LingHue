@@ -12,7 +12,8 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { ElementRotation, JavaModel, ModelElement, Vec3 } from '@shared/model/modelFormat';
+import type { ElementRotation, FaceName, JavaModel, ModelElement, Vec3 } from '@shared/model/modelFormat';
+import { FACE_NAMES } from '@shared/model/modelFormat';
 import { createThreeViewport, type ThreeViewport } from '../../../three/viewport';
 import {
   type BuiltModel,
@@ -51,6 +52,8 @@ export interface ModelViewportProps {
   textureEpoch: number;
   rebuildNonce: number;
   onSelectElement(index: number): void;
+  /** Clicking a face in the 3D view also selects that face. */
+  onSelectFace(face: FaceName): void;
   onDragStart(index: number): void;
   onDragUpdate(index: number, from: Vec3, to: Vec3): void;
   onDragEnd(commit: boolean): void;
@@ -639,7 +642,10 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     let downY = 0;
     let pressed = false;
 
-    const findHit = (clientX: number, clientY: number): { index: number; point: THREE.Vector3 } | null => {
+    const findHit = (
+      clientX: number,
+      clientY: number,
+    ): { index: number; face: FaceName | null; point: THREE.Vector3 } | null => {
       const rect = renderer.domElement.getBoundingClientRect();
       if (!rect.width || !rect.height) return null;
       pointer.set(
@@ -652,7 +658,12 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       for (const entry of hits) {
         const index = entry.object.userData.elementIndex;
         if (typeof index !== 'number' || hidden.includes(index)) continue;
-        return { index, point: entry.point.clone() };
+        const rawFace = entry.object.userData.face;
+        const face =
+          typeof rawFace === 'string' && FACE_NAMES.includes(rawFace as FaceName)
+            ? (rawFace as FaceName)
+            : null;
+        return { index, face, point: entry.point.clone() };
       }
       return null;
     };
@@ -678,8 +689,10 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         }
         if (hit.index !== current) {
           propsRef.current.onSelectElement(hit.index);
+          if (hit.face) propsRef.current.onSelectFace(hit.face);
           return;
         }
+        if (hit.face) propsRef.current.onSelectFace(hit.face);
         const point = hit.point.clone().multiplyScalar(MODEL_UNITS);
         const origin: Vec3 = [
           clamp(Math.round(point.x), 0, MODEL_UNITS),
@@ -689,7 +702,12 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         propsRef.current.onPivotSet(hit.index, origin);
         return;
       }
-      propsRef.current.onSelectElement(hit ? hit.index : -1);
+      if (hit) {
+        propsRef.current.onSelectElement(hit.index);
+        if (hit.face) propsRef.current.onSelectFace(hit.face);
+      } else {
+        propsRef.current.onSelectElement(-1);
+      }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);

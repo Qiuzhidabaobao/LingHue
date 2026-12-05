@@ -1,44 +1,70 @@
-import type { Edition, VersionData } from '@shared/types';
+import type { Edition, PathTransform, VersionData } from '@shared/types';
+import { legacyJavaAssetPath } from './legacyNames';
+import { compareVersionIds, versionOrder } from './versionOrder';
 
 // Canonical source layout is the modern Java layout (1.13+):
 //   assets/<namespace>/textures/block/stone.png
 // Export mapping rewrites that layout for the selected target edition/version.
 
-function numericParts(versionId: string): number[] {
-  return versionId
-    .split(/[^0-9]+/)
-    .filter((part) => part.length > 0)
-    .map(Number);
+type TransformDirection = 'down' | 'up' | 'both';
+
+function transformDirection(transform: PathTransform): TransformDirection {
+  if (transform.direction) return transform.direction;
+  // Backwards compatibility: every legacy table entry has only `maxVersion`
+  // and means "apply when the target is this old or older".
+  if (transform.maxVersion) return 'down';
+  if (transform.minVersion) return 'up';
+  return 'down';
 }
 
-/** Numeric comparison that tolerates ids such as `1.21.11` and `1.20.50`. */
-function compareVersionIds(a: string, b: string): number {
-  const pa = numericParts(a);
-  const pb = numericParts(b);
-  const length = Math.max(pa.length, pb.length);
-  for (let i = 0; i < length; i++) {
-    const va = pa[i] ?? -1;
-    const vb = pb[i] ?? -1;
-    if (va !== vb) return va - vb;
-  }
-  return 0;
-}
-
-function versionOrder(versions: VersionData, versionId: string): number | null {
-  const entry = versions.java.find((v) => v.id === versionId);
-  if (entry) return entry.order;
-  // Unknown ids can still arrive from an online table update; approximate the
-  // position so path transforms keep working instead of silently doing nothing.
-  const lower = versions.java.filter((v) => compareVersionIds(v.id, versionId) <= 0);
-  if (lower.length === 0) return null;
-  return Math.max(...lower.map((v) => v.order));
-}
-
-function appliesTo(versions: VersionData, transformMaxVersion: string, targetVersionId: string): boolean {
-  const maxOrder = versionOrder(versions, transformMaxVersion);
-  if (maxOrder === null) return false;
+/**
+ * Whether a path transform applies to the target.
+ *
+ * `down` rules rewrite modern → old and are gated by `maxVersion`; `up` rules
+ * rewrite old → new and are gated by `minVersion`; `both` keeps the rule active
+ * inside `[minVersion, maxVersion]`. Comparing `order` (instead of raw strings)
+ * lets unknown/future version ids use the nearest known release position.
+ */
+function appliesTo(versions: VersionData, transform: PathTransform, targetVersionId: string): boolean {
   const targetOrder = versionOrder(versions, targetVersionId);
-  return targetOrder !== null && targetOrder <= maxOrder;
+  if (targetOrder === null) return false;
+  const minOrder = transform.minVersion ? versionOrder(versions, transform.minVersion) : null;
+  const maxOrder = transform.maxVersion ? versionOrder(versions, transform.maxVersion) : null;
+  const direction = transformDirection(transform);
+
+  if (direction === 'down' && maxOrder === null) return false;
+  if (direction === 'up' && minOrder === null) return false;
+  if (minOrder !== null && targetOrder < minOrder) return false;
+  if (maxOrder !== null && targetOrder > maxOrder) return false;
+
+  // `versionOrder` approximates ids that are missing from the table. Two
+  // unknown versions can therefore share the highest order; the numeric guard
+  // stops a future `minVersion` (e.g. 99.0) leaking onto a known release.
+  if (
+    transform.minVersion &&
+    !versions.java.some((entry) => entry.id === transform.minVersion) &&
+    compareVersionIds(targetVersionId, transform.minVersion) < 0
+  ) {
+    return false;
+  }
+  if (
+    transform.maxVersion &&
+    !versions.java.some((entry) => entry.id === transform.maxVersion) &&
+    compareVersionIds(targetVersionId, transform.maxVersion) > 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True for Java 1.12.2 and older, i.e. before the 1.13 flattening. Those targets
+ * additionally need the data-driven asset renames from `legacyNames.ts`.
+ */
+export function isLegacyJavaVersion(versions: VersionData, versionId: string): boolean {
+  const maxOrder = versionOrder(versions, '1.12.2');
+  const targetOrder = versionOrder(versions, versionId);
+  return maxOrder !== null && targetOrder !== null && targetOrder <= maxOrder;
 }
 
 function applyReplacement(path: string, from: string, to: string, type: 'prefix' | 'exact' | 'suffix'): string {
@@ -52,20 +78,37 @@ function applyReplacement(path: string, from: string, to: string, type: 'prefix'
   return path.endsWith(from) ? `${path.slice(0, path.length - from.length)}${to}` : path;
 }
 
-/** Applies every path transform whose maxVersion is at or below the target. */
+/**
+ * Applies the version-appropriate path transforms.
+ *
+ * Down rules (modern → old) run newest-first so a modern file can travel
+ * through several rename eras (1.21 → 1.16 → 1.12). Up rules (old → new, e.g. a
+ * folder renamed in 26.x) run oldest-first. Because up rules are gated by
+ * `minVersion` they never touch a low-version target, and down rules are gated
+ * by `maxVersion` so they never rewrite a high-version export.
+ */
 export function transformJavaPath(canonical: string, targetVersionId: string, versions: VersionData): string {
   const targetOrder = versionOrder(versions, targetVersionId);
   if (targetOrder === null) return canonical;
 
-  // Newest transform first: a modern file may travel through several rename
-  // eras (1.21 → 1.16 → 1.12) before reaching an old target.
-  const applicable = versions.pathTransforms
-    .filter((transform) => appliesTo(versions, transform.maxVersion, targetVersionId))
-    .map((transform) => ({ transform, order: versionOrder(versions, transform.maxVersion) ?? 0 }))
+  const down = versions.pathTransforms
+    .filter((transform) => transformDirection(transform) === 'down' && appliesTo(versions, transform, targetVersionId))
+    .map((transform) => ({
+      transform,
+      order: versionOrder(versions, transform.maxVersion ?? '') ?? 0,
+    }))
     .sort((a, b) => b.order - a.order);
 
+  const up = versions.pathTransforms
+    .filter((transform) => transformDirection(transform) !== 'down' && appliesTo(versions, transform, targetVersionId))
+    .map((transform) => ({
+      transform,
+      order: versionOrder(versions, transform.minVersion ?? transform.maxVersion ?? '') ?? 0,
+    }))
+    .sort((a, b) => a.order - b.order);
+
   let result = canonical;
-  for (const { transform } of applicable) {
+  for (const { transform } of [...down, ...up]) {
     for (const replacement of transform.replacements) {
       result = applyReplacement(result, replacement.from, replacement.to, replacement.type);
     }
@@ -84,6 +127,13 @@ export interface MappedPath {
   /** True when the file is intentionally not part of this target. */
   dropped: boolean;
   reason?: string;
+  /**
+   * Modern name that has no known 1.12.2 counterpart. The file is still
+   * exported under its original name; the validation layer turns this into a
+   * `legacy.unmapped-name` warning.
+   */
+  legacyUnmappedName?: string;
+  legacyUnmappedReason?: string;
 }
 
 const JAVA_LANG_PATH = /^(assets\/[^/]+\/lang\/)([^/]+)\.(json|lang)$/i;
@@ -115,7 +165,7 @@ export function mapExportPath(canonical: string, context: PathMapContext): Mappe
       const inner = normalized.slice(index + 1);
       const mapped = mapExportPath(inner, context);
       if (mapped.dropped) return mapped;
-      return { path: `${prefix}${mapped.path}`, dropped: false };
+      return { ...mapped, path: `${prefix}${mapped.path}` };
     }
   }
   if (context.edition === 'java') return mapJavaPath(normalized, context);
@@ -123,7 +173,23 @@ export function mapExportPath(canonical: string, context: PathMapContext): Mappe
 }
 
 function mapJavaPath(canonical: string, context: PathMapContext): MappedPath {
-  let path = transformJavaPath(canonical, context.versionId, context.versions);
+  let path = canonical;
+  let legacyUnmappedName: string | undefined;
+  let legacyUnmappedReason: string | undefined;
+
+  // 1.12.2 and older need both the version path transforms (folder renames,
+  // 1.17 dirt path, …) and the data-driven flattening renames (`planks_oak`,
+  // `wool_colored_white`, `grass` blockstate, …). Rename the stems first so the
+  // rename table always sees a modern name; the folder transforms afterwards
+  // move `textures/block` → `textures/blocks`.
+  if (isLegacyJavaVersion(context.versions, context.versionId)) {
+    const legacy = legacyJavaAssetPath(path);
+    path = legacy.path;
+    legacyUnmappedName = legacy.unmappedName;
+    legacyUnmappedReason = legacy.reason;
+  }
+
+  path = transformJavaPath(path, context.versionId, context.versions);
   const langMatch = JAVA_LANG_PATH.exec(path);
   if (langMatch) {
     // Java < 1.13 uses `en_us.lang`, 1.13+ uses `en_us.json`. The source may be
@@ -132,7 +198,12 @@ function mapJavaPath(canonical: string, context: PathMapContext): MappedPath {
     const desired = javaLangFormat(context.versions, context.versionId) === 'legacy' ? 'lang' : 'json';
     path = `${langMatch[1]}${langMatch[2]}.${desired}`;
   }
-  return { path, dropped: false };
+  const mapped: MappedPath = { path, dropped: false };
+  if (legacyUnmappedName) {
+    mapped.legacyUnmappedName = legacyUnmappedName;
+    if (legacyUnmappedReason) mapped.legacyUnmappedReason = legacyUnmappedReason;
+  }
+  return mapped;
 }
 
 function mapBedrockPath(canonical: string, _context: PathMapContext): MappedPath {

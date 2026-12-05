@@ -138,7 +138,6 @@ export function WorkspaceHeader(): React.ReactElement {
         },
         { divider: true },
         { key: 'snapshot', label: '快照…', shortcut: 'Ctrl+Shift+K', run: () => setDialog('snapshot', true) },
-        { key: 'hot', label: '热测试…', run: () => setDialog('hotReload', true) },
         { key: 'export', label: '导出…', shortcut: 'Ctrl+E', run: () => setDialog('export', true) },
         { divider: true },
         { key: 'preview', label: '预览', run: () => openEditor('preview') },
@@ -245,7 +244,17 @@ export function WorkspaceHeader(): React.ReactElement {
               </option>
             ))}
           </select>
+        </div>
 
+        <div className="lh-workspace-actions" role="group" aria-label="热测试与导出">
+          <button
+            type="button"
+            className="lh-workspace-hot"
+            title="把项目链接到游戏的 resourcepacks，按 F3+T 热重载"
+            onClick={() => setDialog('hotReload', true)}
+          >
+            热测试
+          </button>
           <button
             type="button"
             className="lh-workspace-export"

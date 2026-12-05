@@ -278,6 +278,88 @@ export function NewFolderDialog({
   );
 }
 
+/** Namespace names follow Minecraft's resource-location rules. */
+export const NAMESPACE_PATTERN = /^[a-z0-9_.-]+$/;
+
+/**
+ * Creates the standard asset skeleton for a mod namespace:
+ * `assets/<ns>/{textures/block,textures/item,models/block,models/item,blockstates,lang}`.
+ */
+export function NewNamespaceDialog({ onClose }: { onClose(): void }): React.ReactElement {
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const notify = useUiStore((s) => s.notify);
+
+  const create = async (): Promise<void> => {
+    const namespace = value.trim().toLowerCase();
+    if (!namespace) {
+      setError('请输入命名空间');
+      return;
+    }
+    if (namespace === '.' || namespace === '..' || !NAMESPACE_PATTERN.test(namespace)) {
+      setError('命名空间只能包含小写字母、数字、下划线、点和连字符');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const base = `assets/${namespace}`;
+      for (const dir of ['textures/block', 'textures/item', 'models/block', 'models/item', 'blockstates', 'lang']) {
+        await api.project.createFolder(`${base}/${dir}`);
+      }
+      await useProjectStore.getState().refresh();
+      notify('success', '命名空间已创建', `${base}（用于 mod 内容绘制）`);
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="新建命名空间"
+      width={540}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="lh-btn ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="lh-btn primary" disabled={busy} onClick={() => void create()}>
+            {busy ? '创建中…' : '创建命名空间'}
+          </button>
+        </>
+      }
+    >
+      <div className="lh-field">
+        <span>命名空间（如 `create`、`mymod`）</span>
+        <input
+          autoFocus
+          className="lh-mono"
+          value={value}
+          placeholder="mymod"
+          onChange={(event) => {
+            setValue(event.target.value);
+            setError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void create();
+          }}
+        />
+      </div>
+      <div className="lh-hint">
+        将创建 <code>assets/&lt;命名空间&gt;/</code> 下的 <code>textures/block</code>、
+        <code>textures/item</code>、<code>models/block</code>、<code>models/item</code>、
+        <code>blockstates</code>、<code>lang</code> 空目录，用于绘制 mod 方块与物品资源。
+      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
 export function RenameDialog({
   path,
   files,
@@ -424,6 +506,7 @@ export function useFileMenu(activePath: string | null): {
   const [menu, setMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
   const [newDir, setNewDir] = useState<string | null>(null);
   const [newFolderDir, setNewFolderDir] = useState<string | null>(null);
+  const [namespaceOpen, setNamespaceOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
@@ -444,6 +527,7 @@ export function useFileMenu(activePath: string | null): {
     return [
       { label: '新建文件…', onClick: () => setNewDir(dir) },
       { label: '新建文件夹…', onClick: () => setNewFolderDir(dir) },
+      { label: '新建命名空间…（mod 内容）', onClick: () => setNamespaceOpen(true) },
       ...(isFile
         ? [
             { label: '重命名…', onClick: () => setRenameTarget(target) },
@@ -475,6 +559,7 @@ export function useFileMenu(activePath: string | null): {
       {newFolderDir !== null && (
         <NewFolderDialog dir={newFolderDir} onClose={() => setNewFolderDir(null)} />
       )}
+      {namespaceOpen && <NewNamespaceDialog onClose={() => setNamespaceOpen(false)} />}
       {renameTarget && (
         <RenameDialog path={renameTarget} files={files} onClose={() => setRenameTarget(null)} />
       )}

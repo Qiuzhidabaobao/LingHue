@@ -16,8 +16,9 @@ import {
   modelNameFromPath,
   texturePathToRef,
 } from '@shared/model/modelFormat';
-import { mapExportPath } from '@shared/export/pathMap';
+import { mapExportPath, transformJavaPath } from '@shared/export/pathMap';
 import { BUILTIN_VERSION_DATA } from '@shared/data/versions';
+import type { PathTransform, VersionData } from '@shared/types';
 
 const sampleMeta = {
   pack: {
@@ -60,6 +61,17 @@ describe('pack.mcmeta / Minecraft 多版本兼容', () => {
     expect(overlayFormatRange(meta.overlays!.entries![0]!)).toEqual({ min: 16, max: 1024 });
     expect(overlayFormatRange(meta.overlays!.entries![1]!)).toEqual({ min: 37, max: 1024 });
     expect(packSupportedRange(meta)).toEqual({ min: 16, max: 1024 });
+  });
+
+  it('reads [major, minor] min_format / max_format pairs from 1.21.9+', () => {
+    const meta = parsePackMeta({ pack: { min_format: [69, 0], max_format: [84, 0] } });
+    expect(packSupportedRange(meta)).toEqual({ min: 69, max: 84 });
+
+    const overlayMeta = parsePackMeta({
+      pack: {},
+      overlays: { entries: [{ directory: '1.21.9', min_format: [69, 0], max_format: [75, 0] }] },
+    });
+    expect(overlayFormatRange(overlayMeta.overlays!.entries![0]!)).toEqual({ min: 69, max: 75 });
   });
 
   it('splits overlay paths into overlay directory + canonical asset path', () => {
@@ -127,5 +139,68 @@ describe('pack.mcmeta / Minecraft 多版本兼容', () => {
     });
     expect(bedrock.dropped).toBe(true);
     expect(bedrock.reason).toContain('overlay');
+  });
+});
+
+describe('版本路径规则 — 低版本 down / 高版本 up / 范围 both', () => {
+  const UP_PREFIX = 'assets/minecraft/textures/gui/sprites/';
+  const upTransform: PathTransform = {
+    id: 'test-up-rename',
+    description: '测试用未来目录改名',
+    minVersion: '1.21.9',
+    direction: 'up',
+    replacements: [{ type: 'prefix', from: UP_PREFIX, to: 'assets/minecraft/textures/gui/new_sprites/' }],
+  };
+  const rangeTransform: PathTransform = {
+    id: 'test-range-rename',
+    description: '仅在 1.21.4–1.21.8 生效',
+    minVersion: '1.21.4',
+    maxVersion: '1.21.8',
+    direction: 'both',
+    replacements: [{ type: 'prefix', from: 'assets/minecraft/textures/gui/range/', to: 'assets/minecraft/textures/gui/range_new/' }],
+  };
+  const versions: VersionData = {
+    ...BUILTIN_VERSION_DATA,
+    pathTransforms: [...BUILTIN_VERSION_DATA.pathTransforms, upTransform, rangeTransform],
+  };
+
+  it('up 规则只作用于 minVersion 及更高版本', () => {
+    const path = `${UP_PREFIX}widget/button.png`;
+    expect(transformJavaPath(path, '1.21.9', versions)).toBe(
+      'assets/minecraft/textures/gui/new_sprites/widget/button.png',
+    );
+    expect(transformJavaPath(path, '26.3', versions)).toBe(
+      'assets/minecraft/textures/gui/new_sprites/widget/button.png',
+    );
+    expect(transformJavaPath(path, '1.21.8', versions)).toBe(path);
+    expect(transformJavaPath(path, '1.12.2', versions)).toBe(path);
+  });
+
+  it('down 规则仍然只作用于 maxVersion 及更低版本，不误伤高版本', () => {
+    const texture = 'assets/minecraft/textures/block/stone.png';
+    expect(transformJavaPath(texture, '1.12.2', versions)).toBe('assets/minecraft/textures/blocks/stone.png');
+    expect(transformJavaPath(texture, '1.21.4', versions)).toBe(texture);
+    expect(transformJavaPath(texture, '26.3', versions)).toBe(texture);
+  });
+
+  it('both 范围规则仅在区间内生效', () => {
+    const path = 'assets/minecraft/textures/gui/range/x.png';
+    expect(transformJavaPath(path, '1.21.4', versions)).toContain('/range_new/');
+    expect(transformJavaPath(path, '1.21.8', versions)).toContain('/range_new/');
+    expect(transformJavaPath(path, '1.21.3', versions)).toBe(path);
+    expect(transformJavaPath(path, '1.21.9', versions)).toBe(path);
+  });
+
+  it('未列入版本表的未来 minVersion 不会泄漏到当前最新版本', () => {
+    const futureRule: PathTransform = {
+      id: 'test-future-only',
+      description: '未来版本专用',
+      minVersion: '99.0',
+      direction: 'up',
+      replacements: [{ type: 'prefix', from: 'assets/x/', to: 'assets/y/' }],
+    };
+    const futureVersions: VersionData = { ...versions, pathTransforms: [...versions.pathTransforms, futureRule] };
+    expect(transformJavaPath('assets/x/a.png', '26.3', futureVersions)).toBe('assets/x/a.png');
+    expect(transformJavaPath('assets/x/a.png', '99.1', futureVersions)).toBe('assets/y/a.png');
   });
 });

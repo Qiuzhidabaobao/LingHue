@@ -14,7 +14,9 @@ async function tmpDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(tempRoot, prefix));
 }
 
-async function readMcmeta(root: string): Promise<{ pack: { pack_format: number; description: string } }> {
+async function readMcmeta(root: string): Promise<{
+  pack: { pack_format: number; description: string; version?: string; game_version?: string };
+}> {
   return JSON.parse(await fs.readFile(path.join(root, 'pack.mcmeta'), 'utf8'));
 }
 
@@ -46,7 +48,14 @@ describe('ProjectStore — 目录即材质包（M1）', () => {
 
     const config = JSON.parse(await fs.readFile(path.join(root, '.linghue', 'project.json'), 'utf8'));
     expect(config.name).toBe('我的材质包');
+    expect(config.packVersion).toBe('v1.0');
     expect(config.bedrock.headerUuid).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(mcmeta.pack.version).toBe('v1.0');
+    expect(mcmeta.pack.game_version).toBe('1.21.4');
+    expect(Object.keys(mcmeta.pack)).toContain('version');
+    expect(Object.keys(mcmeta.pack).indexOf('version')).toBeLessThan(
+      Object.keys(mcmeta.pack).indexOf('game_version'),
+    );
 
     const info = await store.sessionInfo();
     expect(info.structure).toBe('pack-folder');
@@ -55,8 +64,90 @@ describe('ProjectStore — 目录即材质包（M1）', () => {
     expect(store.dirty).toBe(false);
   });
 
-  it('refuses to overwrite a non-empty folder', async () => {
-    const dir = await tmpDir('occupied-');
+  it('bumpPackVersion 同步 project.json 与 pack.mcmeta', async () => {
+    const dir = await tmpDir('bump-');
+    const root = path.join(dir, 'Pack');
+    store = await ProjectStore.create(root, '版本测试');
+
+    expect(await store.bumpPackVersion()).toBe('v1.1');
+    expect(store.config.packVersion).toBe('v1.1');
+    const mcmeta = await readMcmeta(root);
+    expect(mcmeta.pack.version).toBe('v1.1');
+    expect(mcmeta.pack.game_version).toBe('1.21.4');
+    const config = JSON.parse(await fs.readFile(path.join(root, '.linghue', 'project.json'), 'utf8'));
+    expect(config.packVersion).toBe('v1.1');
+  });
+
+  it('旧项目没有版本号时迁移为 v1.0 并写入 pack.mcmeta', async () => {
+    const dir = await tmpDir('legacy-version-');
+    const root = path.join(dir, 'Pack');
+    store = await ProjectStore.create(root, '旧项目');
+    const configPath = path.join(root, '.linghue', 'project.json');
+    const legacyConfig = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    delete legacyConfig.packVersion;
+    await fs.writeFile(configPath, JSON.stringify(legacyConfig));
+    const legacyMeta = await readMcmeta(root);
+    delete legacyMeta.pack.version;
+    delete legacyMeta.pack.game_version;
+    await fs.writeFile(path.join(root, 'pack.mcmeta'), JSON.stringify(legacyMeta));
+
+    await store.close();
+    store = await ProjectStore.open(root);
+    expect(store.config.packVersion).toBe('v1.0');
+    const meta = await readMcmeta(root);
+    expect(meta.pack.version).toBe('v1.0');
+    expect(meta.pack.game_version).toBe('1.21.4');
+  });
+
+  it('持久化上次打开位置与文件树展开状态', async () => {
+    const dir = await tmpDir('ui-state-');
+    const root = path.join(dir, 'Pack');
+    store = await ProjectStore.create(root, 'UI 状态');
+    const uiState = {
+      activePath: 'assets/minecraft/textures/block/a.png',
+      activeSource: 'project' as const,
+      expandedProject: ['assets', 'assets/minecraft', 'assets/minecraft/textures'],
+      expandedReference: [],
+      expandedInitialized: true,
+      fileView: 'project' as const,
+      treeView: 'gallery' as const,
+      collapsedGalleryDirs: ['assets/minecraft/textures'],
+      activeEditor: 'model' as const,
+    };
+    await store.updateConfig({ uiState });
+    await store.writeFile(
+      'assets/minecraft/textures/block/a.png',
+      new Uint8Array([1, 2, 3]),
+    );
+    await store.close();
+    store = await ProjectStore.open(root);
+    expect(store.config.uiState).toEqual(uiState);
+  });
+
+  it('旧项目没有 UI 状态时补默认值', async () => {
+    const dir = await tmpDir('ui-legacy-');
+    const root = path.join(dir, 'Pack');
+    store = await ProjectStore.create(root, '旧 UI');
+    const configPath = path.join(root, '.linghue', 'project.json');
+    const legacy = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    delete legacy.uiState;
+    await fs.writeFile(configPath, JSON.stringify(legacy));
+    await store.close();
+    store = await ProjectStore.open(root);
+    expect(store.config.uiState).toEqual({
+      activePath: null,
+      activeSource: 'project',
+      expandedProject: [],
+      expandedReference: [],
+      expandedInitialized: false,
+      fileView: 'project',
+      treeView: 'list',
+      collapsedGalleryDirs: [],
+      activeEditor: 'texture',
+    });
+  });
+
+  it('refuses to overwrite a non-empty folder', async () => {    const dir = await tmpDir('occupied-');
     const root = path.join(dir, 'Pack');
     await fs.mkdir(root, { recursive: true });
     await fs.writeFile(path.join(root, 'keep.txt'), 'x');

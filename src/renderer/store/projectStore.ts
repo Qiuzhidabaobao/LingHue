@@ -8,7 +8,11 @@ import type {
   PackImportRequest,
   ProgressState,
   ProjectConfig,
+  ProjectEditorView,
   ProjectSessionInfo,
+  ProjectUiState,
+  DrawQueue,
+  ReferenceCopyResult,
   ReferenceSourceKind,
   SnapshotMeta,
   VersionData,
@@ -29,6 +33,77 @@ function pickInitialFile(files: FileEntry[]): string | null {
   return (texture ?? pool[0]).path;
 }
 
+function defaultUiState(): ProjectUiState {
+  return {
+    activePath: null,
+    activeSource: 'project',
+    expandedProject: [],
+    expandedReference: [],
+    expandedInitialized: false,
+    fileView: 'project',
+    treeView: 'list',
+    collapsedGalleryDirs: [],
+    activeEditor: 'texture',
+  };
+}
+
+function inferEditor(path: string | null, source: 'project' | 'reference'): ProjectEditorView {
+  if (source === 'reference') return 'reference';
+  if (!path) return 'texture';
+  if (/\/blockstates\/[^/]+\.json$/i.test(path) || /(^|\/)pack\.mcmeta$/i.test(path)) return 'json';
+  if (/\/models\/[^/]+\.json$/i.test(path)) return 'model';
+  if (/\.png$/i.test(path) || /\.mcmeta$/i.test(path)) return 'texture';
+  if (/\.(json|mcmeta)$/i.test(path)) return 'json';
+  return 'text';
+}
+
+function selectionFromUi(
+  info: ProjectSessionInfo,
+  referenceFiles: FileEntry[],
+): { activePath: string | null; activeSource: 'project' | 'reference'; fileView: 'project' | 'reference' } {
+  const ui = info.config.uiState;
+  if (
+    ui?.activeSource === 'reference' &&
+    ui.activePath &&
+    referenceFiles.some((file) => file.path === ui.activePath)
+  ) {
+    return { activePath: ui.activePath, activeSource: 'reference', fileView: 'reference' };
+  }
+  if (ui?.activePath && info.files.some((file) => file.path === ui.activePath)) {
+    return { activePath: ui.activePath, activeSource: 'project', fileView: 'project' };
+  }
+  const hasReference = referenceFiles.length > 0;
+  return {
+    activePath: pickInitialFile(info.files),
+    activeSource: 'project',
+    fileView: hasReference && ui?.fileView === 'reference' ? 'reference' : 'project',
+  };
+}
+
+function editorForSelection(
+  info: ProjectSessionInfo,
+  selection: { activePath: string | null; activeSource: 'project' | 'reference' },
+): ProjectEditorView {
+  if (selection.activeSource === 'reference') return 'reference';
+  const stored = info.config.uiState?.activeEditor;
+  if (stored && stored !== 'reference') {
+    // Migrated projects have no saved editor and default to texture; derive a
+    // sensible editor when the restored file is clearly a model/blockstate.
+    if (
+      stored === 'texture' &&
+      selection.activePath &&
+      /\/models\/|\/blockstates\//i.test(selection.activePath)
+    ) {
+      return inferEditor(selection.activePath, selection.activeSource);
+    }
+    return stored;
+  }
+  return inferEditor(selection.activePath, selection.activeSource);
+}
+
+let uiSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingUiState: ProjectUiState | null = null;
+
 interface ProjectState {
   info: ProjectSessionInfo | null;
   appInfo: AppInfo | null;
@@ -43,6 +118,8 @@ interface ProjectState {
   referenceAuto: 'idle' | 'running' | 'error';
   referenceAutoMessage: string | null;
   activePath: string | null;
+  /** Whether `activePath` belongs to the project source or the vanilla reference. */
+  activeSource: 'project' | 'reference';
   lastSavedAt: string | null;
 
   bootstrap(): Promise<void>;
@@ -54,9 +131,15 @@ interface ProjectState {
   save(): Promise<boolean>;
   saveAs(filePath: string): Promise<boolean>;
   refresh(): Promise<void>;
-  setActivePath(path: string | null): void;
+  setActivePath(path: string | null, source?: 'project' | 'reference'): void;
+  /** Merges per-project UI restoration state and debounces disk persistence. */
+  updateUiState(patch: Partial<ProjectUiState>): void;
+  flushUiState(): Promise<void>;
+  copyReference(paths: string[], options?: { overwrite?: boolean }): Promise<ReferenceCopyResult | null>;
   setProgress(path: string, state: ProgressState): Promise<void>;
   updateConfig(patch: Partial<ProjectConfig>): Promise<void>;
+  /** Persists the single drawing queue inside `.linghue/project.json`. */
+  setDrawQueue(queue: DrawQueue | null): Promise<void>;
   updatePackMeta(meta: PackMeta): Promise<void>;
   createFolder(path: string): Promise<boolean>;
   importReference(kind: ReferenceSourceKind, sourcePath: string): Promise<boolean>;
@@ -81,6 +164,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   referenceAuto: 'idle',
   referenceAutoMessage: null,
   activePath: null,
+  activeSource: 'project',
   lastSavedAt: null,
 
   async bootstrap() {
@@ -90,9 +174,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       set({ versions, appInfo });
       const info = await api.project.info();
       if (info) {
-        set({ info, activePath: pickInitialFile(info.files) });
+        const referenceFiles = info.reference ? await api.reference.listFiles() : [];
+        const selection = selectionFromUi(info, referenceFiles);
+        set({ info, referenceFiles, ...selection });
+        useUiStore.getState().setFileView(selection.fileView);
+        useUiStore.getState().openEditor(editorForSelection(info, selection));
         await get().refreshSnapshots();
-        if (info.reference) set({ referenceFiles: await api.reference.listFiles() });
       }
     } catch (err) {
       set({ error: errorMessage(err) });
@@ -104,15 +191,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   async createProject(dirPath, name, options) {
     set({ loading: true, scanning: true, scanMessage: '正在创建项目并扫描文件…', error: null });
     try {
+      await get().flushUiState();
       const info = await api.project.create(dirPath, name, options);
       set({
         info,
         activePath: pickInitialFile(info.files),
+        activeSource: 'project',
         snapshots: [],
         referenceFiles: [],
         referenceAuto: 'idle',
         referenceAutoMessage: null,
       });
+      useUiStore.getState().setFileView('project');
+      useUiStore.getState().openEditor(inferEditor(pickInitialFile(info.files), 'project'));
       notify('success', '项目已创建', info.filePath);
       return true;
     } catch (err) {
@@ -127,18 +218,23 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   async openProject(dirPath) {
     set({ loading: true, scanning: true, scanMessage: '正在扫描项目文件…', error: null });
     try {
+      await get().flushUiState();
       const info = await api.project.open(dirPath);
+      const referenceFiles = info.reference ? await api.reference.listFiles() : [];
+      const selection = selectionFromUi(info, referenceFiles);
       set({
         info,
-        activePath: pickInitialFile(info.files),
+        referenceFiles,
+        activePath: selection.activePath,
+        activeSource: selection.activeSource,
         snapshots: [],
-        referenceFiles: [],
         referenceAuto: 'idle',
         referenceAutoMessage: null,
         error: null,
       });
+      useUiStore.getState().setFileView(selection.fileView);
+      useUiStore.getState().openEditor(editorForSelection(info, selection));
       await get().refreshSnapshots();
-      if (info.reference) set({ referenceFiles: await api.reference.listFiles() });
       return true;
     } catch (err) {
       set({ error: errorMessage(err) });
@@ -152,17 +248,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   async importPack(request) {
     set({ loading: true, scanning: true, scanMessage: '正在导入并扫描文件…', error: null });
     try {
+      await get().flushUiState();
       const info = await api.project.importPack(request);
+      const referenceFiles = info.reference ? await api.reference.listFiles() : [];
+      const selection = selectionFromUi(info, referenceFiles);
       set({
         info,
-        activePath: pickInitialFile(info.files),
+        referenceFiles,
+        activePath: selection.activePath,
+        activeSource: selection.activeSource,
         snapshots: [],
-        referenceFiles: [],
         referenceAuto: 'idle',
         referenceAutoMessage: null,
       });
+      useUiStore.getState().setFileView(selection.fileView);
+      useUiStore.getState().openEditor(editorForSelection(info, selection));
       await get().refreshSnapshots();
-      if (info.reference) set({ referenceFiles: await api.reference.listFiles() });
       notify('success', '材质包已导入', `${info.files.length} 个文件 · ${info.filePath}`);
       return true;
     } catch (err) {
@@ -186,10 +287,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   async closeProject() {
+    await get().flushUiState();
     await api.project.close();
     set({
       info: null,
       activePath: null,
+      activeSource: 'project',
       snapshots: [],
       referenceFiles: [],
       referenceAuto: 'idle',
@@ -225,18 +328,87 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     try {
       const info = await api.project.info();
       if (!info) return;
-      set({ info, activePath: info.files.some((f) => f.path === get().activePath) ? get().activePath : pickInitialFile(info.files) });
+      const state = get();
+      // Keep a read-only reference selection across refreshes (copy actions can
+      // trigger a refresh while the sidebar still shows the vanilla file).
+      const keepReference =
+        state.activeSource === 'reference' &&
+        Boolean(state.activePath) &&
+        state.referenceFiles.some((file) => file.path === state.activePath);
+      set({
+        info,
+        activeSource: keepReference ? 'reference' : 'project',
+        activePath: keepReference
+          ? state.activePath
+          : info.files.some((f) => f.path === state.activePath)
+            ? state.activePath
+            : pickInitialFile(info.files),
+      });
     } catch (err) {
       console.error(err);
     }
   },
 
-  setActivePath(path) {
-    set({ activePath: path });
+  setActivePath(path, source = 'project') {
+    set({ activePath: path, activeSource: source });
+    get().updateUiState({ activePath: path, activeSource: source });
     // Blockstates and pack.mcmeta are JSON documents in practice; jump
     // straight to the form so the author can edit them without switching tabs.
-    if (path && (/\/blockstates\/[^/]+\.json$/i.test(path) || /(^|\/)pack\.mcmeta$/i.test(path))) {
+    // Reference files are read-only and open in the dedicated viewer instead.
+    if (
+      source === 'project' &&
+      path &&
+      (/\/blockstates\/[^/]+\.json$/i.test(path) || /(^|\/)pack\.mcmeta$/i.test(path))
+    ) {
       useUiStore.getState().openEditor('json');
+    }
+  },
+
+  updateUiState(patch) {
+    const info = get().info;
+    if (!info) return;
+    const next = {
+      ...(info.config.uiState ?? defaultUiState()),
+      ...patch,
+    };
+    set({ info: { ...info, config: { ...info.config, uiState: next } } });
+    pendingUiState = next;
+    if (uiSaveTimer) clearTimeout(uiSaveTimer);
+    uiSaveTimer = setTimeout(() => {
+      void get().flushUiState();
+    }, 300);
+  },
+
+  async flushUiState() {
+    if (uiSaveTimer) {
+      clearTimeout(uiSaveTimer);
+      uiSaveTimer = null;
+    }
+    const info = get().info;
+    if (!info) {
+      pendingUiState = null;
+      return;
+    }
+    const state = pendingUiState ?? info.config.uiState;
+    pendingUiState = null;
+    if (!state) return;
+    try {
+      await api.project.updateConfig({
+        uiState: { ...state, activeEditor: useUiStore.getState().activeEditor },
+      });
+    } catch (err) {
+      console.warn('[projectStore] 保存界面状态失败', err);
+    }
+  },
+
+  async copyReference(paths, options = {}) {
+    try {
+      const result = await api.reference.copyToProject(paths, options);
+      await get().refresh();
+      return result;
+    } catch (err) {
+      notify('error', '复制原版文件失败', errorMessage(err));
+      return null;
     }
   },
 
@@ -248,6 +420,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   async updateConfig(patch) {
     const config = await api.project.updateConfig(patch);
     const info = get().info;
+    if (!info) return;
+    // pack.mcmeta's version/game_version follow target-version changes; reload
+    // the whole session so settings badges stay in sync.
+    if (patch.packVersion !== undefined || patch.settings?.exportTargets !== undefined) {
+      const next = await api.project.info();
+      if (next) {
+        set({ info: next });
+        return;
+      }
+    }
+    set({ info: { ...info, config } });
+  },
+
+  async setDrawQueue(queue) {
+    const config = await api.project.updateConfig({ drawQueue: queue ?? undefined });
+    const info = get().info;
     if (info) set({ info: { ...info, config } });
   },
 
@@ -255,9 +443,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const info = await api.project.updatePackMeta(meta);
     set({ info });
     notify('success', 'pack.mcmeta 已更新', '多版本兼容 / overlay 设置已写入项目');
-  },
-
-  async createFolder(path) {
+  },  async createFolder(path) {
     try {
       const info = await api.project.createFolder(path);
       set({ info });
@@ -302,9 +488,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     try {
       const meta = await api.snapshot.create(note ?? '');
       await get().refreshSnapshots();
-      const current = get().info;
-      if (current) set({ info: { ...current, snapshotCount: 1 } });
-      notify('success', '快照已更新（仅保留最新一份）', `${meta.fileCount} 个文件 · ${meta.id}`);
+      // The snapshot bumped project.json + pack.mcmeta; reload both so the
+      // settings/version badges do not keep stale values.
+      const info = await api.project.info();
+      if (info) set({ info });
+      notify(
+        'success',
+        '快照已更新（仅保留最新一份）',
+        `${meta.fileCount} 个文件 · ${meta.id}${meta.packVersion ? ` · 材质包版本 ${meta.packVersion}` : ''}`,
+      );
       return meta;
     } catch (err) {
       notify('error', '创建快照失败', errorMessage(err));
@@ -365,6 +557,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       case 'reference:auto-error':
         set({ referenceAuto: 'error', referenceAutoMessage: event.message });
         notify('warning', '自动载入 Minecraft 原版资源失败', event.message);
+        break;
+      case 'versions:updated':
+        // Background version/adapter refresh (Mojang format changes).
+        void get().refreshVersions();
         break;
       default:
         break;

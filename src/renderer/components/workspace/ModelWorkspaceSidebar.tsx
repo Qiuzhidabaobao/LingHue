@@ -10,15 +10,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  FACE_NAMES,
-  type FaceName,
-  type JavaModel,
+  type ModelDocIssue,
   type ModelElement,
-  type ModelFace,
-  type Vec4,
   blockstateNameFromPath,
   createElement,
-  defaultFaceUv,
   modelNameFromPath,
   resolveFaceTexture,
 } from '@shared/model/modelFormat';
@@ -26,24 +21,49 @@ import { useProjectStore } from '../../store/projectStore';
 import { useModelSession } from '../../editors/model/session';
 import { useModelWorkspaceStore } from '../../editors/model/state/workspaceStore';
 import {
-  FaceTexturePreview,
   TextureSlotThumb,
 } from '../../editors/model/components/FaceTexturePreview';
-import { openTextureInEditor } from '../../editors/model/components/TextureThumb';
+import { FACE_LABELS, FacePanel } from '../../editors/model/components/FacePanel';
+import { FacePropertyTable } from '../../editors/model/components/FacePropertyTable';
+import { TextureArea } from '../../editors/model/components/TextureDialogs';
 import './modelWorkspaceSidebar.css';
 
 export type ModelSidebarTab = 'elements' | 'props';
 type FaceTab = 'texture' | 'face';
 
-/** Design order: 北 南 东 西 顶 底. */
-const FACE_LABELS: Record<FaceName, string> = {
-  north: '北',
-  south: '南',
-  east: '东',
-  west: '西',
-  up: '顶',
-  down: '底',
-};
+/** 贴图 / 面属性 sub-tabs shared by the 元素 and 属性 pages. */
+function FaceSubtabs({
+  sub,
+  onChange,
+}: {
+  sub: FaceTab;
+  onChange(sub: FaceTab): void;
+}): React.ReactElement {
+  return (
+    <div className="lh-mws-subtabs" role="tablist" aria-label="模型面视图">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={sub === 'texture'}
+        className={`lh-mws-subtab${sub === 'texture' ? ' active' : ''}`}
+        onClick={() => onChange('texture')}
+      >
+        贴图
+      </button>
+      <span className="lh-mws-subtab-sep" aria-hidden="true" />
+      <button
+        type="button"
+        role="tab"
+        aria-selected={sub === 'face'}
+        className={`lh-mws-subtab${sub === 'face' ? ' active' : ''}`}
+        onClick={() => onChange('face')}
+      >
+        面属性
+      </button>
+      <span className="lh-mws-subtab-sep" aria-hidden="true" />
+    </div>
+  );
+}
 
 /** window event used by the canvas to open the 属性 tab (see `showModelWorkspaceTab`). */
 export const MODEL_SIDEBAR_TAB_EVENT = 'linghue:model-sidebar-tab';
@@ -57,13 +77,6 @@ export function showModelWorkspaceTab(tab: ModelSidebarTab): void {
 export function isModelWorkspacePath(path: string | null | undefined): boolean {
   if (!path) return false;
   return /\/(?:models|blockstates)\/.*\.json$/i.test(path.replace(/\\/g, '/'));
-}
-
-/** Face texture used when a deleted face is restored / a missing face is added. */
-function defaultFaceTexture(model: JavaModel | null, textures: Record<string, string>): string {
-  if (model?.textures?.all !== undefined || textures.all !== undefined) return '#all';
-  const slot = Object.keys(textures)[0] ?? Object.keys(model?.textures ?? {})[0];
-  return slot ? `#${slot}` : '#all';
 }
 
 function elementLabel(element: ModelElement | null, index: number): string {
@@ -234,24 +247,17 @@ function SessionState(props: {
 
 function ElementsPage({ onOpenProps }: { onOpenProps(): void }): React.ReactElement {
   const [sub, setSub] = useState<FaceTab>('texture');
-
   const model = useModelSession((s) => s.model);
   const selectedElement = useModelSession((s) => s.selectedElement);
-  const selectedFace = useModelSession((s) => s.selectedFace);
-  const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const issues = useModelSession((s) => s.issues);
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const selectElement = useModelSession((s) => s.selectElement);
-  const selectFace = useModelSession((s) => s.selectFace);
   const mutateModel = useModelSession((s) => s.mutateModel);
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
   const toggleElementVisibility = useModelWorkspaceStore((s) => s.toggleElementVisibility);
   const listRef = useRef<HTMLDivElement>(null);
 
   const elements = model?.elements ?? [];
-  const element = elements[selectedElement] ?? null;
-  const face = element?.faces[selectedFace] ?? null;
-  const resolved = face ? resolveFaceTexture(face.texture, effectiveTextures) : null;
 
   // Keep the selected element visible when selection comes from the canvas or
   // from the 「＋」 button (the list scrolls independently from the page).
@@ -323,293 +329,27 @@ function ElementsPage({ onOpenProps }: { onOpenProps(): void }): React.ReactElem
         </div>
       </div>
 
-      <div className="lh-mws-subtabs" role="tablist" aria-label="元素视图">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={sub === 'texture'}
-          className={`lh-mws-subtab${sub === 'texture' ? ' active' : ''}`}
-          onClick={() => setSub('texture')}
-        >
-          贴图
-        </button>
-        <span className="lh-mws-subtab-sep" aria-hidden="true" />
-        <button
-          type="button"
-          role="tab"
-          aria-selected={sub === 'face'}
-          className={`lh-mws-subtab${sub === 'face' ? ' active' : ''}`}
-          onClick={() => setSub('face')}
-        >
-          面属性
-        </button>
-        <span className="lh-mws-subtab-sep" aria-hidden="true" />
-      </div>
+      <FaceSubtabs sub={sub} onChange={setSub} />
+      <TextureArea>
+        {sub === 'texture' ? <FacePanel /> : <FacePropertyTable />}
 
-      {sub === 'texture' ? (
-        <>
-          <div className="lh-mws-faces" role="tablist" aria-label="面方向">
-            {FACE_NAMES.map((faceName) => (
-              <button
-                key={faceName}
-                type="button"
-                role="tab"
-                aria-selected={faceName === selectedFace}
-                className={`lh-mws-face-btn${faceName === selectedFace ? ' active' : ''}`}
-                title={`${faceName}（${FACE_LABELS[faceName]}）`}
-                onClick={() => selectFace(faceName)}
-              >
-                {FACE_LABELS[faceName]}
-              </button>
-            ))}
-          </div>
-          <FacePreviewBlock />
-          <div className="lh-mws-preview-bar">
-            <span className="lh-mws-face-tag">{FACE_LABELS[selectedFace]}</span>
-            <span className="lh-mws-preview-ref" title={face?.texture}>
-              {resolved ?? (face ? face.texture : '—')}
-            </span>
-            <button
-              type="button"
-              className="lh-mws-icon-btn"
-              disabled={!resolved}
-              title="在贴图编辑器中打开"
-              onClick={() => {
-                if (resolved) openTextureInEditor(resolved);
-              }}
-            >
-              ↗
-            </button>
-            <button
-              type="button"
-              className={`lh-mws-icon-btn${issues.length > 0 ? ' warn' : ''}`}
-              title={`${issues.length} 个异常（点击查看属性）`}
-              onClick={onOpenProps}
-            >
-              ⚠{issues.length > 0 ? <span className="lh-mws-icon-count">{issues.length}</span> : null}
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="lh-mws-face-panel">
-          <ElementFacePanel />
-        </div>
-      )}
-
-      <TextureSlots
-        epoch={textureEpoch}
-        emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
-      />
-    </div>
-  );
-}
-
-/** Large square preview of the selected element + face. */
-function FacePreviewBlock({ compact = false }: { compact?: boolean }): React.ReactElement {
-  const model = useModelSession((s) => s.model);
-  const selectedElement = useModelSession((s) => s.selectedElement);
-  const selectedFace = useModelSession((s) => s.selectedFace);
-  const effectiveTextures = useModelSession((s) => s.effectiveTextures);
-  const textureEpoch = useModelSession((s) => s.textureEpoch);
-
-  const element = model?.elements?.[selectedElement] ?? null;
-  const face = element?.faces[selectedFace] ?? null;
-  const resolved = face ? resolveFaceTexture(face.texture, effectiveTextures) : null;
-  const emptyText = !element
-    ? '未选择元素'
-    : !face
-      ? '该面已删除'
-      : '无法解析贴图引用';
-
-  return (
-    <div className={`lh-mws-preview-wrap${compact ? ' is-compact' : ''}`}>
-      <FaceTexturePreview
-        textureRef={resolved}
-        epoch={textureEpoch}
-        emptyText={emptyText}
-        detail={face?.texture}
-      />
-    </div>
-  );
-}
-
-/** Compact per-face editor shown by the 元素 → 面属性 sub-tab. */
-function ElementFacePanel(): React.ReactElement {
-  const model = useModelSession((s) => s.model);
-  const selectedElement = useModelSession((s) => s.selectedElement);
-  const selectedFace = useModelSession((s) => s.selectedFace);
-  const effectiveTextures = useModelSession((s) => s.effectiveTextures);
-  const mutateModel = useModelSession((s) => s.mutateModel);
-
-  const element = model?.elements?.[selectedElement] ?? null;
-  const face = element?.faces[selectedFace] ?? null;
-
-  const patchFace = (mutator: (target: ModelFace) => void, historyKey: string): void => {
-    mutateModel((draft) => {
-      const target = draft.elements?.[selectedElement]?.faces[selectedFace];
-      if (target) mutator(target);
-    }, historyKey);
-  };
-
-  if (!element) {
-    return <div className="lh-mws-empty-inline">先在元素列表中选择一个元素。</div>;
-  }
-
-  if (!face) {
-    return (
-      <div className="lh-mws-empty-inline">
-        <div>
-          {elementLabel(element, selectedElement)} 的 {FACE_LABELS[selectedFace]}面已删除。
-        </div>
-        <button
-          type="button"
-          className="lh-mws-wide-btn"
-          onClick={() =>
-            mutateModel((draft) => {
-              const target = draft.elements?.[selectedElement];
-              if (!target) return;
-              target.faces[selectedFace] = {
-                texture: defaultFaceTexture(draft, effectiveTextures),
-                uv: defaultFaceUv(selectedFace, target.from, target.to),
-              };
-            }, `sidebar-face-add-${selectedFace}`)
-          }
-        >
-          恢复该面
-        </button>
-      </div>
-    );
-  }
-
-  const uv = face.uv ?? defaultFaceUv(selectedFace, element.from, element.to);
-
-  return (
-    <div className="lh-mws-fp">
-      <div className="lh-mws-fp-title">
-        {elementLabel(element, selectedElement)}
-        <span className="lh-mws-fp-sep">/</span>
-        {FACE_LABELS[selectedFace]}面
-      </div>
-
-      <label className="lh-mws-fp-row">
-        <span className="lh-mws-fp-label">贴图</span>
-        <input
-          className="lh-mws-input lh-mono"
-          value={face.texture}
-          placeholder="#all"
-          title="贴图引用：#槽位 或 block/xxx"
-          onChange={(event) => {
-            const value = event.target.value;
-            patchFace((target) => {
-              target.texture = value;
-            }, `sidebar-face-texture-${selectedFace}`);
-          }}
+        <TextureSlots
+          epoch={textureEpoch}
+          emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
         />
-      </label>
+      </TextureArea>
 
-      <div className="lh-mws-fp-row">
-        <span className="lh-mws-fp-label">UV</span>
-        <div className="lh-mws-uv">
-          {uv.map((value, index) => (
-            <input
-              key={index}
-              type="number"
-              min={-32}
-              max={32}
-              step={1}
-              className="lh-mws-input lh-mono lh-mws-uv-input"
-              value={value}
-              title={['u1', 'v1', 'u2', 'v2'][index]}
-              onWheel={(event) => event.currentTarget.blur()}
-              onChange={(event) => {
-                const raw = Number(event.target.value);
-                if (!Number.isFinite(raw)) return;
-                const next = [...uv] as Vec4;
-                next[index] = raw;
-                patchFace((target) => {
-                  target.uv = next;
-                }, `sidebar-uv-${selectedFace}-${index}`);
-              }}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="lh-mws-fp-grid">
-        <label className="lh-mws-fp-field">
-          <span>旋转</span>
-          <select
-            className="lh-mws-select"
-            value={String(face.rotation ?? 0)}
-            onChange={(event) => {
-              const value = Number(event.target.value) as 0 | 90 | 180 | 270;
-              patchFace((target) => {
-                if (value === 0) delete target.rotation;
-                else target.rotation = value;
-              }, `sidebar-face-rotation-${selectedFace}`);
-            }}
-          >
-            <option value="0">0°</option>
-            <option value="90">90°</option>
-            <option value="180">180°</option>
-            <option value="270">270°</option>
-          </select>
-        </label>
-        <label className="lh-mws-fp-field">
-          <span>着色</span>
-          <input
-            type="number"
-            className="lh-mws-input lh-mono"
-            value={face.tintindex ?? ''}
-            placeholder="无"
-            onWheel={(event) => event.currentTarget.blur()}
-            onChange={(event) => {
-              const raw = event.target.value;
-              patchFace((target) => {
-                if (raw === '') delete target.tintindex;
-                else {
-                  const parsed = Number(raw);
-                  if (Number.isFinite(parsed)) target.tintindex = parsed;
-                }
-              }, `sidebar-face-tint-${selectedFace}`);
-            }}
-          />
-        </label>
-        <label className="lh-mws-fp-field">
-          <span>面剔除</span>
-          <select
-            className="lh-mws-select"
-            value={face.cullface ?? ''}
-            onChange={(event) => {
-              const value = event.target.value;
-              patchFace((target) => {
-                if (!value) delete target.cullface;
-                else target.cullface = value as FaceName;
-              }, `sidebar-face-cull-${selectedFace}`);
-            }}
-          >
-            <option value="">无</option>
-            {FACE_NAMES.map((faceName) => (
-              <option key={faceName} value={faceName}>
-                {FACE_LABELS[faceName]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      <button
-        type="button"
-        className="lh-mws-danger-btn"
-        onClick={() =>
-          mutateModel((draft) => {
-            const target = draft.elements?.[selectedElement];
-            if (target) delete target.faces[selectedFace];
-          }, `sidebar-face-delete-${selectedFace}`)
-        }
-      >
-        删除该面
-      </button>
+      {issues.length > 0 ? (
+        <button
+          type="button"
+          className="lh-mws-issue-row"
+          title="查看校验异常（切换到属性页）"
+          onClick={onOpenProps}
+        >
+          <span className="lh-mws-issue-dot" aria-hidden="true" />
+          {issues.length} 个{issues.every((issue) => issue.severity === 'info') ? '提示' : '异常'}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -623,11 +363,8 @@ function PropertiesPage({ path }: { path: string }): React.ReactElement {
 
   const model = useModelSession((s) => s.model);
   const selectedElement = useModelSession((s) => s.selectedElement);
-  const selectedFace = useModelSession((s) => s.selectedFace);
-  const issues = useModelSession((s) => s.issues);
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const mutateModel = useModelSession((s) => s.mutateModel);
-  const focusIssue = useModelSession((s) => s.focusIssue);
   const info = useProjectStore((s) => s.info);
 
   const elements = model?.elements ?? [];
@@ -703,24 +440,6 @@ function PropertiesPage({ path }: { path: string }): React.ReactElement {
             />
             阴影
           </label>
-          <label className="lh-mws-toggle" title="gui_light">
-            发光
-            <select
-              className="lh-mws-select"
-              value={model.gui_light ?? ''}
-              onChange={(event) => {
-                const value = event.target.value;
-                mutateModel((draft) => {
-                  if (value === '') delete draft.gui_light;
-                  else draft.gui_light = value as 'front' | 'side';
-                }, 'sidebar-gui-light');
-              }}
-            >
-              <option value="">默认</option>
-              <option value="front">front</option>
-              <option value="side">side</option>
-            </select>
-          </label>
         </div>
       </div>
 
@@ -743,177 +462,21 @@ function PropertiesPage({ path }: { path: string }): React.ReactElement {
         </div>
       </div>
 
-      <div className="lh-mws-subtabs" role="tablist" aria-label="属性视图">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={sub === 'texture'}
-          className={`lh-mws-subtab${sub === 'texture' ? ' active' : ''}`}
-          onClick={() => setSub('texture')}
-        >
-          贴图
-        </button>
-        <span className="lh-mws-subtab-sep" aria-hidden="true" />
-        <button
-          type="button"
-          role="tab"
-          aria-selected={sub === 'face'}
-          className={`lh-mws-subtab${sub === 'face' ? ' active' : ''}`}
-          onClick={() => setSub('face')}
-        >
-          面属性
-        </button>
-        <span className="lh-mws-subtab-sep" aria-hidden="true" />
-      </div>
+      <FaceSubtabs sub={sub} onChange={setSub} />
 
-      {sub === 'face' ? (
-        <FaceTable />
-      ) : (
-        <div className="lh-mws-props-preview">
-          <FacePreviewBlock compact />
-          <div className="lh-mws-note">
-            当前选中面：{FACE_LABELS[selectedFace]}面
-            {element ? ` · ${elementLabel(element, selectedElement)}` : ''}
+      <TextureArea>
+        {sub === 'face' ? (
+          <div className="lh-mws-face-panel">
+            <FacePropertyTable />
           </div>
-        </div>
-      )}
+        ) : (
+          <FacePanel />
+        )}
 
-      <TextureSlots epoch={textureEpoch} emptyNote="当前模型没有贴图槽位（父模型可能提供）。" />
+        <TextureSlots epoch={textureEpoch} emptyNote="当前模型没有贴图槽位（父模型可能提供）。" />
+      </TextureArea>
 
-      {issues.length > 0 ? (
-        <button
-          type="button"
-          className="lh-mws-issue-row"
-          title="定位第一个异常"
-          onClick={() => {
-            const first = issues[0];
-            if (first) focusIssue(first);
-          }}
-        >
-          <span className="lh-mws-issue-dot" aria-hidden="true" />
-          {issues.length} 个异常
-        </button>
-      ) : (
-        <div className="lh-mws-ok-row">校验通过</div>
-      )}
-    </div>
-  );
-}
-
-/** Six-row face table: 删除面 / 贴图 / 着色 / 面剔除. */
-function FaceTable(): React.ReactElement {
-  const model = useModelSession((s) => s.model);
-  const selectedElement = useModelSession((s) => s.selectedElement);
-  const effectiveTextures = useModelSession((s) => s.effectiveTextures);
-  const mutateModel = useModelSession((s) => s.mutateModel);
-
-  const element = model?.elements?.[selectedElement] ?? null;
-
-  if (!model) return <div className="lh-mws-empty-inline">模型未加载。</div>;
-  if (!element) {
-    return <div className="lh-mws-empty-inline">先在「元素」页选择一个元素，再编辑它的 6 个面。</div>;
-  }
-
-  return (
-    <div className="lh-mws-facetable">
-      <div className="lh-mws-facetable-head" aria-hidden="true">
-        <span />
-        <span>删除面</span>
-        <span>贴图</span>
-        <span>着色</span>
-        <span>面剔除</span>
-      </div>
-      {FACE_NAMES.map((faceName) => {
-        const face = element.faces[faceName];
-        const deleted = !face;
-        return (
-          <div className={`lh-mws-facetable-row${deleted ? ' is-deleted' : ''}`} key={faceName}>
-            <span className="lh-mws-facetable-face">{FACE_LABELS[faceName]}</span>
-
-            <label className="lh-mws-cell-check" title={deleted ? '恢复该面' : '删除该面'}>
-              <input
-                type="checkbox"
-                checked={deleted}
-                aria-label={`${FACE_LABELS[faceName]}面：删除`}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  mutateModel((draft) => {
-                    const target = draft.elements?.[selectedElement];
-                    if (!target) return;
-                    if (checked) {
-                      delete target.faces[faceName];
-                    } else {
-                      target.faces[faceName] = {
-                        texture: defaultFaceTexture(draft, effectiveTextures),
-                        uv: defaultFaceUv(faceName, target.from, target.to),
-                      };
-                    }
-                  }, `sidebar-table-delete-${faceName}`);
-                }}
-              />
-            </label>
-
-            <input
-              className="lh-mws-cell-input lh-mono"
-              value={face?.texture ?? ''}
-              disabled={deleted}
-              placeholder="#all"
-              title={deleted ? '该面已删除' : `贴图引用：${face?.texture ?? ''}`}
-              onChange={(event) => {
-                const value = event.target.value;
-                mutateModel((draft) => {
-                  const target = draft.elements?.[selectedElement]?.faces[faceName];
-                  if (target) target.texture = value;
-                }, `sidebar-table-texture-${faceName}`);
-              }}
-            />
-
-            <label
-              className="lh-mws-cell-check"
-              title={face?.tintindex === undefined ? '着色（tintindex）：无' : `着色（tintindex）：${face.tintindex}`}
-            >
-              <input
-                type="checkbox"
-                checked={face?.tintindex !== undefined}
-                disabled={deleted}
-                aria-label={`${FACE_LABELS[faceName]}面：着色`}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  mutateModel((draft) => {
-                    const target = draft.elements?.[selectedElement]?.faces[faceName];
-                    if (!target) return;
-                    if (checked) target.tintindex = target.tintindex ?? 0;
-                    else delete target.tintindex;
-                  }, `sidebar-table-tint-${faceName}`);
-                }}
-              />
-            </label>
-
-            <select
-              className="lh-mws-cell-select"
-              value={face?.cullface ?? ''}
-              disabled={deleted}
-              aria-label={`${FACE_LABELS[faceName]}面：面剔除`}
-              onChange={(event) => {
-                const value = event.target.value;
-                mutateModel((draft) => {
-                  const target = draft.elements?.[selectedElement]?.faces[faceName];
-                  if (!target) return;
-                  if (!value) delete target.cullface;
-                  else target.cullface = value as FaceName;
-                }, `sidebar-table-cull-${faceName}`);
-              }}
-            >
-              <option value="">无</option>
-              {FACE_NAMES.map((name) => (
-                <option key={name} value={name}>
-                  {FACE_LABELS[name]}
-                </option>
-              ))}
-            </select>
-          </div>
-        );
-      })}
+      <IssuePanel />
     </div>
   );
 }
@@ -926,31 +489,122 @@ function TextureSlots(props: {
   epoch: number;
   emptyNote: string;
 }): React.ReactElement {
+  const model = useModelSession((s) => s.model);
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
-  const entries = Object.entries(effectiveTextures);
+  const mutateModel = useModelSession((s) => s.mutateModel);
+  const entries = Object.entries(effectiveTextures).filter(([slot]) => slot !== 'particle');
+  const ownParticle = model?.textures?.particle;
 
-  if (entries.length === 0) {
-    return (
-      <div className="lh-mws-slots">
-        <div className="lh-mws-note lh-mws-slots-empty">{props.emptyNote}</div>
-      </div>
-    );
-  }
+  const setParticle = (slot: string): void => {
+    mutateModel((draft) => {
+      const textures = { ...(draft.textures ?? {}) };
+      if (textures.particle === `#${slot}`) delete textures.particle;
+      else textures.particle = `#${slot}`;
+      if (Object.keys(textures).length === 0) delete draft.textures;
+      else draft.textures = textures;
+    }, `sidebar-particle-${slot}`);
+  };
 
   return (
     <div className="lh-mws-slots" aria-label="贴图槽位">
+      {entries.length === 0 ? (
+        <div className="lh-mws-note lh-mws-slots-empty">{props.emptyNote}</div>
+      ) : null}
       {entries.map(([slot, ref]) => {
         const resolved = resolveFaceTexture(ref, effectiveTextures) ?? ref;
         const thumbRef = resolved.startsWith('#') ? null : resolved;
+        const selected = ownParticle === `#${slot}` || ownParticle === ref;
         return (
-          <div className="lh-mws-slot" key={slot} title={`#${slot} → ${ref}`}>
+          <div
+            className={`lh-mws-slot${selected ? ' is-particle' : ''}`}
+            key={slot}
+            title={`#${slot} → ${ref}`}
+          >
             <TextureSlotThumb textureRef={thumbRef} epoch={props.epoch} size={26} />
             <span className="lh-mws-slot-ref">{ref}</span>
             <span className="lh-mws-slot-key">#{slot}</span>
-            {slot === 'particle' ? <span className="lh-mws-slot-badge">破坏粒子</span> : null}
+            <button
+              type="button"
+              className={`lh-mws-slot-pick${selected ? ' is-selected' : ''}`}
+              title="选中后将设定为破坏粒子"
+              aria-pressed={selected}
+              onClick={() => setParticle(slot)}
+            >
+              {selected ? '破坏粒子' : '选中'}
+            </button>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Validation issues (属性 → 「N 个异常」展开)
+// ---------------------------------------------------------------------------
+
+function issueLocation(issue: ModelDocIssue): string | null {
+  const parts: string[] = [];
+  if (issue.elementIndex !== undefined) parts.push(`element #${issue.elementIndex + 1}`);
+  if (issue.face) parts.push(`${FACE_LABELS[issue.face]}面`);
+  if (issue.slot) parts.push(`#${issue.slot}`);
+  if (issue.parent) parts.push(`parent ${issue.parent}`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** Collapsible validation list; the caret in front of the count toggles it. */
+function IssuePanel(): React.ReactElement {
+  const issues = useModelSession((s) => s.issues);
+  const focusIssue = useModelSession((s) => s.focusIssue);
+  const [open, setOpen] = useState(false);
+
+  if (issues.length === 0) {
+    return <div className="lh-mws-ok-row">校验通过</div>;
+  }
+
+  const errors = issues.filter((issue) => issue.severity === 'error').length;
+  const onlyInfo = issues.every((issue) => issue.severity === 'info');
+
+  return (
+    <div className={`lh-mws-issues${open ? ' is-open' : ''}`}>
+      <button
+        type="button"
+        className="lh-mws-issue-row"
+        aria-expanded={open}
+        title={open ? '收起异常列表' : '展开异常列表'}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className={`lh-mws-issue-caret${open ? ' is-open' : ''}`} aria-hidden="true" />
+        <span className="lh-mws-issue-title">
+          {issues.length} 个{onlyInfo ? '提示' : '异常'}
+        </span>
+        {errors > 0 ? <span className="lh-mws-issue-errors">{errors} 错误</span> : null}
+        <span className="lh-mws-issue-toggle">{open ? '收起' : '展开'}</span>
+      </button>
+      {open ? (
+        <div className="lh-mws-issue-list">
+          {issues.map((issue, index) => {
+            const location = issueLocation(issue);
+            return (
+              <button
+                key={`${issue.code}-${index}`}
+                type="button"
+                className={`lh-mws-issue-item is-${issue.severity}`}
+                title={issue.message}
+                onClick={() => focusIssue(issue)}
+              >
+                <span className="lh-mws-issue-item-dot" aria-hidden="true" />
+                <span className="lh-mws-issue-item-main">
+                  <span className="lh-mws-issue-item-text">{issue.message}</span>
+                  {location ? (
+                    <span className="lh-mws-issue-item-loc lh-mono">{location}</span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

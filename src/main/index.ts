@@ -1,9 +1,10 @@
 import { app, BrowserWindow, Menu, dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { registerIpc, closeStoreOnQuit, initServices, runStartupUpdateCheck } from './ipc';
+import { registerIpc, closeStoreOnQuit, initServices, refreshVersionDataInBackground, runStartupUpdateCheck } from './ipc';
 import { createMainWindow } from './window';
 import { IPC } from '@shared/ipcChannels';
+import { APP_VERSION } from '@shared/appVersion';
 import type { AppEvent } from '@shared/types';
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -106,7 +107,7 @@ function buildMenu(): void {
               type: 'info',
               title: '关于',
               message: '灵织绘梦 · 材质工坊 (LingHue)',
-              detail: `版本 ${app.getVersion()}\nGPL-3.0 开源 · 不收费\nMinecraft 材质包制作工具`,
+              detail: `版本 ${APP_VERSION}\nGPL-3.0 开源 · 不收费\nMinecraft 材质包制作工具`,
               buttons: ['好的'],
             });
           },
@@ -580,6 +581,10 @@ if (!gotLock) {
       setTimeout(() => {
         if (!smokeShotPath) void runStartupUpdateCheck();
       }, 2200);
+      // Keep future version/adaptation rules current without a manual action.
+      setTimeout(() => {
+        if (!smokeShotPath) void refreshVersionDataInBackground();
+      }, 4200);
     });
     if (process.argv.includes('--probe-ui')) void runUiProbe(mainWindow);
     if (smokeShotPath) void captureSmokeShot(mainWindow, path.resolve(smokeShotPath), smokeDemo);

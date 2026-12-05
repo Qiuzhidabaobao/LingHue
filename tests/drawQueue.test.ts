@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import type { FileEntry, ProgressState } from '@shared/types';
+import {
+  DEFAULT_COMPARE_FOLDER,
+  KNOWN_COMPARE_FOLDERS,
+  buildDrawQueue,
+  buildDrawQueueBoardItems,
+  computeQueueProgress,
+  filterDrawQueueBoardItems,
+  isQueueItemCompleted,
+  isQueueItemInFolder,
+  listCompareFolders,
+  normalizeCompareFolder,
+  normalizeDrawQueue,
+  normalizeDirectoryPrefix,
+} from '../src/shared/drawQueue';
+
+function file(path: string, hash = `h:${path}`): FileEntry {
+  return { path, size: 1, hash };
+}
+
+const BLOCK_A = 'assets/minecraft/textures/block/a.png';
+const BLOCK_B = 'assets/minecraft/textures/block/b.png';
+const BLOCK_C = 'assets/minecraft/textures/block/c.png';
+const MCMETA = 'assets/minecraft/textures/block/a.png.mcmeta';
+const ITEM_D = 'assets/minecraft/textures/item/d.png';
+const MODEL_A = 'assets/minecraft/models/block/a.json';
+const BLOCKSTATE_A = 'assets/minecraft/blockstates/a.json';
+const LANG_EN = 'assets/minecraft/lang/en_us.json';
+
+const referenceFiles: FileEntry[] = [
+  file(BLOCK_A),
+  file(BLOCK_B),
+  file(MCMETA),
+  file(MODEL_A),
+  file(BLOCKSTATE_A),
+  file(LANG_EN),
+];
+
+const projectFiles: FileEntry[] = [file(BLOCK_A), file(ITEM_D), file(MODEL_A)];
+
+describe('compare folder helpers', () => {
+  it('normalizes reference folders to a category prefix', () => {
+    expect(normalizeCompareFolder(undefined)).toBe(DEFAULT_COMPARE_FOLDER);
+    expect(normalizeCompareFolder('  ')).toBe(DEFAULT_COMPARE_FOLDER);
+    expect(normalizeCompareFolder('textures')).toBe('textures');
+    expect(normalizeCompareFolder('assets/minecraft/textures/block')).toBe('textures/block');
+    expect(normalizeCompareFolder('Textures\\Block\\')).toBe('textures/block');
+  });
+
+  it('lists existing folders with the known categories first', () => {
+    const folders = listCompareFolders(referenceFiles);
+    expect(folders.slice(0, 4)).toEqual(['textures', 'models', 'blockstates', 'lang']);
+    expect(folders).toContain('textures/block');
+    expect(folders).toContain('models/block');
+    // The default folder is always offered, even for an empty pack.
+    expect(listCompareFolders([])).toEqual([...KNOWN_COMPARE_FOLDERS]);
+  });
+
+  it('accepts PNG textures and rejects animation metadata', () => {
+    expect(isQueueItemInFolder(BLOCK_A, 'textures')).toBe(true);
+    expect(isQueueItemInFolder(BLOCK_A, 'textures/block')).toBe(true);
+    expect(isQueueItemInFolder(BLOCK_A, 'textures/item')).toBe(false);
+    expect(isQueueItemInFolder(MCMETA, 'textures')).toBe(false);
+    expect(isQueueItemInFolder(MODEL_A, 'models')).toBe(true);
+    expect(isQueueItemInFolder(LANG_EN, 'lang')).toBe(true);
+  });
+});
+
+describe('normalizeDrawQueue', () => {
+  it('returns undefined for missing / invalid values', () => {
+    expect(normalizeDrawQueue(undefined)).toBeUndefined();
+    expect(normalizeDrawQueue(null)).toBeUndefined();
+    expect(normalizeDrawQueue([])).toBeUndefined();
+    expect(normalizeDrawQueue('textures')).toBeUndefined();
+  });
+
+  it('normalizes items, index, folder, visibility and source', () => {
+    const queue = normalizeDrawQueue({
+      items: [BLOCK_A, BLOCK_A, 'assets\\minecraft\\textures\\block\\b.png', 42, ''],
+      index: 99,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      compareFolder: 'Textures/Block',
+      visibleInTree: false,
+      source: {
+        kind: 'reference',
+        referencePath: 'C:/vanilla.jar',
+        referenceImportedAt: '2026-12-01T00:00:00.000Z',
+        folder: 'assets/minecraft/textures',
+        scope: 'directory',
+        directory: 'textures/block',
+      },
+    });
+    expect(queue).toBeDefined();
+    expect(queue!.items).toEqual([BLOCK_A, BLOCK_B]);
+    expect(queue!.index).toBe(1);
+    expect(queue!.compareFolder).toBe('textures/block');
+    expect(queue!.visibleInTree).toBe(false);
+    expect(queue!.source).toMatchObject({
+      kind: 'reference',
+      referencePath: 'C:/vanilla.jar',
+      folder: 'textures',
+      scope: 'directory',
+      directory: 'textures/block',
+    });
+  });
+
+  it('defaults visibility, index and source for partial objects', () => {
+    const queue = normalizeDrawQueue({ items: [BLOCK_A], index: -5 })!;
+    expect(queue.index).toBe(0);
+    expect(queue.visibleInTree).toBe(true);
+    expect(queue.compareFolder).toBe(DEFAULT_COMPARE_FOLDER);
+    expect(queue.source).toEqual({ kind: 'project', folder: DEFAULT_COMPARE_FOLDER, scope: 'all' });
+    expect(Number.isNaN(Date.parse(queue.createdAt))).toBe(false);
+  });
+});
+
+describe('buildDrawQueue', () => {
+  it('defaults to PNG textures from the reference pack', () => {
+    const project = [file(BLOCK_A), file(MODEL_A)];
+    const result = buildDrawQueue({ projectFiles: project, referenceFiles });
+    expect(result.usedReference).toBe(true);
+    expect(result.items).toEqual([BLOCK_A, BLOCK_B]);
+  });
+
+  it('unions project-only files so custom assets can be queued', () => {
+    const result = buildDrawQueue({
+      projectFiles: [...projectFiles, file(ITEM_D)],
+      referenceFiles,
+      compareFolder: 'textures',
+    });
+    expect(result.items).toContain(ITEM_D);
+  });
+
+  it('todo scope excludes already completed items (marked or present in project)', () => {
+    const progress: Record<string, { state: ProgressState }> = {
+      [BLOCK_B]: { state: 'modified' },
+    };
+    // BLOCK_A exists in the project, BLOCK_B is marked → only missing items remain.
+    expect(buildDrawQueue({ projectFiles, referenceFiles, progress, scope: 'todo' }).items).toEqual([]);
+    const withMissingInProject = projectFiles.filter((entry) => entry.path !== BLOCK_A);
+    expect(
+      buildDrawQueue({ projectFiles: withMissingInProject, referenceFiles, progress, scope: 'todo' }).items,
+    ).toEqual([BLOCK_A]);
+  });
+
+  it('directory scope matches a normalized path prefix', () => {
+    expect(
+      buildDrawQueue({
+        projectFiles,
+        referenceFiles,
+        scope: 'directory',
+        directory: 'textures/block',
+      }).items,
+    ).toEqual([BLOCK_A, BLOCK_B]);
+    expect(
+      buildDrawQueue({ projectFiles, referenceFiles, scope: 'directory', directory: 'textures/item' }).items,
+    ).toEqual([ITEM_D]);
+    expect(normalizeDirectoryPrefix('textures/block')).toBe('assets/minecraft/textures/block/');
+  });
+
+  it('custom scope honours the checked set', () => {
+    expect(
+      buildDrawQueue({
+        projectFiles,
+        referenceFiles,
+        scope: 'custom',
+        customSelected: [BLOCK_B, 'missing.png'],
+      }).items,
+    ).toEqual([BLOCK_B]);
+  });
+
+  it('other comparison folders include their editable assets', () => {
+    expect(
+      buildDrawQueue({ projectFiles, referenceFiles, compareFolder: 'models' }).items,
+    ).toEqual([MODEL_A]);
+    expect(
+      buildDrawQueue({ projectFiles, referenceFiles, compareFolder: 'blockstates' }).items,
+    ).toEqual([BLOCKSTATE_A]);
+    expect(buildDrawQueue({ projectFiles, referenceFiles, compareFolder: 'lang' }).items).toEqual([LANG_EN]);
+  });
+
+  it('falls back to project files when no reference pack is imported', () => {
+    const result = buildDrawQueue({ projectFiles, referenceFiles: [] });
+    expect(result.usedReference).toBe(false);
+    expect(result.items).toEqual([BLOCK_A, ITEM_D]);
+  });
+
+  it('replaces the previous queue instead of appending', () => {
+    const first = buildDrawQueue({ projectFiles, referenceFiles }).items;
+    const second = buildDrawQueue({
+      projectFiles,
+      referenceFiles,
+      scope: 'custom',
+      customSelected: [BLOCK_B],
+    }).items;
+    expect(first).not.toEqual(second);
+    expect(second).toEqual([BLOCK_B]);
+  });
+});
+
+describe('queue progress', () => {
+  const items = [BLOCK_A, BLOCK_B, ITEM_D];
+  const progress: Record<string, { state: ProgressState }> = {
+    [BLOCK_B]: { state: 'modified' },
+  };
+
+  it('counts marked and project-existing items as completed', () => {
+    const summary = computeQueueProgress(items, projectFiles, progress);
+    // BLOCK_A + ITEM_D exist in the project, BLOCK_B is marked.
+    expect(summary).toEqual({ completed: 3, total: 3, percent: 100 });
+  });
+
+  it('reports 0% for an empty queue', () => {
+    expect(computeQueueProgress([], projectFiles, progress)).toEqual({ completed: 0, total: 0, percent: 0 });
+  });
+
+  it('rounds the percentage', () => {
+    const project = [file(BLOCK_A)];
+    expect(computeQueueProgress(items, project, progress).percent).toBe(67);
+    expect(isQueueItemCompleted(BLOCK_A, progress, project)).toBe(true);
+    expect(isQueueItemCompleted(BLOCK_C, progress, project)).toBe(false);
+  });
+
+  it('builds board rows with project/reference flags and filters them', () => {
+    const rows = buildDrawQueueBoardItems(items, [file(BLOCK_A)], [file(BLOCK_B), file(ITEM_D)], progress);
+    expect(rows.map((row) => [row.path, row.inProject, row.inReference, row.state])).toEqual([
+      [BLOCK_A, true, false, 'todo'],
+      [BLOCK_B, false, true, 'modified'],
+      [ITEM_D, false, true, 'todo'],
+    ]);
+    expect(filterDrawQueueBoardItems(rows, 'modified').map((row) => row.path)).toEqual([BLOCK_B]);
+    expect(filterDrawQueueBoardItems(rows, 'all', 'item').map((row) => row.path)).toEqual([ITEM_D]);
+  });
+});

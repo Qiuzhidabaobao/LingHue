@@ -183,7 +183,12 @@ export function LaunchHeader({
               </option>
             ))}
           </select>
+        </div>
 
+        <div className="lh-launch-header-actions" role="group" aria-label="热测试与导出">
+          <button type="button" className="lh-launch-hot" disabled title="打开项目后可热测试">
+            热测试
+          </button>
           <button type="button" className="lh-launch-export" disabled title="打开项目后可导出">
             导出
           </button>

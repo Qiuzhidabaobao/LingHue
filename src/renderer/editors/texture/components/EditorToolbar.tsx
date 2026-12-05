@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
 import { reloadTextureFromDisk, saveTexture } from '../state/loadSave';
 import { useUiStore } from '../../../store/uiStore';
+import { useQueueStore } from '../../../store/queueStore';
+import { navigateQueue } from '../../../queue/queueNavigation';
 
 const TOOLS: Array<{ id: EditorTool; label: string; key: string }> = [
   { id: 'pencil', label: '铅笔', key: 'B' },
@@ -86,8 +88,12 @@ export function EditorToolbar(): React.ReactElement {
   const activeTool = useUiStore((s) => s.activeTool);
   const setActiveTool = useUiStore((s) => s.setActiveTool);
   const notify = useUiStore((s) => s.notify);
+  const queueLength = useQueueStore((s) => s.queue.length);
+  const queueIndex = useQueueStore((s) => s.index);
   const [saving, setSaving] = useState(false);
   const state = useTextureEditorStore.getState;
+  const queuePosition = queueLength === 0 ? 0 : Math.min(queueIndex + 1, queueLength);
+  const hasQueue = queueLength > 0;
 
   const handleSave = async (): Promise<void> => {
     if (!doc || saving) return;
@@ -199,6 +205,37 @@ export function EditorToolbar(): React.ReactElement {
       </div>
 
       <div className="lh-tex-rail-spacer" />
+
+      {/* Drawing-queue pagination: saves the active texture before switching. */}
+      <div className="lh-tex-rail-group lh-tex-rail-queue">
+        <span className="lh-tex-rail-counter" title={hasQueue ? `绘制队列 ${queuePosition} / ${queueLength}` : '尚未生成绘制队列'}>
+          {hasQueue ? `${queuePosition}/${queueLength}` : '—'}
+        </span>
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title="上一项（保存当前贴图后翻页）"
+          aria-label="上一项"
+          disabled={!hasQueue || queueIndex <= 0}
+          onClick={() => void navigateQueue('prev')}
+        >
+          <RailIcon>
+            <path d="m6 14 6-6 6 6" />
+          </RailIcon>
+        </button>
+        <button
+          type="button"
+          className="lh-tex-rail-btn"
+          title="下一项（保存当前贴图后翻页）"
+          aria-label="下一项"
+          disabled={!hasQueue || queueIndex + 1 >= queueLength}
+          onClick={() => void navigateQueue('next')}
+        >
+          <RailIcon>
+            <path d="m6 10 6 6 6-6" />
+          </RailIcon>
+        </button>
+      </div>
 
       <div className="lh-tex-rail-group">
         <button

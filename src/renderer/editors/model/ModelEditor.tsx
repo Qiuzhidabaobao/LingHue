@@ -16,6 +16,8 @@ import {
 } from '@shared/model/modelFormat';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { useQueueStore } from '../../store/queueStore';
+import { navigateQueue } from '../../queue/queueNavigation';
 import { showModelWorkspaceTab } from '../../components/workspace/ModelWorkspaceSidebar';
 import { ModelToolRail } from './components/ModelToolRail';
 import {
@@ -107,6 +109,7 @@ export function ModelEditor(): React.ReactElement {
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const rebuildNonce = useModelSession((s) => s.rebuildNonce);
   const selectElement = useModelSession((s) => s.selectElement);
+  const selectFace = useModelSession((s) => s.selectFace);
   const beginDrag = useModelSession((s) => s.beginDrag);
   const updateDrag = useModelSession((s) => s.updateDrag);
   const endDrag = useModelSession((s) => s.endDrag);
@@ -115,6 +118,10 @@ export function ModelEditor(): React.ReactElement {
   const redo = useModelSession((s) => s.redo);
   const save = useModelSession((s) => s.save);
   const openCreateDialog = useModelSession((s) => s.openCreateDialog);
+
+  const queueTotal = useQueueStore((s) => s.queue.length);
+  const queueIndex = useQueueStore((s) => s.index);
+  const queuePosition = queueTotal === 0 ? 0 : Math.min(queueIndex + 1, queueTotal);
 
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
 
@@ -226,6 +233,25 @@ export function ModelEditor(): React.ReactElement {
             <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
               重新读取
             </button>
+            <span className="lh-mmodel-queue-nav">
+              <span className="lh-hint">{queueTotal > 0 ? `绘制队列 ${queuePosition} / ${queueTotal}` : '无绘制队列'}</span>
+              <button
+                className="lh-btn sm ghost"
+                disabled={queuePosition <= 1}
+                title="上一项（保存当前模型后翻页）"
+                onClick={() => void navigateQueue('prev')}
+              >
+                ◀ 上一项
+              </button>
+              <button
+                className="lh-btn sm ghost"
+                disabled={queueTotal === 0 || queuePosition >= queueTotal}
+                title="下一项（保存当前模型后翻页）"
+                onClick={() => void navigateQueue('next')}
+              >
+                下一项 ▶
+              </button>
+            </span>
           </div>
           {!inProject && (
             <div className="lh-mmodel-inline-warn">该 blockstate 路径在项目中尚不存在。</div>
@@ -261,6 +287,10 @@ export function ModelEditor(): React.ReactElement {
           onSave={() => void save()}
           onFitView={() => viewportRef.current?.resetView()}
           onNewModel={() => openCreateDialog(isModel && !inProject ? activePath : null)}
+          queuePosition={queuePosition}
+          queueTotal={queueTotal}
+          onQueuePrev={() => void navigateQueue('prev')}
+          onQueueNext={() => void navigateQueue('next')}
         />
 
         <div className="lh-mmodel-canvas">
@@ -282,6 +312,7 @@ export function ModelEditor(): React.ReactElement {
               textureEpoch={textureEpoch}
               rebuildNonce={rebuildNonce}
               onSelectElement={(index) => selectElement(ownElements.length > 0 ? index : -1)}
+              onSelectFace={(face) => selectFace(face)}
               onDragStart={(index) => {
                 selectElement(index);
                 beginDrag(index);

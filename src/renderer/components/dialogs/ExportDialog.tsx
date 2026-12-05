@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BatchExportResult,
+  ChangeReportBaseline,
   ExportMode,
   ExportResult,
   ExportTarget,
@@ -11,11 +12,116 @@ import { Modal } from '../ui/Modal';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { openEditorForPath } from '../../utils/openFile';
+import './exportDialog.css';
 
 type ExportVariant = 'single' | 'multi';
 
 function targetKey(target: ExportTarget): string {
   return `${target.edition}:${target.version}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function severityLabel(severity: ValidationIssue['severity']): string {
+  return severity === 'error' ? '错误' : severity === 'warning' ? '警告' : '提示';
+}
+
+/** Maps an issue path to the project's canonical file path (case-insensitive). */
+function findProjectFilePath(path: string | undefined): string | null {
+  if (!path) return null;
+  const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  if (!normalized) return null;
+  const lower = normalized.toLowerCase();
+  const files = useProjectStore.getState().info?.files ?? [];
+  return files.find((file) => file.path.toLowerCase() === lower)?.path ?? null;
+}
+
+/** UI-only remediation hints; the validation code is the stable contract. */
+function adviceForIssue(issue: ValidationIssue): string {
+  switch (issue.code) {
+    case 'model.slot-missing':
+      return '模型 textures 中缺少该槽位：补上槽位定义，或把面引用的槽位改成已有槽位。';
+    case 'model.texture-missing':
+      return '贴图不在项目或原版包内：导入或复制对应贴图，或修正模型中的贴图路径。';
+    case 'model.parent-missing':
+      return '父模型文件不存在：补上父模型文件，或把 parent 改成已存在的模型。';
+    case 'model.chain-missing':
+      return '父模型链断裂：补全链条中缺失的父模型，或改成直接指向有效的 parent。';
+    case 'path.case-conflict':
+      return '多个文件仅大小写不同却映射到同一路径：统一相关文件名的大小写。';
+    case 'path.duplicate':
+      return '多个源文件映射到同一导出路径：删除重复文件，或调整导出路径。';
+    case 'path.illegal-character':
+      return '文件名或导出路径含非法字符：去掉 \\ / : * ? " < > | 等字符后重试。';
+    case 'lang.convert-failed':
+      return '语言文件转换失败：检查 JSON 语法与键值格式，确认文件编码为 UTF-8。';
+    case 'legacy.unmapped-name':
+      return '该资源没有 1.13 前的名称映射：手动改成旧版对应名称，或从低版本导出中排除。';
+    case 'item-model.overrides-manual':
+      return '已生成 1.21.4+ 的基础 items 定义，但 overrides / CustomModelData 需要手工改写成 select、range_dispatch 等 item model 结构。';
+    case 'item-model.definitions-unsupported':
+      return '当前目标 ≤1.21.3，不识别 1.21.4+ 的 items 定义：请手工改为 models/item 的 overrides，或改导出 1.21.4 及以上版本。';
+    case 'item-model.overrides-summary':
+    case 'item-model.definitions-summary':
+      return '同类提示较多已截断显示：可直接检查对应模型，或分批次处理后重新导出。';
+    case 'texture.non-power-of-two':
+      return '贴图尺寸不是 2 的幂：改为 16、32、64、128 等尺寸后重新导出。';
+    case 'texture.size-unknown':
+      return '无法读取 PNG 尺寸：用图像工具重新保存为有效 PNG。';
+    case 'export.empty':
+      return '本次没有可打包文件：增量模式先标记已修改文件，或切换到全量导出。';
+    case 'version.unknown':
+      return '版本数据中缺少该版本：到 设置 → 版本兼容 中重新拉取版本数据。';
+    case 'model.parse-error':
+      return '模型 JSON 解析失败：检查语法、逗号与括号是否完整。';
+    case 'blockstate.parse-error':
+      return 'blockstate JSON 解析失败：检查 variants / multipart 结构与语法。';
+    case 'animation.parse-error':
+      return '动画元数据解析失败：检查 .mcmeta 中的 animation JSON 结构。';
+    case 'model.uv-out-of-bounds':
+      return 'UV 超出 0–16 范围：把该面的 uv 调整到贴图范围内。';
+    case 'model.element-out-of-bounds':
+      return 'element 超出 -16–32 空间：调整该 element 的 from / to 坐标。';
+    case 'export.no-target':
+      return '至少勾选一个导出目标后再校验或导出。';
+    case 'export.dropped':
+      return '这些 Java 模型 / blockstate 不会进入基岩版，属于正常转换行为。';
+    case 'export.skipped':
+      return '首版暂不导出声音 / 实体资源；如需保留请等待后续版本支持。';
+    case 'export.auto-included':
+      return '这些文件因哈希变化被自动补入；如需严格增量，可先创建快照再导出。';
+    default:
+      if (issue.severity === 'error') return '按提示修正该问题后重新校验；确认无影响时可强制导出。';
+      if (issue.severity === 'warning') return '建议检查对应文件；确认不影响导出时可忽略。';
+      return '这是提示信息，通常无需修改。';
+  }
+}
+
+function ReportList({
+  title,
+  items,
+  limit,
+}: {
+  title: string;
+  items: string[];
+  limit?: number;
+}): React.ReactElement {
+  const shown = limit ? items.slice(0, limit) : items;
+  return (
+    <div className="lh-export-extra">
+      <span className="lh-export-extra-title">{title}</span>
+      <div className="lh-export-extra-list">
+        {shown.join('、')}
+        {limit && items.length > limit ? ' …' : ''}
+      </div>
+    </div>
+  );
 }
 
 export function ExportDialog({ onClose }: { onClose(): void }): React.ReactElement {
@@ -50,6 +156,9 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const [failures, setFailures] = useState<BatchExportResult['failures']>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [includeChangeReport, setIncludeChangeReport] = useState(false);
+  const [reportPaths, setReportPaths] = useState<string[]>([]);
+  const [reportErrors, setReportErrors] = useState<string[]>([]);
   const [versionQuery, setVersionQuery] = useState('');
   const topRef = useRef<HTMLDivElement>(null);
   const validationSeq = useRef(0);
@@ -199,6 +308,22 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
     }
   };
 
+  const collectChangeReportBaseline = async (): Promise<ChangeReportBaseline | undefined> => {
+    try {
+      const snapshots = await api.snapshot.list();
+      const latest = snapshots[0];
+      if (!latest) return undefined;
+      const diff = await api.snapshot.diff(latest.id);
+      return {
+        added: diff.entries.filter((entry) => entry.status === 'added').map((entry) => entry.path),
+        modified: diff.entries.filter((entry) => entry.status === 'modified').map((entry) => entry.path),
+      };
+    } catch {
+      // Fall back to the latest snapshot manifest computed in the main process.
+      return undefined;
+    }
+  };
+
   const handleExport = async (): Promise<void> => {
     if (!info) return;
     if (activeTargets.length === 0) {
@@ -212,8 +337,16 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
     setError(null);
     setResults([]);
     setFailures([]);
+    setReportPaths([]);
+    setReportErrors([]);
     exportingRef.current = true;
     try {
+      // The auto snapshot replaces the rolling baseline, so capture the change
+      // set used by the report *before* it runs.
+      const reportBaseline =
+        includeChangeReport && settings?.autoSnapshotBeforeExport
+          ? await collectChangeReportBaseline()
+          : undefined;
       if (settings?.autoSnapshotBeforeExport) {
         setBusy('导出前自动快照…');
         await createSnapshot('导出前自动快照');
@@ -225,11 +358,21 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
           mode,
           outputDir: outputDir.trim(),
           force: errors.length > 0,
+          includeChangeReport,
+          changeReportBaseline: reportBaseline,
         });
         setResults(batch.results);
         setFailures(batch.failures);
+        setReportPaths(batch.changeReportPath ? [batch.changeReportPath] : []);
+        setReportErrors(batch.changeReportError ? [batch.changeReportError] : []);
         if (batch.failures.length === 0) {
-          notify('success', `多版本导出完成（${batch.results.length} 个 ZIP）`, batch.outputDir);
+          notify(
+            'success',
+            `多版本导出完成（${batch.results.length} 个导出包）`,
+            [batch.outputDir, batch.changeReportPath ? `变更说明：${batch.changeReportPath}` : null]
+              .filter(Boolean)
+              .join('\n'),
+          );
         } else {
           notify(
             'warning',
@@ -242,10 +385,32 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       const collected: ExportResult[] = [];
       for (const target of activeTargets) {
         setBusy(`正在导出 ${target.edition === 'java' ? 'Java' : '基岩'} ${target.version}…`);
-        collected.push(await api.exportPack.run({ target, mode, force: errors.length > 0 }));
+        collected.push(
+          await api.exportPack.run({
+            target,
+            mode,
+            force: errors.length > 0,
+            includeChangeReport,
+            changeReportBaseline: reportBaseline,
+          }),
+        );
       }
       setResults(collected);
-      notify('success', '导出完成', collected.map((r) => r.outputPath).join('\n'));
+      const reports = [...new Set(collected.map((result) => result.changeReportPath).filter(Boolean))] as string[];
+      const reportFailures = collected
+        .map((result) => result.changeReportError)
+        .filter((value): value is string => Boolean(value));
+      setReportPaths(reports);
+      setReportErrors(reportFailures);
+      notify(
+        'success',
+        '导出完成',
+        [
+          ...collected.map((r) => r.outputPath),
+          ...reports.map((path) => `变更说明：${path}`),
+          ...reportFailures.map((message) => `变更说明生成失败：${message}`),
+        ].join('\n'),
+      );
     } catch (err) {
       setError(errorMessage(err));
       notify('error', '导出失败', errorMessage(err));
@@ -266,6 +431,43 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       : variant === 'multi'
         ? `导出 ${multiTargets.length} 个版本`
         : '导出');
+
+  const projectName = info?.config.name?.trim() || '项目名';
+  const packVersion = info?.config.packVersion ?? 'v1.0';
+  const multiJavaTarget = multiTargets.find((target) => target.edition === 'java');
+  const multiBedrockTarget = multiTargets.find((target) => target.edition === 'bedrock');
+  const selectedExamples = [
+    multiJavaTarget ? `${projectName}-${packVersion}-java-${multiJavaTarget.version}.zip` : null,
+    multiBedrockTarget
+      ? `${projectName}-${packVersion}-bedrock-${multiBedrockTarget.version}.mcpack`
+      : null,
+  ].filter((value): value is string => Boolean(value));
+  // Before anything is selected, preview both output kinds with the default
+  // versions instead of falling back to a single hard-coded extension.
+  const filenameExamples =
+    selectedExamples.length > 0
+      ? selectedExamples
+      : [
+          `${projectName}-${packVersion}-java-${javaVersion}.zip`,
+          `${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`,
+        ];
+
+  const javaSelected = multiTargets.filter((target) => target.edition === 'java').length;
+  const bedrockSelected = multiTargets.filter((target) => target.edition === 'bedrock').length;
+
+  const activateIssue = (issue: ValidationIssue): void => {
+    if (!issue.path) return;
+    const targetPath = findProjectFilePath(issue.path);
+    if (!targetPath) {
+      useUiStore.getState().notify('info', '该问题不是项目内文件', issue.path);
+      return;
+    }
+    // Close the modal after selecting the file: the modal backdrop hides the
+    // editor, so the author should land directly on the offending file.
+    useProjectStore.getState().setActivePath(targetPath, 'project');
+    openEditorForPath(targetPath);
+    onClose();
+  };
 
   return (
     <Modal
@@ -291,308 +493,508 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
         </>
       }
     >
-      <div ref={topRef} className="lh-row" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <div className="lh-field" style={{ minWidth: 220 }}>
-          <span>导出方式</span>
-          <div className="lh-seg">
-            <button className={variant === 'single' ? 'active' : ''} onClick={() => changeVariant('single')}>
-              单版本
-            </button>
-            <button className={variant === 'multi' ? 'active' : ''} onClick={() => changeVariant('multi')}>
-              多版本批量
-            </button>
+      <div ref={topRef} className="lh-export-dialog">
+        <div className="lh-export-top">
+          <div className="lh-export-field">
+            <span className="lh-export-label">导出方式</span>
+            <div className="lh-seg lh-export-seg" role="group" aria-label="导出方式">
+              <button
+                type="button"
+                className={variant === 'single' ? 'active' : ''}
+                aria-pressed={variant === 'single'}
+                onClick={() => changeVariant('single')}
+              >
+                单版本
+              </button>
+              <button
+                type="button"
+                className={variant === 'multi' ? 'active' : ''}
+                aria-pressed={variant === 'multi'}
+                onClick={() => changeVariant('multi')}
+              >
+                多版本批量
+              </button>
+            </div>
+            <p className="lh-export-hint">
+              {variant === 'single' ? '逐个版本选择保存位置。' : '一次写入同一输出文件夹。'}
+            </p>
           </div>
-        </div>
-        <div className="lh-field" style={{ minWidth: 190 }}>
-          <span>导出内容</span>
-          <div className="lh-seg">
-            <button className={mode === 'incremental' ? 'active' : ''} onClick={() => setMode('incremental')}>
-              增量
-            </button>
-            <button className={mode === 'full' ? 'active' : ''} onClick={() => setMode('full')}>
-              全量
-            </button>
+          <div className="lh-export-field">
+            <span className="lh-export-label">导出内容</span>
+            <div className="lh-seg lh-export-seg" role="group" aria-label="导出内容">
+              <button
+                type="button"
+                className={mode === 'incremental' ? 'active' : ''}
+                aria-pressed={mode === 'incremental'}
+                onClick={() => setMode('incremental')}
+              >
+                增量
+              </button>
+              <button
+                type="button"
+                className={mode === 'full' ? 'active' : ''}
+                aria-pressed={mode === 'full'}
+                onClick={() => setMode('full')}
+              >
+                全量
+              </button>
+            </div>
+            <p className="lh-export-hint">
+              {mode === 'incremental' ? '只包含标记为已修改或哈希有变化的文件' : '包含项目内全部可导出文件'}
+            </p>
           </div>
-          <span className="lh-hint">
-            {mode === 'incremental' ? '只包含标记为已修改或哈希有变化的文件' : '包含项目内全部可导出文件'}
-          </span>
-        </div>
-      </div>
-
-      {variant === 'single' ? (
-        <div className="lh-row" style={{ gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div className="lh-field" style={{ minWidth: 180 }}>
-            <span>Java 版</span>
-            <label className="lh-check-row">
+          <div className="lh-export-field is-wide">
+            <span className="lh-export-label">变更说明</span>
+            <label className="lh-export-check">
               <input
                 type="checkbox"
-                checked={includeJava}
-                onChange={(e) => setTarget('java', e.target.checked ? javaVersion : null)}
+                checked={includeChangeReport}
+                onChange={(event) => setIncludeChangeReport(event.target.checked)}
               />
-              导出 Java 版
+              <span>同时导出变更说明 TXT</span>
             </label>
-            <select
-              className="lh-select"
-              value={javaVersion}
-              disabled={!includeJava}
-              onChange={(e) => setTarget('java', e.target.value)}
-            >
-              {javaVersions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.id} · pack_format {v.packFormat}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="lh-field" style={{ minWidth: 180 }}>
-            <span>基岩版</span>
-            <label className="lh-check-row">
-              <input
-                type="checkbox"
-                checked={includeBedrock}
-                onChange={(e) => setTarget('bedrock', e.target.checked ? bedrockVersion : null)}
-              />
-              导出基岩版
-            </label>
-            <select
-              className="lh-select"
-              value={bedrockVersion}
-              disabled={!includeBedrock}
-              onChange={(e) => setTarget('bedrock', e.target.value)}
-            >
-              {bedrockVersions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.id}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="lh-dialog-note" style={{ flex: 1, minWidth: 240 }}>
-            单版本模式每个选中版本会弹出一次保存位置；需要一次性导出多个版本请切换到
-            <strong> 多版本批量</strong>。
+            <p className="lh-export-hint">
+              {includeChangeReport
+                ? '导出成功后，在导出文件所在目录生成一份新增 / 修改清单（相对最新快照比较）。'
+                : '默认不生成；勾选后会在导出文件所在目录追加一份 TXT，失败不影响材质包导出。'}
+            </p>
           </div>
         </div>
-      ) : (
-        <>
-          <div className="lh-dialog-note">
-            一次导出 <strong>{multiTargets.length}</strong> 个版本：每个版本生成独立 ZIP，统一写入下方文件夹，文件名形如
-            <code> 项目名-java-1.21.4.zip</code>。已有同名文件时自动追加序号，不会覆盖。
-            需要「一个包兼容多版本」时，请先在 设置 → 版本兼容 中配置 overlays，再导出对应版本。
-          </div>
 
-          <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <input
-              className="lh-grow lh-mono"
-              value={outputDir}
-              placeholder="选择或输入多版本导出文件夹"
-              onChange={(e) => setOutputDir(e.target.value)}
-            />
-            <button className="lh-btn ghost sm" onClick={() => void browseOutput()}>
-              浏览…
-            </button>
-          </div>
-
-          <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <span className="lh-section-title" style={{ padding: 0 }}>
-              Java 版本
-            </span>
-            <span className="lh-hint">已选 {multiTargets.filter((t) => t.edition === 'java').length}</span>
-            <span className="lh-toolbar-spacer" />
-            <button className="lh-btn ghost sm" onClick={selectJavaInRange}>
-              按兼容范围选择
-            </button>
-            <button className="lh-btn ghost sm" onClick={selectAllJava}>
-              全选
-            </button>
-            <button className="lh-btn ghost sm" onClick={clearJava}>
-              清空
-            </button>
-          </div>
-
-          <div className="lh-row" style={{ gap: 8 }}>
-            <input
-              className="lh-grow"
-              style={{ height: 28 }}
-              placeholder="搜索 Java 版本…"
-              value={versionQuery}
-              onChange={(e) => setVersionQuery(e.target.value)}
-            />
-            <span className="lh-hint">{visibleJava.length} 个版本</span>
-          </div>
-
-          <div className="lh-version-grid">
-            {visibleJava.map((version) => {
-              const key = `java:${version.id}`;
-              return (
-                <label key={key} className="lh-version-option" title={`pack_format ${version.packFormat}`}>
+        {variant === 'single' ? (
+          <>
+            <div className="lh-export-editions">
+              <section
+                className={`lh-export-edition${includeJava ? '' : ' is-off'}`}
+                aria-label="Java 版导出设置"
+              >
+                <div className="lh-export-edition-head">
+                  <span className="lh-export-edition-title">Java 版</span>
+                  <span className="lh-export-edition-ext">.zip</span>
+                </div>
+                <label className="lh-export-check">
                   <input
                     type="checkbox"
-                    checked={multiKeys.has(key)}
-                    onChange={() => toggleMulti({ edition: 'java', version: version.id })}
+                    checked={includeJava}
+                    onChange={(e) => setTarget('java', e.target.checked ? javaVersion : null)}
                   />
-                  <span>
-                    {version.id} · {version.packFormat}
+                  <span>导出 Java 版</span>
+                </label>
+                <select
+                  className="lh-select lh-export-select"
+                  aria-label="Java 版导出目标"
+                  value={javaVersion}
+                  disabled={!includeJava}
+                  onChange={(e) => setTarget('java', e.target.value)}
+                >
+                  {javaVersions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.id} · pack_format {v.packFormat}
+                    </option>
+                  ))}
+                </select>
+                <p className="lh-export-edition-hint">按所选版本写入 pack_format，导出为 .zip 文件。</p>
+              </section>
+
+              <section
+                className={`lh-export-edition${includeBedrock ? '' : ' is-off'}`}
+                aria-label="基岩版导出设置"
+              >
+                <div className="lh-export-edition-head">
+                  <span className="lh-export-edition-title">基岩版</span>
+                  <span className="lh-export-edition-ext">.mcpack</span>
+                </div>
+                <label className="lh-export-check">
+                  <input
+                    type="checkbox"
+                    checked={includeBedrock}
+                    onChange={(e) => setTarget('bedrock', e.target.checked ? bedrockVersion : null)}
+                  />
+                  <span>导出基岩版</span>
+                </label>
+                <select
+                  className="lh-select lh-export-select"
+                  aria-label="基岩版导出目标"
+                  value={bedrockVersion}
+                  disabled={!includeBedrock}
+                  onChange={(e) => setTarget('bedrock', e.target.value)}
+                >
+                  {bedrockVersions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.id}
+                    </option>
+                  ))}
+                </select>
+                <p className="lh-export-edition-hint">自动生成 manifest.json 与地形贴图索引，导出为 .mcpack 文件。</p>
+              </section>
+            </div>
+
+            <div className="lh-export-note">
+              单版本模式每个选中版本会弹出一次保存位置；需要一次性导出多个版本请切换到
+              <strong> 多版本批量</strong>。
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="lh-export-note">
+              <p>
+                一次导出 <strong>{multiTargets.length}</strong> 个版本：每个版本生成独立文件（Java .zip / 基岩
+                .mcpack），统一写入下方文件夹，已有同名文件时自动追加序号，不会覆盖。
+              </p>
+              <p>
+                文件名示例：
+                {filenameExamples.map((name, index) => (
+                  <span key={name}>
+                    {index > 0 ? ' / ' : ' '}
+                    <code>{name}</code>
                   </span>
-                </label>
-              );
-            })}
-            {visibleJava.length === 0 && <span className="lh-hint">没有匹配的 Java 版本</span>}
-          </div>
+                ))}
+                。
+              </p>
+              <p>需要「一个包兼容多版本」时，请先在 设置 → 版本兼容 中配置 overlays，再导出对应版本。</p>
+            </div>
 
-          <div className="lh-row" style={{ gap: 8 }}>
-            <span className="lh-section-title" style={{ padding: 0 }}>
-              基岩版本
-            </span>
-            <span className="lh-hint">
-              已选 {multiTargets.filter((t) => t.edition === 'bedrock').length} / {bedrockVersions.length}
-            </span>
-            <span className="lh-toolbar-spacer" />
-            <button
-              className="lh-btn ghost sm"
-              onClick={() => {
-                setValidation(null);
-                setMultiKeys((prev) => {
-                  const next = new Set(prev);
-                  for (const version of bedrockVersions) next.add(`bedrock:${version.id}`);
-                  return next;
-                });
-              }}
+            <div className="lh-export-output">
+              <span className="lh-export-inline-label">输出文件夹</span>
+              <input
+                className="lh-mono"
+                value={outputDir}
+                placeholder="选择或输入多版本导出文件夹"
+                aria-label="多版本导出文件夹"
+                onChange={(e) => setOutputDir(e.target.value)}
+              />
+              <button type="button" className="lh-btn ghost" onClick={() => void browseOutput()}>
+                浏览…
+              </button>
+            </div>
+
+            <div className="lh-export-toolbar">
+              <span className="lh-export-section-title">Java 版本</span>
+              <span className="lh-export-hint">已选 {javaSelected}</span>
+              <span className="lh-export-toolbar-spacer" />
+              <button type="button" className="lh-btn ghost sm" onClick={selectJavaInRange}>
+                按兼容范围选择
+              </button>
+              <button type="button" className="lh-btn ghost sm" onClick={selectAllJava}>
+                全选
+              </button>
+              <button type="button" className="lh-btn ghost sm" onClick={clearJava}>
+                清空
+              </button>
+            </div>
+
+            <div className="lh-export-search">
+              <input
+                className="lh-mono"
+                placeholder="搜索 Java 版本…"
+                aria-label="搜索 Java 版本"
+                value={versionQuery}
+                onChange={(e) => setVersionQuery(e.target.value)}
+              />
+              <span className="lh-export-hint">{visibleJava.length} 个版本</span>
+            </div>
+
+            <div className="lh-export-version-grid" role="group" aria-label="Java 版本选择">
+              {visibleJava.map((version) => {
+                const key = `java:${version.id}`;
+                return (
+                  <label
+                    key={key}
+                    className="lh-version-option lh-export-version-option"
+                    title={`pack_format ${version.packFormat}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={multiKeys.has(key)}
+                      onChange={() => toggleMulti({ edition: 'java', version: version.id })}
+                    />
+                    <span>
+                      {version.id} · {version.packFormat}
+                    </span>
+                  </label>
+                );
+              })}
+              {visibleJava.length === 0 && <span className="lh-export-version-empty">没有匹配的 Java 版本</span>}
+            </div>
+
+            <div className="lh-export-toolbar">
+              <span className="lh-export-section-title">基岩版本</span>
+              <span className="lh-export-hint">
+                已选 {bedrockSelected} / {bedrockVersions.length}
+              </span>
+              <span className="lh-export-toolbar-spacer" />
+              <button
+                type="button"
+                className="lh-btn ghost sm"
+                onClick={() => {
+                  setValidation(null);
+                  setMultiKeys((prev) => {
+                    const next = new Set(prev);
+                    for (const version of bedrockVersions) next.add(`bedrock:${version.id}`);
+                    return next;
+                  });
+                }}
+              >
+                全选基岩
+              </button>
+            </div>
+            <div
+              className="lh-export-version-grid is-bedrock"
+              role="group"
+              aria-label="基岩版本选择"
             >
-              全选基岩
-            </button>
-          </div>
-          <div className="lh-version-grid" style={{ maxHeight: 140 }}>
-            {bedrockVersions.map((version) => {
-              const key = `bedrock:${version.id}`;
-              return (
-                <label key={key} className="lh-version-option">
-                  <input
-                    type="checkbox"
-                    checked={multiKeys.has(key)}
-                    onChange={() => toggleMulti({ edition: 'bedrock', version: version.id })}
-                  />
-                  <span>{version.id}</span>
-                </label>
-              );
-            })}
-          </div>
-        </>
-      )}
+              {bedrockVersions.map((version) => {
+                const key = `bedrock:${version.id}`;
+                return (
+                  <label key={key} className="lh-version-option lh-export-version-option">
+                    <input
+                      type="checkbox"
+                      checked={multiKeys.has(key)}
+                      onChange={() => toggleMulti({ edition: 'bedrock', version: version.id })}
+                    />
+                    <span>{version.id}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </>
+        )}
 
-      {error && <div className="lh-inline-error">{error}</div>}
+        {error && (
+          <div className="lh-inline-error lh-export-error" role="alert">
+            {error}
+          </div>
+        )}
 
-      <div className="lh-section-title" style={{ padding: 0 }}>
-        校验报告
-        {validation && (
-          <span className="lh-hint" style={{ marginLeft: 8 }}>
-            {validation.counts.included} / {validation.counts.total} 个文件将被打包
-            {variant === 'multi' && ` · ${activeTargets.length} 个版本`}
-          </span>
+        <div className="lh-export-report">
+          <div className="lh-export-report-head">
+            <span className="lh-export-section-title">校验报告</span>
+            {validation && (
+              <div className="lh-export-report-counts" aria-label="校验问题数量">
+                <span className={`lh-export-count is-error${errors.length === 0 ? ' is-zero' : ''}`}>
+                  错误 {errors.length}
+                </span>
+                <span className={`lh-export-count is-warning${warnings.length === 0 ? ' is-zero' : ''}`}>
+                  警告 {warnings.length}
+                </span>
+              </div>
+            )}
+            {validation && (
+              <span className="lh-export-hint lh-export-report-summary">
+                {validation.counts.included} / {validation.counts.total} 个文件将被打包
+                {variant === 'multi' && ` · ${activeTargets.length} 个版本`}
+              </span>
+            )}
+          </div>
+
+          {!validation ? (
+            <div className="lh-export-report-empty is-pending">等待校验…</div>
+          ) : (
+            <div className="lh-export-report-scroll">
+              {errors.length === 0 && warnings.length === 0 && (
+                <div className="lh-export-report-empty">校验通过，没有错误或警告。</div>
+              )}
+
+              {errors.length > 0 && (
+                <>
+                  <div className="lh-export-issue-group is-error">
+                    错误 <span>{errors.length}</span>
+                  </div>
+                  {errors.map((issue, index) => (
+                    <IssueRow key={`${issue.code}-${index}`} issue={issue} onActivate={activateIssue} />
+                  ))}
+                </>
+              )}
+
+              {warnings.length > 0 && (
+                <>
+                  <div className="lh-export-issue-group is-warning">
+                    警告 <span>{warnings.length}</span>
+                  </div>
+                  {warnings.map((issue, index) => (
+                    <IssueRow key={`${issue.code}-${index}`} issue={issue} onActivate={activateIssue} />
+                  ))}
+                </>
+              )}
+
+              {validation.dropped.length > 0 && (
+                <ReportList title={`基岩版将丢弃（${validation.dropped.length}）`} items={validation.dropped} limit={60} />
+              )}
+              {validation.skipped.length > 0 && (
+                <ReportList title={`跳过的资源（${validation.skipped.length}）`} items={validation.skipped} limit={80} />
+              )}
+              {validation.autoIncluded.length > 0 && (
+                <ReportList
+                  title={`哈希核对后自动补入（${validation.autoIncluded.length}）`}
+                  items={validation.autoIncluded}
+                  limit={40}
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        {results.length > 0 && (
+          <section className="lh-export-results" aria-label="导出结果">
+            <div className="lh-export-results-head">
+              <span className="lh-export-section-title">导出结果</span>
+              <span className="lh-export-hint">{results.length} 个导出包</span>
+            </div>
+            <div className="lh-export-table-scroll">
+              <table className="lh-table lh-export-results-table">
+                <colgroup>
+                  <col className="lh-export-col-target" />
+                  <col className="lh-export-col-count" />
+                  <col className="lh-export-col-size" />
+                  <col className="lh-export-col-path" />
+                  <col className="lh-export-col-actions" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">目标</th>
+                    <th scope="col" className="is-num">
+                      文件数
+                    </th>
+                    <th scope="col" className="is-num">
+                      大小
+                    </th>
+                    <th scope="col">路径</th>
+                    <th scope="col" className="is-actions">
+                      操作
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.map((result) => (
+                    <tr key={`${result.target.edition}-${result.target.version}`}>
+                      <td>
+                        <span className={`lh-export-edition-pill is-${result.target.edition}`}>
+                          {result.target.edition === 'java' ? 'Java' : '基岩'}
+                        </span>
+                        <span className="lh-export-result-version">{result.target.version}</span>
+                      </td>
+                      <td className="is-num">{result.fileCount}</td>
+                      <td className="is-num">{formatBytes(result.bytes)}</td>
+                      <td>
+                        <span className="lh-export-result-path" title={result.outputPath}>
+                          {result.outputPath}
+                        </span>
+                      </td>
+                      <td className="is-actions">
+                        <button
+                          type="button"
+                          className="lh-btn sm ghost"
+                          onClick={() => void api.shell.showItemInFolder(result.outputPath)}
+                        >
+                          打开
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {(reportPaths.length > 0 || reportErrors.length > 0) && (
+          <section className="lh-export-report-files" aria-label="变更说明">
+            <div className="lh-export-results-head">
+              <span className="lh-export-section-title">变更说明 TXT</span>
+              <span className="lh-export-hint">
+                {reportPaths.length > 0 ? `已生成 ${reportPaths.length} 份` : '生成失败，材质包导出不受影响'}
+              </span>
+            </div>
+            {reportPaths.map((path) => (
+              <div className="lh-export-report-file" key={path}>
+                <code title={path}>{path}</code>
+                <button type="button" className="lh-btn sm ghost" onClick={() => void api.shell.openPath(path)}>
+                  查看
+                </button>
+                <button type="button" className="lh-btn sm ghost" onClick={() => void api.shell.showItemInFolder(path)}>
+                  定位
+                </button>
+              </div>
+            ))}
+            {reportErrors.map((message, index) => (
+              <div className="lh-export-report-error" key={`${message}-${index}`}>
+                变更说明生成失败：{message}
+              </div>
+            ))}
+          </section>
+        )}
+
+        {failures.length > 0 && (
+          <section className="lh-export-failures" aria-label="导出失败">
+            <div className="lh-export-section-title is-danger">失败（{failures.length}）</div>
+            {failures.map((failure) => (
+              <div key={`${failure.target.edition}-${failure.target.version}`} className="lh-export-failure">
+                {failure.target.edition === 'java' ? 'Java' : '基岩'} {failure.target.version}：{failure.message}
+              </div>
+            ))}
+          </section>
         )}
       </div>
-
-      {!validation ? (
-        <div className="lh-hint">等待校验…</div>
-      ) : (
-        <div style={{ maxHeight: 220, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {errors.length === 0 && warnings.length === 0 && (
-            <div className="lh-hint" style={{ color: 'var(--accent)' }}>
-              校验通过，没有发现问题。
-            </div>
-          )}
-          {[...errors, ...warnings].map((issue, index) => (
-            <IssueRow key={`${issue.code}-${index}`} issue={issue} />
-          ))}
-          {validation.dropped.length > 0 && (
-            <div className="lh-field">
-              <span>基岩版将丢弃（{validation.dropped.length}）</span>
-              <div className="lh-hint" style={{ maxHeight: 90, overflow: 'auto' }}>
-                {validation.dropped.slice(0, 60).join('、')}
-                {validation.dropped.length > 60 ? ' …' : ''}
-              </div>
-            </div>
-          )}
-          {validation.skipped.length > 0 && (
-            <div className="lh-field">
-              <span>跳过的资源（{validation.skipped.length}）</span>
-              <div className="lh-hint">{validation.skipped.join('、')}</div>
-            </div>
-          )}
-          {validation.autoIncluded.length > 0 && (
-            <div className="lh-field">
-              <span>哈希核对后自动补入（{validation.autoIncluded.length}）</span>
-              <div className="lh-hint">{validation.autoIncluded.slice(0, 40).join('、')}</div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {results.length > 0 && (
-        <>
-          <div className="lh-section-title" style={{ padding: 0 }}>
-            导出结果（{results.length}）
-          </div>
-          <table className="lh-table">
-            <thead>
-              <tr>
-                <th>目标</th>
-                <th>文件数</th>
-                <th>大小</th>
-                <th>路径</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {results.map((result) => (
-                <tr key={`${result.target.edition}-${result.target.version}`}>
-                  <td>
-                    {result.target.edition === 'java' ? 'Java' : '基岩'} {result.target.version}
-                  </td>
-                  <td>{result.fileCount}</td>
-                  <td>{(result.bytes / 1024).toFixed(1)} KB</td>
-                  <td className="mono" style={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {result.outputPath}
-                  </td>
-                  <td>
-                    <button className="lh-btn sm ghost" onClick={() => void api.shell.showItemInFolder(result.outputPath)}>
-                      打开
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      )}
-
-      {failures.length > 0 && (
-        <>
-          <div className="lh-section-title" style={{ padding: 0, color: 'var(--danger)' }}>
-            失败（{failures.length}）
-          </div>
-          {failures.map((failure) => (
-            <div key={`${failure.target.edition}-${failure.target.version}`} className="lh-inline-error">
-              {failure.target.edition === 'java' ? 'Java' : '基岩'} {failure.target.version}：{failure.message}
-            </div>
-          ))}
-        </>
-      )}
     </Modal>
   );
 }
 
-function IssueRow({ issue }: { issue: ValidationIssue }): React.ReactElement {
-  const color =
-    issue.severity === 'error' ? 'var(--danger)' : issue.severity === 'warning' ? 'var(--gold)' : 'var(--info)';
+function IssueRow({
+  issue,
+  onActivate,
+}: {
+  issue: ValidationIssue;
+  onActivate(issue: ValidationIssue): void;
+}): React.ReactElement {
+  const projectPath = findProjectFilePath(issue.path);
+  const hasPath = Boolean(issue.path?.trim());
+  const clickable = hasPath;
+
+  const activate = (): void => {
+    if (clickable) onActivate(issue);
+  };
+
   return (
-    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12 }}>
-      <span style={{ color, width: 42, flexShrink: 0 }}>
-        {issue.severity === 'error' ? '错误' : issue.severity === 'warning' ? '警告' : '提示'}
+    <div
+      className={`lh-export-issue is-${issue.severity}${clickable ? ' is-clickable' : ''}`}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      title={
+        hasPath
+          ? projectPath
+            ? `在编辑器中打开：${issue.path}`
+            : `该路径不是项目内文件：${issue.path}`
+          : issue.code
+      }
+      onClick={clickable ? activate : undefined}
+      onKeyDown={
+        clickable
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                activate();
+              }
+            }
+          : undefined
+      }
+    >
+      <span className={`lh-export-issue-badge is-${issue.severity}`} title={issue.code}>
+        {severityLabel(issue.severity)}
       </span>
-      <span style={{ color: 'var(--text-dim)', wordBreak: 'break-all' }}>
-        {issue.message}
-        {issue.path && <span className="lh-mono" style={{ color: 'var(--text-faint)' }}> · {issue.path}</span>}
-      </span>
+      <div className="lh-export-issue-body">
+        <span className="lh-export-issue-message">{issue.message}</span>
+        {issue.path && (
+          <span className="lh-export-issue-path">
+            <span className="lh-export-issue-path-text">{issue.path}</span>
+            {projectPath && (
+              <span className="lh-export-issue-path-action" aria-hidden="true">
+                打开 ↗
+              </span>
+            )}
+          </span>
+        )}
+        <span className="lh-export-issue-advice">建议：{adviceForIssue(issue)}</span>
+      </div>
     </div>
   );
 }

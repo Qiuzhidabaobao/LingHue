@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { FileEntry, ProgressState, TextureProgressEntry } from '@shared/types';
+import type { ProgressState } from '@shared/types';
+import type { DrawQueueBoardItem } from '@shared/drawQueue';
 import { api, toBytes } from '../../api';
 import { displayTexturePath } from '../../queue/buildQueue';
 
@@ -23,14 +24,16 @@ function cacheThumb(key: string, url: string): void {
   thumbCache.set(key, url);
 }
 
-function loadThumb(key: string, path: string): Promise<string | null> {
+function loadThumb(key: string, path: string, source: 'project' | 'reference'): Promise<string | null> {
   const cached = thumbCache.get(key);
   if (cached) return Promise.resolve(cached);
   const pending = thumbPending.get(key);
   if (pending) return pending;
   const promise = (async () => {
     try {
-      const bytes = toBytes(await api.project.readFile(path));
+      const bytes = toBytes(
+        source === 'reference' ? await api.reference.readFile(path) : await api.project.readFile(path),
+      );
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       const url = URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
@@ -47,19 +50,27 @@ function loadThumb(key: string, path: string): Promise<string | null> {
   return promise;
 }
 
-function QueueThumb({ path, hash }: { path: string; hash: string }): React.ReactElement {
-  const key = `${path}@${hash}`;
+function QueueThumb({ item }: { item: DrawQueueBoardItem }): React.ReactElement {
+  // Missing project files fall back to the read-only vanilla reference image.
+  const source: 'project' | 'reference' = item.inProject ? 'project' : 'reference';
+  const key = `${source}:${item.path}@${item.hash}`;
   const [url, setUrl] = useState<string | null>(() => thumbCache.get(key) ?? null);
   useEffect(() => {
     let alive = true;
     setUrl(thumbCache.get(key) ?? null);
-    void loadThumb(key, path).then((result) => {
+    if (!/\.png$/i.test(item.path)) {
+      setUrl(null);
+      return () => {
+        alive = false;
+      };
+    }
+    void loadThumb(key, item.path, source).then((result) => {
       if (alive) setUrl(result);
     });
     return () => {
       alive = false;
     };
-  }, [key, path]);
+  }, [key, item.path, source]);
   if (!url) return <span className="lh-qb-thumb" />;
   return <img className="lh-qb-thumb" src={url} alt="" draggable={false} />;
 }
@@ -70,9 +81,14 @@ const STATE_LABEL: Record<ProgressState, string> = {
   vanilla: '沿用原版',
 };
 
+/** Short label for the board (textures keep the familiar stripped path). */
+export function displayBoardPath(path: string): string {
+  if (/^assets\/[^/]+\/textures\//.test(path)) return displayTexturePath(path);
+  return path;
+}
+
 export interface ProgressTableProps {
-  files: FileEntry[];
-  progress: Readonly<Record<string, TextureProgressEntry | undefined>>;
+  items: DrawQueueBoardItem[];
   activePath: string | null;
   onOpen(path: string): void;
   onChangeState(path: string, state: ProgressState): void;
@@ -80,16 +96,15 @@ export interface ProgressTableProps {
 
 /** Three-state progress table with thumbnails and inline status selects (§4.5-3). */
 export function ProgressTable({
-  files,
-  progress,
+  items,
   activePath,
   onOpen,
   onChangeState,
 }: ProgressTableProps): React.ReactElement {
-  if (files.length === 0) {
-    return <div className="lh-empty-note">当前筛选没有贴图。</div>;
+  if (items.length === 0) {
+    return <div className="lh-empty-note">当前筛选没有队列项目。</div>;
   }
-  const rows = files.slice(0, MAX_ROWS);
+  const rows = items.slice(0, MAX_ROWS);
   return (
     <>
       <div className="lh-qb-table-wrap">
@@ -102,43 +117,55 @@ export function ProgressTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((file, position) => {
-              const state = progress[file.path]?.state ?? 'todo';
-              return (
-                <tr
-                  key={file.path}
-                  className={activePath === file.path ? 'current' : ''}
-                  style={{ cursor: 'pointer' }}
-                  title={file.path}
-                  onClick={() => onOpen(file.path)}
-                >
-                  <td>{position < MAX_THUMBS ? <QueueThumb path={file.path} hash={file.hash} /> : null}</td>
-                  <td className="mono">{displayTexturePath(file.path)}</td>
-                  <td>
+            {rows.map((item, position) => (
+              <tr
+                key={item.path}
+                className={activePath === item.path ? 'current' : ''}
+                style={{ cursor: 'pointer' }}
+                title={`${item.path}\n${STATE_LABEL[item.state]}${item.inProject ? '' : '\n（项目中尚未创建，可点「从原版新建当前贴图」）'}`}
+                onClick={() => onOpen(item.path)}
+              >
+                <td>{position < MAX_THUMBS ? <QueueThumb item={item} /> : null}</td>
+                <td className="mono">
+                  {displayBoardPath(item.path)}
+                  {!item.inProject && (
+                    <span className="lh-qb-missing-flag" title="项目中尚无此文件">
+                      仅原版
+                    </span>
+                  )}
+                </td>
+                <td>
+                  {item.completed && item.state === 'todo' ? (
+                    <span className="lh-qb-completed" title="项目中已有该文件，视为已完成">
+                      已完成
+                    </span>
+                  ) : (
                     <select
                       className="lh-select"
                       style={{ height: 24, fontSize: 11.5 }}
-                      value={state}
+                      value={item.state}
                       onClick={(event) => event.stopPropagation()}
-                      onChange={(event) => onChangeState(file.path, event.target.value as ProgressState)}
+                      onChange={(event) => onChangeState(item.path, event.target.value as ProgressState)}
                     >
                       <option value="todo">未开始</option>
                       <option value="modified">已修改</option>
                       <option value="vanilla">沿用原版</option>
                     </select>
-                  </td>
-                </tr>
-              );
-            })}
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
-      {files.length > MAX_ROWS && (
+      {items.length > MAX_ROWS && (
         <div className="lh-hint">
-          仅显示前 {MAX_ROWS} 项（当前筛选共 {files.length} 项），用搜索或状态筛选缩小范围。
+          仅显示前 {MAX_ROWS} 项（当前筛选共 {items.length} 项），用搜索或状态筛选缩小范围。
         </div>
       )}
-      <div className="lh-hint">缩略图按需加载，最多 {MAX_THUMBS} 个；状态可直接在下拉框中切换。</div>
+      <div className="lh-hint">
+        缩略图按需加载，最多 {MAX_THUMBS} 个；状态可直接在下拉框中切换。标注「仅原版」的项目在项目内尚无同路径文件。
+      </div>
     </>
   );
 }

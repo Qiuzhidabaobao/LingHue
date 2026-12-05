@@ -26,10 +26,13 @@ const api: LingHueApi = {
   app: {
     info: () => invoke(IPC.appInfo),
     openPath: (filePath) => invoke(IPC.appOpenPath, filePath),
+    joinQqGroup: () => invoke(IPC.appJoinQqGroup),
+    setDataDir: (directory: string | null) => invoke(IPC.appSetDataDir, directory),
   },
   dialog: {
     openProject: () => invoke(IPC.dialogOpenProject),
     chooseDirectory: (title?: string) => invoke(IPC.dialogChooseDirectory, title),
+    openImage: (defaultPath?: string) => invoke(IPC.dialogOpenImage, defaultPath),
     openPack: (kind: 'zip' | 'jar') => invoke(IPC.dialogOpenPack, kind),
     openLegacy: () => invoke(IPC.dialogOpenLegacy),
     openAsset: (kind) => invoke(IPC.dialogOpenAsset, kind),
@@ -47,6 +50,8 @@ const api: LingHueApi = {
     listFiles: () => invoke(IPC.projectListFiles),
     readFile: (path) => invoke(IPC.projectReadFile, path),
     writeFile: (path, data) => invoke(IPC.projectWriteFile, path, data),
+    importFile: (sourcePath: string, targetPath: string) =>
+      invoke(IPC.projectImportFile, sourcePath, targetPath),
     deleteFile: (path) => invoke(IPC.projectDeleteFile, path),
     renameFile: (from, to) => invoke(IPC.projectRenameFile, from, to),
     updateConfig: (patch: Partial<ProjectConfig>) => invoke(IPC.projectUpdateConfig, patch),
@@ -92,6 +97,8 @@ const api: LingHueApi = {
     clear: () => invoke(IPC.referenceClear),
     readFile: (path) => invoke(IPC.referenceReadFile, path),
     listFiles: () => invoke(IPC.referenceListFiles),
+    copyToProject: (paths: string[], options?: { overwrite?: boolean }) =>
+      invoke(IPC.referenceCopyToProject, paths, options),
   },
   versions: {
     get: () => invoke(IPC.versionsGet),

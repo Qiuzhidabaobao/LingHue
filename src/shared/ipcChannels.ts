@@ -4,9 +4,12 @@
 export const IPC = {
   appInfo: 'app:info',
   appOpenPath: 'app:open-path',
+  appJoinQqGroup: 'app:join-qq-group',
+  appSetDataDir: 'app:set-data-dir',
 
   dialogOpenProject: 'dialog:open-project',
   dialogChooseDirectory: 'dialog:choose-directory',
+  dialogOpenImage: 'dialog:open-image',
   dialogOpenPack: 'dialog:open-pack',
   dialogOpenLegacy: 'dialog:open-legacy',
   dialogOpenAsset: 'dialog:open-asset',
@@ -23,6 +26,7 @@ export const IPC = {
   projectListFiles: 'project:list-files',
   projectReadFile: 'project:read-file',
   projectWriteFile: 'project:write-file',
+  projectImportFile: 'project:import-file',
   projectDeleteFile: 'project:delete-file',
   projectRenameFile: 'project:rename-file',
   projectUpdateConfig: 'project:update-config',
@@ -63,6 +67,7 @@ export const IPC = {
   referenceClear: 'reference:clear',
   referenceReadFile: 'reference:read-file',
   referenceListFiles: 'reference:list-files',
+  referenceCopyToProject: 'reference:copy-to-project',
 
   versionsGet: 'versions:get',
   versionsUpdate: 'versions:update',

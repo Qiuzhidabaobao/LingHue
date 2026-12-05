@@ -32,6 +32,7 @@ function toMeta(record: SnapshotRecord): SnapshotMeta {
     note: record.note,
     fileCount: record.fileCount,
     totalBytes: record.totalBytes,
+    ...(record.packVersion ? { packVersion: record.packVersion } : {}),
   };
 }
 
@@ -40,6 +41,10 @@ function sortMetas(metas: SnapshotMeta[]): SnapshotMeta[] {
 }
 
 export async function createSnapshot(store: ProjectStore, note = ''): Promise<SnapshotMeta> {
+  // A snapshot is also a version release: bump first so the captured
+  // pack.mcmeta and the new version stay consistent (the project is not
+  // immediately "dirty" against its own baseline).
+  const nextVersion = await store.bumpPackVersion();
   const manifest = await store.loadSnapshotManifest();
   const currentFiles = store.listFiles();
   const files: FileEntry[] = [];
@@ -59,6 +64,7 @@ export async function createSnapshot(store: ProjectStore, note = ''): Promise<Sn
     note,
     fileCount: files.length,
     totalBytes,
+    packVersion: nextVersion,
     files,
   };
   // Snapshots are a single rolling baseline: the newest one replaces all older

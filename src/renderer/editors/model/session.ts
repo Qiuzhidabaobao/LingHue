@@ -8,6 +8,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import {
+  FACE_NAMES,
   type BlockstateFile,
   type FaceName,
   type JavaModel,
@@ -95,7 +96,10 @@ export interface ModelSessionState {
   previewElements: ModelElement[];
 
   selectedElement: number;
+  /** Primary face used by previews and single-face editors. */
   selectedFace: FaceName;
+  /** Faces edited together (六面多选). Always contains at least one face. */
+  selectedFaces: FaceName[];
   focusNonce: number;
 
   dragPreview: DragPreview | null;
@@ -122,6 +126,10 @@ export interface ModelSessionState {
   redo(): void;
   selectElement(index: number): void;
   selectFace(face: FaceName): void;
+  /** Adds/removes one face from the multi-selection (Ctrl/Shift click). */
+  toggleFace(face: FaceName): void;
+  /** Selects all six faces, or collapses back to the primary face. */
+  toggleSelectAllFaces(): void;
   focusIssue(issue: ModelIssue & { elementIndex?: number; face?: FaceName }): void;
   mutateModel(mutator: (draft: JavaModel) => void, historyKey?: string): void;
   mutateBlockstate(mutator: (draft: BlockstateFile) => void, historyKey?: string): void;
@@ -391,6 +399,7 @@ const EMPTY_STATE = {
   previewElements: [] as ModelElement[],
   selectedElement: -1,
   selectedFace: 'north' as FaceName,
+  selectedFaces: ['north'] as FaceName[],
   focusNonce: 0,
   dragPreview: null,
   dragging: false,
@@ -463,6 +472,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
         lastSavedAt: null,
         selectedElement,
         selectedFace: 'north',
+        selectedFaces: ['north'],
         dragPreview: null,
         dragging: false,
         issues: [],
@@ -668,13 +678,47 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   },
 
   selectFace(face) {
-    set({ selectedFace: face });
+    const state = get();
+    if (state.selectedFace === face && state.selectedFaces.length === 1 && state.selectedFaces[0] === face) {
+      return;
+    }
+    set({ selectedFace: face, selectedFaces: [face] });
+  },
+
+  toggleFace(face) {
+    const state = get();
+    const current = state.selectedFaces.includes(state.selectedFace)
+      ? state.selectedFaces
+      : [...state.selectedFaces, state.selectedFace];
+    if (current.includes(face)) {
+      // Keep at least one face selected so the preview always has a target.
+      if (current.length <= 1) return;
+      const next = current.filter((item) => item !== face);
+      set({
+        selectedFaces: next,
+        selectedFace: state.selectedFace === face ? next[0] : state.selectedFace,
+      });
+      return;
+    }
+    set({ selectedFaces: [...current, face], selectedFace: face });
+  },
+
+  toggleSelectAllFaces() {
+    const state = get();
+    const all = FACE_NAMES.length;
+    if (state.selectedFaces.length === all) {
+      set({ selectedFaces: [state.selectedFace] });
+      return;
+    }
+    set({ selectedFaces: [...FACE_NAMES] });
   },
 
   focusIssue(issue) {
+    const face = issue.face ?? get().selectedFace;
     set({
       selectedElement: issue.elementIndex ?? get().selectedElement,
-      selectedFace: issue.face ?? get().selectedFace,
+      selectedFace: face,
+      selectedFaces: [face],
       focusNonce: get().focusNonce + 1,
     });
   },
@@ -823,6 +867,11 @@ export function useProjectModelNames(): string[] {
     }
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [files]);
+}
+
+/** Selected faces for multi-face editing (六面多选). Never empty. */
+export function useSelectedFaces(): FaceName[] {
+  return useModelSession((s) => s.selectedFaces);
 }
 
 /** Project texture references for pickers. */

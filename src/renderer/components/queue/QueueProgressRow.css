@@ -1,0 +1,68 @@
+/* File-tree drawing-progress row (top of the tree body). */
+
+.lh-tree-queue-progress {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(123, 143, 140, 0.1), transparent);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.lh-tree-queue-progress-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.lh-tree-queue-progress-label strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-tree-queue-progress-track {
+  flex: 1 1 auto;
+  min-width: 30px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-3, rgba(255, 255, 255, 0.08));
+}
+
+.lh-tree-queue-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #6fbf9a);
+  transition: width 0.18s ease;
+}
+
+.lh-tree-queue-progress-count {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+.lh-tree-queue-progress-close {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.lh-tree-queue-progress-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+}
