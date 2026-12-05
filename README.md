@@ -1,50 +1,50 @@
-# 鐏电粐缁樻ⅵ 路 鏉愯川宸ュ潑 (LingHue)
+# 灵织绘梦 · 材质工坊 (LingHue)
 
-涓€娆炬闈㈢ Minecraft 鏉愯川鍖呭埗浣滃伐鍏凤細鍐呯疆鍍忕礌缁樺埗鍣ㄣ€佸揩鐓у洖婊氥€佸師鐗堝鐓т笌缁樺埗闃熷垪锛?
-涓€涓」鐩鍑?Java 鐗?+ 鍩哄博鐗堝弻鐗堟湰鍏煎鍖咃紝骞舵敮鎸?Java 鏂瑰潡妯″瀷 / blockstate 鐨?3D 鍙鍖栫紪杈戙€?
-鍚姩鏃惰嚜鍔ㄦ鏌?GitHub 鏂扮増鏈紝澶氱増鏈鍑哄彲涓€娆＄敓鎴愬涓父鎴忕増鏈殑 ZIP銆?
+一款桌面端 Minecraft 材质包制作工具：内置像素绘制器、快照回滚、原版对照与绘制队列，
+一个项目导出 Java 版 + 基岩版双版本兼容包，并支持 Java 方块模型 / blockstate 的 3D 可视化编辑。
+启动时自动检查 GitHub 新版本，多版本导出可一次生成多个游戏版本的 ZIP。
 
-> **椤圭洰鏂囦欢澶?= Java 鏉愯川鍖呮枃浠跺す**锛氭牴鐩綍灏辨槸 `pack.mcmeta` + `assets/`锛屾斁杩?
-> `.minecraft/resourcepacks` 鍚庢敼瀹岃创鍥炬寜 `F3+T` 鍗冲彲鐑噸杞?鈥斺€?涓嶇敤瀵煎嚭銆佷笉鐢ㄦ墦鍖呫€?
-> 涓枃鍚嶃€岀伒缁囩粯姊?鏉愯川宸ュ潑銆嶏紙绠€绉般€岀粯姊︺€嶏級锛岃嫳鏂?**LingHue**锛汫PL-3.0 寮€婧愩€佷笉鏀惰垂銆?
+> **项目文件夹 = Java 材质包文件夹**：根目录就是 `pack.mcmeta` + `assets/`，放进
+> `.minecraft/resourcepacks` 后改完贴图按 `F3+T` 即可热重载 —— 不用导出、不用打包。
+> 中文名「灵织绘梦-材质工坊」（简称「绘梦」），英文 **LingHue**；GPL-3.0 开源、不收费。
 >
-> 浠ｇ爜搴擄細<https://github.com/Qiuzhidabaobao/LingHue> 路 鏇存柊鏃ュ織锛歔CHANGELOG.md](CHANGELOG.md)
-> 路 浜ゆ祦缇わ細**QQ 1136436393**
+> 代码库：<https://github.com/Qiuzhidabaobao/LingHue> · 更新日志：[CHANGELOG.md](CHANGELOG.md)
+> · 交流群：**QQ 1136436393**
 
-## 鐣岄潰棰勮
+## 界面预览
 
-| 璐村浘缂栬緫鍣紙澶氬浘灞?/ 璋冭壊鏉?/ 鍘熺増瀵圭収锛?| 鏂瑰潡妯″瀷缂栬緫鍣紙琛ㄥ崟 + 3D + gizmo锛?|
+| 贴图编辑器（多图层 / 调色板 / 原版对照） | 方块模型编辑器（表单 + 3D + gizmo） |
 |---|---|
-| ![璐村浘缂栬緫鍣╙(docs/screenshots/editor.png) | ![妯″瀷缂栬緫鍣╙(docs/screenshots/model.png) |
+| ![贴图编辑器](docs/screenshots/editor.png) | ![模型编辑器](docs/screenshots/model.png) |
 
-| 瀵煎叆宸叉湁鏉愯川鍖?| 鐑祴璇曪紙鐩綍鑱旀帴杩?resourcepacks锛?|
+| 导入已有材质包 | 热测试（目录联接进 resourcepacks） |
 |---|---|
-| ![瀵煎叆](docs/screenshots/import.png) | ![鐑祴璇昡(docs/screenshots/hot.png) |
+| ![导入](docs/screenshots/import.png) | ![热测试](docs/screenshots/hot.png) |
 
-| 鏂囦欢鏍戠缉鐣ュ浘澧欙紙鐩存帴鐪嬭创鍥撅級 | blockstate 鐩存帴鏂囨湰缂栬緫 |
+| 文件树缩略图墙（直接看贴图） | blockstate 直接文本编辑 |
 |---|---|
-| ![缂╃暐鍥惧](docs/screenshots/gallery.png) | ![blockstate 鏂囨湰](docs/screenshots/blockstate.png) |
+| ![缩略图墙](docs/screenshots/gallery.png) | ![blockstate 文本](docs/screenshots/blockstate.png) |
 
-| 鑷粯 HSV 鍙栬壊鍣?| 鐗堟湰鍏煎锛坰upported_formats / overlays锛?|
+| 自绘 HSV 取色器 | 版本兼容（supported_formats / overlays） |
 |---|---|
-| ![鍙栬壊鍣╙(docs/screenshots/picker.png) | ![鐗堟湰鍏煎](docs/screenshots/settings-compat.png) |
+| ![取色器](docs/screenshots/picker.png) | ![版本兼容](docs/screenshots/settings-compat.png) |
 
-## 鍔熻兘锛堥噷绋嬬 M1鈥揗8锛?
+## 功能（里程碑 M1–M8）
 
-| 閲岀▼纰?| 鑳藉姏 |
+| 里程碑 | 能力 |
 |---|---|
-| M1 | Electron 楠ㄦ灦銆両PC 鐧藉悕鍗曘€?*鐩綍寮忛」鐩紙鍗?Java 鏉愯川鍖咃級**銆乣pack.mcmeta` 鑷姩鍚屾銆佹枃浠舵爲锛堝惈绌烘枃浠跺す/鏂板缓鏂囦欢澶癸級銆佺姸鎬佹爮銆佹棫鐗?`.mcproj` 鑷姩杩佺Щ |
-| M2 | Canvas 2D 鍍忕礌缁樺埗鍣細閾呯瑪/姗＄毊/濉厖/鍙栬壊/鐩寸嚎/鐭╁舰/绉诲姩銆佹渶杩戦偦缂╂斁銆佹挙閿€閲嶅仛銆佸鍥惧眰銆佽皟鑹叉澘銆佸绉般€佸姩鐢诲抚缂栬緫銆佸師鐗堝苟鎺?鍙犲姞/闂儊瀵圭収銆?*3脳3 杩炵画璐村浘瑙嗗浘** |
-| M3 | Java + 鍩哄博瀵煎嚭寮曟搸锛歚pack_format` 鏌ヨ〃銆?.13 璺緞鏀瑰悕銆乴ang 鏍煎紡杞崲銆乣terrain_texture.json`銆乣flipbook_textures.json`銆佸熀宀?`manifest.json`銆佸閲?鍏ㄩ噺銆佹牎楠屾姤鍛娿€?*涓€娆℃壒閲忓鍑哄涓増鏈?* |
-| M4 | 鍐呭瀵诲潃蹇収锛?*鍙繚鐣欐渶鏂颁竴浠斤紝鑷姩鍥炴敹鏃?blob**锛夈€佷笁鎬佹枃浠跺姣旀爲銆佸崟鏂囦欢鎭㈠/鏁翠綋鍥炴粴銆丆SV/HTML 宸紓鎶ュ憡 |
-| M5 | **瀵煎叆鐜版湁鏉愯川鍖咃紙鏂囦欢澶?/ zip / jar锛?*銆佸師鐗?jar 鍙傝€冪储寮曪紙**鎵撳紑椤圭洰鍚庤嚜鍔ㄤ粠 Mojang 瀹樻柟婧愪笅杞?*锛夈€佷緷娆＄粯鍒堕槦鍒椼€佷笁鎬佽繘搴︾湅鏉?|
-| M6 | 鍗曞紶/骞抽摵/鍔ㄧ敾鎾斁/3D 鏂瑰潡棰勮锛坱hree.js锛?|
-| M7 | 鏂瑰潡妯″瀷涓?blockstate 缂栬緫锛欽SON 寰€杩斻€佽〃鍗曢潰鏉裤€?D 瑙嗗彛銆乀ransformControls 鎷栨嫿锛?/16 鍚搁檮 + 鎾ら攢鑱斿姩锛夈€佸紩鐢ㄦ牎楠?|
-| M8 | 鐗堟湰鏁版嵁鍦ㄧ嚎鐑洿鏂帮紙鍐呯疆琛ㄥ厹搴曪級銆佸浘灞?璋冭壊鏉?瀵圭О绛夐珮绾х紪杈戙€?*涓€閿儹娴嬭瘯**銆?*椤圭洰绾у鐗堟湰鍏煎锛堣嚜鍔ㄥ垱寤?overlay 鐩綍锛?*銆?*鍚姩妫€鏌?GitHub 鏇存柊**銆?*璁剧疆鍐呮棩蹇椾腑蹇?*銆?*鑷畾涔変富棰樿儗鏅笌鑷姩瀵规瘮鏂囧瓧** |
+| M1 | Electron 骨架、IPC 白名单、**目录式项目（即 Java 材质包）**、`pack.mcmeta` 自动同步、文件树（含空文件夹/新建文件夹）、状态栏、旧版 `.mcproj` 自动迁移 |
+| M2 | Canvas 2D 像素绘制器：铅笔/橡皮/填充/取色/直线/矩形/移动、最近邻缩放、撤销重做、多图层、调色板、对称、动画帧编辑、原版并排/叠加/闪烁对照、**3×3 连续贴图视图** |
+| M3 | Java + 基岩导出引擎：`pack_format` 查表、1.13 路径改名、lang 格式转换、`terrain_texture.json`、`flipbook_textures.json`、基岩 `manifest.json`、增量/全量、校验报告、**一次批量导出多个版本** |
+| M4 | 内容寻址快照（**只保留最新一份，自动回收旧 blob**）、三态文件对比树、单文件恢复/整体回滚、CSV/HTML 差异报告 |
+| M5 | **导入现有材质包（文件夹 / zip / jar）**、原版 jar 参考索引（**打开项目后自动从 Mojang 官方源下载**）、依次绘制队列、三态进度看板 |
+| M6 | 单张/平铺/动画播放/3D 方块预览（three.js） |
+| M7 | 方块模型与 blockstate 编辑：JSON 往返、表单面板、3D 视口、TransformControls 拖拽（1/16 吸附 + 撤销联动）、引用校验 |
+| M8 | 版本数据在线热更新（内置表兜底）、图层/调色板/对称等高级编辑、**一键热测试**、**项目级多版本兼容（自动创建 overlay 目录）**、**启动检查 GitHub 更新**、**设置内日志中心**、**自定义主题背景与自动对比文字** |
 
-### 澶氱増鏈吋瀹癸紙Minecraft 鍘熺敓鏂规锛?
+### 多版本兼容（Minecraft 原生方案）
 
-椤圭洰鏀寔 1.20.2+ 鐨?`pack.mcmeta` 澶氱増鏈瓧娈碉細
+项目支持 1.20.2+ 的 `pack.mcmeta` 多版本字段：
 
 ```jsonc
 {
@@ -55,135 +55,149 @@
 }
 ```
 
-- 璁剧疆 鈫?**鐗堟湰鍏煎** 鍙紪杈戞敮鎸佽寖鍥翠笌 overlay 鐩綍鍒楄〃锛堜繚鐣?`pack.mcmeta` 閲岀殑鍏朵粬鑷畾涔夊瓧娈碉級銆?
-- 鐗堟湰 overlay 鐩綍锛堝 `1.21.2/assets/...`锛夊湪鏂囦欢鏍戜腑甯︺€岃鐩栥€嶆爣璇嗭紱鍏朵腑鐨勬ā鍨?/ blockstate /
-  璐村浘鍙甯歌瘑鍒€佺紪杈戙€?
-- 瀵煎嚭 Java 鍖呮椂淇濈暀 `overlays` 涓?`supported_formats`锛涘熀宀╃増浼氫涪寮?overlay 骞跺湪鎶ュ憡涓鏄庛€?
-- 鐩爣鐗堟湰鍒囨崲鏃跺彧鏇存柊 `pack_format`锛屼笉浼氱牬鍧忓鐗堟湰閰嶇疆銆?
-- 瀵煎嚭寮圭獥 鈫?**澶氱増鏈壒閲?*锛氬嬀閫夊涓?Java / 鍩哄博鐗堟湰骞堕€夋嫨杈撳嚭鏂囦欢澶癸紝涓€娆＄敓鎴愬涓嫭绔?ZIP锛?
-  鍙敤銆屾寜鍏煎鑼冨洿閫夋嫨銆嶈嚜鍔ㄥ嬀閫?`supported_formats` 瑕嗙洊鐨勭増鏈紝鍚屽悕鏂囦欢浼氳拷鍔犲簭鍙疯€屼笉鏄鐩栥€?
-- 鐗堟湰鍏煎璁剧疆宸茬Щ鍔ㄥ埌 **椤圭洰 鈫?椤圭洰璁剧疆**锛堝彧褰卞搷褰撳墠椤圭洰锛夛紱淇濆瓨 overlay 鏃朵細鑷姩鍒涘缓
-  `<鐩綍>/assets/minecraft/{textures,models,blockstates,lang}`锛岀┖鏂囦欢澶逛細鏄剧ず鍦ㄦ枃浠舵爲涓€?
-- 鏂囦欢鏍戞敮鎸佸彸閿?/ 宸ュ叿鏍?**鏂板缓鏂囦欢澶?*銆?
+- 设置 → **版本兼容** 可编辑支持范围与 overlay 目录列表（保留 `pack.mcmeta` 里的其他自定义字段）。
+- 版本 overlay 目录（如 `1.21.2/assets/...`）在文件树中带「覆盖」标识；其中的模型 / blockstate /
+  贴图可正常识别、编辑。
+- 导出 Java 包时保留 `overlays` 与 `supported_formats`；基岩版会丢弃 overlay 并在报告中说明。
+- 目标版本切换时只更新 `pack_format`，不会破坏多版本配置。
+- 导出弹窗 → **多版本批量**：勾选多个 Java / 基岩版本并选择输出文件夹，一次生成多个独立 ZIP；
+  可用「按兼容范围选择」自动勾选 `supported_formats` 覆盖的版本，同名文件会追加序号而不是覆盖。
+- 版本兼容设置已移动到 **项目 → 项目设置**（只影响当前项目）；保存 overlay 时会自动创建
+  `<目录>/assets/minecraft/{textures,models,blockstates,lang}`，空文件夹会显示在文件树中。
+- 文件树支持右键 / 工具栏 **新建文件夹**。
 
-### 涓婚涓庡瑙?
+### 绘制队列与变更报告
 
-- 澶栬鏀寔鑷畾涔?**寮鸿皟鑹?* 涓?**鑳屾櫙鑹?*锛堟繁鑹?/ 娴呰壊棰勮鎴栧彇鑹插櫒锛夈€?
-- 鏂囧瓧棰滆壊鎸夎儗鏅寒搴﹁嚜鍔ㄩ€夋嫨娣辫壊/娴呰壊锛屼繚璇佹祬鑹茶儗鏅笅涔熸竻鏅板彲璇汇€?
-- 閫夋嫨浼氭寔涔呭寲鍒?`localStorage`锛屼笅娆″惎鍔ㄨ嚜鍔ㄥ簲鐢ㄣ€?
+- 绘制队列保存在项目 `.linghue/project.json`，每个项目只保留一份。
+- 默认以原版参考包的 `textures` 为对比来源，也可切换到原版其他文件夹或子目录。
+- 项目中已经存在的贴图会显示为「已完成」，只把缺失项留给绘制。
+- 队列看板可直接点选贴图开始绘制；贴图、模型、blockstate 编辑器都支持上一项/下一项，
+  翻页前会自动保存当前编辑内容。
+- 文件树最顶部显示绘制进度百分比行，可随时关闭并在绘制队列面板重新打开。
+- 导出时可勾选 **同时导出变更说明 TXT**，在导出目录生成
+  `项目名称-版本号-更新时间.txt`，按新增/修改分别列出贴图、模型、blockstate 和其他文件。
 
-### 蹇€熺紪杈?
+### 主题与外观
 
-- 鐐瑰嚮 blockstate 鐨?`.json` 浼氳嚜鍔ㄥ垏鍒?**json琛ㄥ崟**锛涗换鎰忓璞★紙鍚牴鑺傜偣锛夐兘鍙€岋紜 鏂板缓閰嶇疆椤广€嶃€?
-- **pack.mcmeta** 鍚屾牱鍦?`json琛ㄥ崟` 涓墦寮€锛屽彲鐩存帴缂栬緫 `pack_format`銆乣supported_formats`銆?
-  `overlays`銆乣description` 涓庤嚜瀹氫箟瀛楁锛涗繚瀛樺悗鑷姩鍚屾椤圭洰鐘舵€佸拰 overlay 鐩綍銆?
-- 璐村浘宸ュ叿鏍忕殑 **杩炵画璐村浘** 鎸夐挳鎻愪緵 3脳3 骞抽摵棰勮锛屽彧鏈変腑闂存柟鍧楀彲缁樺埗锛屼究浜庢鏌ユ帴缂濄€?
-- 鎵撳紑 / 鏂板缓 / 瀵煎叆椤圭洰鏃舵樉绀烘壂鎻忓姞杞藉姩鐢伙紱鍚庡彴浠?**Mojang 瀹樻柟涓嬭浇婧?* 鑾峰彇涓庣洰鏍?Java 鐗堟湰
-  鍖归厤鐨勫師鐗堝鎴风 jar锛堜紭鍏堥」鐩洰鏍囩増鏈紝鎵句笉鍒扮敤瀹樻柟鏈€鏂?release锛夛紝缂撳瓨鍚庡鍏ュ師鐗堝弬鑰冭祫婧愶紝
-  涓嶉樆濉為」鐩墦寮€锛涘け璐ュ彧鍐欐棩蹇椼€?
+- 外观支持自定义 **强调色** 与 **背景色**（深色 / 浅色预设或取色器）。
+- 文字颜色按背景亮度自动选择深色/浅色，保证浅色背景下也清晰可读。
+- 选择会持久化到 `localStorage`，下次启动自动应用。
 
-### 蹇収涓庢洿鏂?
+### 快速编辑
 
-- **蹇収鍙繚鐣欐渶鏂颁竴浠?*锛氫綔涓哄閲忓鍑轰笌鏂囦欢瀵规瘮鐨勬粴鍔ㄥ熀鍑嗭紝鍒涘缓/鏇存柊鏃舵浛鎹㈡棫蹇収骞跺洖鏀舵棫鍐呭鍧楋紝
-  椤圭洰鍐?`.linghue/snapshots/` 涓嶄細鏃犻檺澧為暱銆?
-- **鍚姩妫€鏌ユ洿鏂?*锛氬惎鍔ㄥ悗鑷姩璇诲彇 GitHub Releases锛堝け璐ラ潤榛樺啓鏃ュ織锛夛紱鍙戠幇鏂扮増鏈彲绔嬪嵆鏇存柊
-  锛堜笅杞?鈫?SHA-256 鏍￠獙 鈫?鍚姩瀹夎绋嬪簭锛夈€佹殏涓嶆洿鏂版垨璺宠繃璇ョ増鏈€傝缃?鈫?鏇存柊 鍙墜鍔ㄦ鏌ヤ笌鎭㈠銆?
-- **璁剧疆 鈫?鏃ュ織**锛氫富杩涚▼ / 娓叉煋杩涚▼鐨勮鍛娿€侀敊璇笌鍏抽敭鎿嶄綔鎸夊ぉ鍐欏叆鐢ㄦ埛鏁版嵁鐩綍鐨?`logs/`锛?
-  鍙湪搴旂敤鍐呮悳绱€佺瓫閫夈€佸鍒躲€佹墦寮€鏂囦欢澶逛笌娓呯┖銆?
+- 点击 blockstate 的 `.json` 会自动切到 **json表单**；任意对象（含根节点）都可「＋ 新建配置项」。
+- **pack.mcmeta** 同样在 `json表单` 中打开，可直接编辑 `pack_format`、`supported_formats`、
+  `overlays`、`description` 与自定义字段；保存后自动同步项目状态和 overlay 目录。
+- 贴图工具栏的 **连续贴图** 按钮提供 3×3 平铺预览，只有中间方块可绘制，便于检查接缝。
+- 贴图区右键可 **导入贴图… / 新建贴图…**；导入后自动打开贴图编辑器。
+- 模型编辑器支持点击 3D 面直接选中对应面；面属性表按六面编辑，提供镜像 UV、删除面、
+  自动 UV、清除 UV 与旋转 UV。
+- 打开 / 新建 / 导入项目时显示扫描加载动画；后台从 **Mojang 官方下载源** 获取与目标 Java 版本
+  匹配的原版客户端 jar（优先项目目标版本，找不到用官方最新 release），缓存后导入原版参考资源，
+  不阻塞项目打开；失败只写日志。
 
-## 椤圭洰缁撴瀯
+### 快照与更新
+
+- **快照只保留最新一份**：作为增量导出与文件对比的滚动基准，创建/更新时替换旧快照并回收旧内容块，
+  项目内 `.linghue/snapshots/` 不会无限增长。
+- **启动检查更新**：启动后自动读取 GitHub Releases（失败静默写日志）；发现新版本可立即更新
+  （下载 → SHA-256 校验 → 启动安装程序）、暂不更新或跳过该版本。设置 → 更新 可手动检查与恢复。
+- **设置 → 日志**：主进程 / 渲染进程的警告、错误与关键操作按天写入用户数据目录的 `logs/`，
+  可在应用内搜索、筛选、复制、打开文件夹与清空。
+
+## 项目结构
 
 ```
-鎴戠殑鏉愯川鍖?                 鈫?椤圭洰 = Java 鏉愯川鍖咃紙鍙洿鎺ユ斁杩?resourcepacks锛?
-鈹溾攢鈹€ pack.mcmeta             鈫?鐪熸鐨勮祫婧愬寘鍏冩暟鎹紱鍙惈 supported_formats / overlays
-鈹溾攢鈹€ pack.png
-鈹溾攢鈹€ assets/                 鈫?鍩虹鐗堟湰璧勬簮
-鈹?  鈹斺攢鈹€ minecraft/{textures,models,blockstates,lang}/鈥?
-鈹溾攢鈹€ 1.21.2/                 鈫?鍙€夛細鐗堟湰 overlay锛堢粨鏋勫悓涓婏紝娓告垙鎸夌増鏈嚜鍔ㄩ€夋嫨锛?
-鈹?  鈹斺攢鈹€ assets/minecraft/鈥?
-鈹斺攢鈹€ .linghue/               鈫?LingHue 鍐呴儴鏁版嵁锛堟父鎴忎細蹇界暐锛?
-    鈹溾攢鈹€ project.json
-    鈹溾攢鈹€ snapshots/
-    鈹斺攢鈹€ reference/
+我的材质包/                 ← 项目 = Java 材质包（可直接放进 resourcepacks）
+├── pack.mcmeta             ← 真正的资源包元数据；可含 supported_formats / overlays
+├── pack.png
+├── assets/                 ← 基础版本资源
+│   └── minecraft/{textures,models,blockstates,lang}/…
+├── 1.21.2/                 ← 可选：版本 overlay（结构同上，游戏按版本自动选择）
+│   └── assets/minecraft/…
+└── .linghue/               ← LingHue 内部数据（游戏会忽略）
+    ├── project.json
+    ├── snapshots/
+    └── reference/
 ```
 
-- **鎵撳紑 = 瀵煎叆**锛氱洿鎺ユ墦寮€涓€涓潗璐ㄥ寘鏂囦欢澶瑰嵆鍙氨鍦版垚涓洪」鐩紙鍙柊澧?`.linghue/`锛屼笉鍔ㄤ綘鐨勬枃浠讹級锛?
-  閫傚悎宸茬粡鏀惧湪 `resourcepacks` 閲岀殑鍖咃紱zip / 鍘熺増 jar 浼氳В鍖呭埌鎸囧畾浣嶇疆锛宩ar 鍙彁鍙?
-  `textures/lang/models/blockstates`銆?
-- **鐑祴璇?*锛氬伐鍏锋爮銆岎煍?鐑祴璇曘€嶆妸椤圭洰鐩綍鑱旀帴锛圵indows junction锛屾棤闇€绠＄悊鍛橈級鎴栧鍒跺埌
-  `.minecraft/resourcepacks`锛涗箣鍚庢父鎴忎腑鎸?`F3+T` 閲嶈浇鍗冲彲鐪嬪埌淇敼锛?*鏃犻渶瀵煎嚭**銆?
-- **鏃х増鍏煎**锛歚.mcproj` 鍗曟枃浠堕」鐩墦寮€鏃朵細鑷姩瑙ｅ寘涓哄悓鐩綍涓嬬殑鏉愯川鍖呮枃浠跺す锛堝師鏂囦欢淇濈暀锛夈€?
-- **鐣岄潰**锛氭枃浠舵爲鍙垏鎹€屽垪琛?/ 缂╃暐鍥俱€嶏紝璐村浘鐩存帴棰勮锛沚lockstate 榛樿浠?JSON 鏂囨湰缂栬緫锛?
-  璋冭壊鏉垮唴缃嚜缁?HSV 鍙栬壊鍣紱璁剧疆涓彲鍒囨崲杞欢鑹茶皟骞舵煡鐪嬨€屽叧浜庛€嶏紙鐗堟湰鍙?/ 浠ｇ爜搴?/ 鏇存柊鏃ュ織锛夈€?
-- **鐗堟湰鍙?*锛氱敱浣滆€呯‘璁ゅ彂甯冩椂鏇存柊锛岃鍒欎笌鍙戝竷姝ラ瑙?[docs/鐗堟湰绠＄悊.md](docs/鐗堟湰绠＄悊.md)
-  鍜?[docs/寮€鍙戞寚鍗?md](docs/寮€鍙戞寚鍗?md)锛屾敼鍔ㄨ褰曡 [CHANGELOG.md](CHANGELOG.md)銆?
-  杞欢鐗堟湰閲囩敤鍥涙寮?`x.x.x.x`锛屾渶鍚庝竴娈典负鍐呴儴娴嬭瘯鍙凤紱褰撳墠涓?`0.4.0.0`銆?
+- **打开 = 导入**：直接打开一个材质包文件夹即可就地成为项目（只新增 `.linghue/`，不动你的文件），
+  适合已经放在 `resourcepacks` 里的包；zip / 原版 jar 会解包到指定位置，jar 只提取
+  `textures/lang/models/blockstates`。
+- **热测试**：工具栏「🔥 热测试」把项目目录联接（Windows junction，无需管理员）或复制到
+  `.minecraft/resourcepacks`；之后游戏中按 `F3+T` 重载即可看到修改，**无需导出**。
+- **旧版兼容**：`.mcproj` 单文件项目打开时会自动解包为同目录下的材质包文件夹（原文件保留）。
+- **界面**：文件树可切换「列表 / 缩略图」，贴图直接预览；blockstate 默认以 JSON 文本编辑；
+  调色板内置自绘 HSV 取色器；设置中可切换软件色调并查看「关于」（版本号 / 代码库 / 更新日志 / 交流群）。
+- **版本号**：由作者确认发布时更新，规则与发布步骤见 [docs/版本管理.md](docs/版本管理.md)
+  和 [docs/开发指南.md](docs/开发指南.md)，改动记录见 [CHANGELOG.md](CHANGELOG.md)。
+  软件版本采用四段式 `x.x.x.x`，最后一段为内部测试号；当前为 `0.4.0.0`。
 
-## 寮€鍙?
+## 开发
 
 ```bash
 npm install
-npm run dev          # Vite + Electron 鐑噸杞?
-npm run typecheck    # 涓昏繘绋?+ 娓叉煋杩涚▼绫诲瀷妫€鏌?
-npm test             # vitest 鍗曞厓娴嬭瘯
-npm run build        # 鏋勫缓 dist/main銆乨ist/preload銆乨ist/renderer
-npm run smoke        # 鍚姩鏋勫缓浜х墿骞舵埅鍥惧埌 artifacts/smoke.png
-npm run smoke -- --demo --multi   # 寤虹ず渚嬮」鐩苟鎴闈㈡澘鍥?+ 鐪熷疄瀵煎嚭
-npm run dist:win     # electron-builder 鎵撳寘 Windows 瀹夎鍣?
-npm run release:win  # 绫诲瀷妫€鏌?+ 娴嬭瘯 + 鏋勫缓 + 瀹夎鍖?
-npm run github:dry   # 棰勮灏嗚鎻愪氦鍒?GitHub 鐨勬枃浠跺彉鍖栵紙鏃犻渶 token锛?
-npm run github:push  # 鍙戝竷鍒?GitHub锛堥渶瑕?token锛岃 docs/鐗堟湰绠＄悊.md锛?
+npm run dev          # Vite + Electron 热重载
+npm run typecheck    # 主进程 + 渲染进程类型检查
+npm test             # vitest 单元测试
+npm run build        # 构建 dist/main、dist/preload、dist/renderer
+npm run smoke        # 启动构建产物并截图到 artifacts/smoke.png
+npm run smoke -- --demo --multi   # 建示例项目并截多面板图 + 真实导出
+npm run dist:win     # electron-builder 打包 Windows 安装器
+npm run release:win  # 类型检查 + 测试 + 构建 + 安装包
+npm run github:dry   # 预览将要提交到 GitHub 的文件变化（无需 token）
+npm run github:push  # 发布到 GitHub（需要 token，见 docs/版本管理.md）
 ```
 
-> Windows 鐜娉ㄦ剰锛氳嫢 shell 閲屽瓨鍦?`ELECTRON_RUN_AS_NODE=1`锛宍npm run dev` / `npm run smoke`
-> 浼氳嚜鍔ㄦ竻闄ゅ悗鍐嶅惎鍔?Electron锛岄伩鍏嶆妸 Electron 褰?Node 杩愯銆俙npm run smoke` 浣跨敤鐙珛鐨?
-> `artifacts/.smoke-profile` 鐢ㄦ埛鐩綍锛屽洜姝ゅ嵆浣挎湰鏈哄凡瀹夎骞惰繍琛?LingHue锛屼篃鍙互鍚屾椂璺戝啋鐑熸祴璇曘€?
+> Windows 环境注意：若 shell 里存在 `ELECTRON_RUN_AS_NODE=1`，`npm run dev` / `npm run smoke`
+> 会自动清除后再启动 Electron，避免把 Electron 当 Node 运行。`npm run smoke` 使用独立的
+> `artifacts/.smoke-profile` 用户目录，因此即使本机已安装并运行 LingHue，也可以同时跑冒烟测试。
 
-## 鏋舵瀯
+## 架构
 
 ```
 src/
-鈹溾攢鈹€ main/          Electron 涓昏繘绋嬶細绐楀彛銆両PC 鐧藉悕鍗曘€侀」鐩洰褰曘€佸揩鐓с€佸鍏ャ€佸鍑恒€佺儹娴嬭瘯銆佺増鏈暟鎹€佹棩蹇椼€佹洿鏂?
-鈹?  鈹溾攢鈹€ services/  projectStore / snapshotService / referenceService / packImporter / hotInstall /
-鈹?  鈹?             exportEngine / versionService / homeService / logService / updateService / minecraftService
-鈹?  鈹斺攢鈹€ utils/     fsx锛堣矾寰勫畨鍏ㄣ€佸師瀛愬啓锛? hash锛坆lake3锛? zip锛坒flate锛? thumbnail
-鈹溾攢鈹€ preload/       contextBridge 鐧藉悕鍗?API锛坵indow.api锛?
-鈹溾攢鈹€ shared/        鍙岀鍏变韩绫诲瀷銆佺増鏈〃銆佽矾寰勬槧灏勩€佸姩鐢?mcmeta銆佹ā鍨嬫牸寮忋€佷富棰樿皟鑹叉澘
-鈹斺攢鈹€ renderer/      React 鐣岄潰锛氬惎鍔ㄩ〉銆佸伐浣滃尯锛堣创鍥?/ 妯″瀷 / JSON / 鏂囨湰 / 棰勮 / 瀵规瘮 / 闃熷垪锛夈€佸脊绐椾笌璁剧疆
+├── main/          Electron 主进程：窗口、IPC 白名单、项目目录、快照、导入、导出、热测试、版本数据、日志、更新
+│   ├── services/  projectStore / snapshotService / referenceService / packImporter / hotInstall /
+│   │              exportEngine / versionService / homeService / logService / updateService / minecraftService
+│   └── utils/     fsx（路径安全、原子写）/ hash（blake3）/ zip（fflate）/ thumbnail
+├── preload/       contextBridge 白名单 API（window.api）
+├── shared/        双端共享类型、版本表、路径映射、动画 mcmeta、模型格式、主题调色板
+└── renderer/      React 界面：启动页、工作区（贴图 / 模型 / JSON / 文本 / 预览 / 对比 / 队列）、弹窗与设置
 ```
 
-- **杩涚▼杈圭晫**锛氭枃浠惰鍐欍€乑IP銆佸搱甯屻€佸鍑烘墦鍖呫€佺綉缁滐紙鏇存柊妫€鏌?涓嬭浇銆佺増鏈暟鎹級閮藉湪涓昏繘绋嬪畬鎴愶紱
-  娓叉煋杩涚▼鍙€氳繃 `window.api` 鐨?IPC 鐧藉悕鍗曡闂紝`contextIsolation` 寮€鍚紝娓叉煋杩涚▼涓嶇洿鎺ョ fs銆?
-- **缃戠粶**锛氭洿鏂版鏌ヤ笌涓嬭浇浣跨敤 Electron `net.fetch`锛堥伒寰郴缁熶唬鐞嗕笌璇佷功锛夛紝瀹夎鍖呰惤鍦板悗鏍￠獙 SHA-256锛?
-  鐗堟湰鏁版嵁鍦ㄧ嚎婧愪笉鍙敤鏃堕潤榛樺洖閫€鍐呯疆琛ㄣ€?
-- **鍐欏叆绛栫暐**锛氭瘡娆＄紪杈戠洿鎺ヨ惤鐩橈紙鎵€浠ョ儹娴嬭瘯鑳界珛鍒荤敓鏁堬級锛屽崟涓枃浠剁敤涓存椂鏂囦欢 + rename 鍘熷瓙鍐欙紱
-  闇€瑕佲€滃悗鎮旇嵂鈥濇椂鐢ㄥ揩鐓э紙鍐呭瀵诲潃銆佸彧淇濈暀鏈€鏂般€佽嚜鍔?GC锛夈€?
-- **蹇収涓庡姣?*锛氭渶鏂板揩鐓у熀鍑?+ 涓夋€佸樊寮?+ 鍗曟枃浠?鏁翠綋鍥炴粴锛涘鍑哄墠鍙嚜鍔ㄥ揩鐓с€?
-- **鏃ュ織**锛氫富杩涚▼缁熶竴鍐欏叆鎸夊ぉ婊氬姩鐨勬枃鏈棩蹇楋紝娓叉煋杩涚▼ warn/error 涓庢湭鎹曡幏寮傚父缁?IPC 姹囨€诲埌鍚屼竴澶勩€?
+- **进程边界**：文件读写、ZIP、哈希、导出打包、网络（更新检查/下载、版本数据）都在主进程完成；
+  渲染进程只通过 `window.api` 的 IPC 白名单访问，`contextIsolation` 开启，渲染进程不直接碰 fs。
+- **网络**：更新检查与下载使用 Electron `net.fetch`（遵循系统代理与证书），安装包落地后校验 SHA-256；
+  版本数据在线源不可用时静默回退内置表。
+- **写入策略**：每次编辑直接落盘（所以热测试能立刻生效），单个文件用临时文件 + rename 原子写；
+  需要“后悔药”时用快照（内容寻址、只保留最新、自动 GC）。
+- **快照与对比**：最新快照基准 + 三态差异 + 单文件/整体回滚；导出前可自动快照。
+- **日志**：主进程统一写入按天滚动的文本日志，渲染进程 warn/error 与未捕获异常经 IPC 汇总到同一处。
 
-## 娴嬭瘯
+## 测试
 
 ```bash
 npm test
 ```
 
-閲嶇偣妯″潡锛堥」鐩洰褰?鍘熷瓙鍐欍€佸鍑烘墦鍖呫€佸揩鐓у瓨鍌ㄣ€佸鍏ヤ笌鐑祴璇曘€佽矾寰勬槧灏勶級闄勫崟鍏冩祴璇曘€?
-瀹屾暣楠屾敹璁板綍瑙?[docs/楠屾敹娓呭崟.md](docs/楠屾敹娓呭崟.md)銆?
+重点模块（项目目录/原子写、导出打包、快照存储、导入与热测试、路径映射）附单元测试。
+完整验收记录见 [docs/验收清单.md](docs/验收清单.md)。
 
-## 宸茬煡鍙栬垗
+## 已知取舍
 
-- 椤圭洰鐩存帴鍦ㄥ伐浣滅洰褰曞唴淇敼锛堝疄鏃剁敓鏁堬級锛屽ぇ椤圭洰鐨勫揩鐓ч娆′繚瀛樹細鍗犵敤杈冨纾佺洏锛涘揩鐓у彧淇濈暀鏈€鏂颁竴浠斤紝
-  鏃у唴瀹瑰潡浼氬湪涓嬫鏇存柊蹇収鏃惰嚜鍔ㄥ洖鏀躲€?
-- 鍩哄博鐗堥鐗堝彧鍋氳创鍥?+ 璇█锛屽０闊?瀹炰綋鏄犲皠涓轰簩鏈燂紙D7锛夛紱鍩哄博瀵煎嚭鑷姩涓㈠純 `models/`銆乣blockstates/`锛圖9锛夈€?
-- 棣栫増妯″瀷缂栬緫鍙敮鎸佹柟鍧楁ā鍨嬶紝鐗╁搧妯″瀷鍚庣疆銆?
-- 鐗堟湰鏁版嵁鍦ㄧ嚎婧愪笉鍙敤鏃堕潤榛樹娇鐢ㄥ唴缃〃锛圧2锛夈€?
-- 棣栫増瀹夎鍖呯暐瓒?100MB锛圗lectron 45 鍩虹嚎锛夛紝璇﹁楠屾敹娓呭崟鐨?R6 澶嶇洏銆?
+- 项目直接在工作目录内修改（实时生效），大项目的快照首次保存会占用较多磁盘；快照只保留最新一份，
+  旧内容块会在下次更新快照时自动回收。
+- 基岩版首版只做贴图 + 语言，声音/实体映射为二期（D7）；基岩导出自动丢弃 `models/`、`blockstates/`（D9）。
+- 首版模型编辑只支持方块模型，物品模型后置。
+- 版本数据在线源不可用时静默使用内置表（R2）。
+- 首版安装包略超 100MB（Electron 45 基线），详见验收清单的 R6 复盘。
 
-## 璁稿彲璇?
+## 许可证
 
-GPL-3.0锛岃 [LICENSE](LICENSE)銆?
+GPL-3.0，见 [LICENSE](LICENSE)。
 
-## 浜ゆ祦
+## 交流
 
-QQ 浜ゆ祦缇わ細**1136436393**銆傝蒋浠跺唴銆岃缃?鈫?鍏充簬 鈫?鍔犲叆浜ゆ祦缇ゃ€嶄細鍦ㄦ娴嬪埌 QQ 杩愯鏃剁洿鎺ユ墦寮€鍙戣捣鍔犵兢椤甸潰锛?
-鏈娴嬪埌 QQ 鏃朵細澶嶅埗缇ゅ彿锛屾墦寮€ QQ 鎼滅储娣诲姞鍗冲彲銆?
+QQ 交流群：**1136436393**。软件内「设置 → 关于 → 加入交流群」会在检测到 QQ 运行时直接打开发起加群页面；
+未检测到 QQ 时会复制群号，打开 QQ 搜索添加即可。
