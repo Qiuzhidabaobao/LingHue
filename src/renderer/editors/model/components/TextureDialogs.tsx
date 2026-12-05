@@ -2,7 +2,10 @@
 //
 // The model sidebar's texture area owns these actions (right-click → 导入贴图 /
 // 新建贴图). Both dialogs choose the destination project folder; the import one
-// also defaults its native file picker to the model's textures folder.
+// also defaults its native file picker to the model's textures folder. Once the
+// PNG exists it is bound into the open model (texture slot + selected faces) and
+// the model JSON is saved, so a texture created here never stays a stand-alone
+// project file that no model references.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, baseName, dirName, errorMessage, joinPath } from '../../../api';
@@ -11,6 +14,11 @@ import { useUiStore } from '../../../store/uiStore';
 import { Modal } from '../../../components/ui/Modal';
 import { ContextMenu, type MenuItem } from '../../../components/FileDialogs';
 import { createProjectFile } from '../../../utils/fileOperations';
+import { useModelSession } from '../session';
+import {
+  bindTextureToOpenModel,
+  textureBindingNote,
+} from '../modelTextureActions';
 
 function namespaceFor(activePath: string | null): string {
   return /assets\/([^/]+)\//.exec(activePath ?? '')?.[1] ?? 'minecraft';
@@ -68,6 +76,17 @@ function uniqueTargetPath(
     if (!existing.has(target.toLowerCase())) return target;
   }
   return `${folder}/${clean}-${Date.now()}.png`;
+}
+
+/**
+ * Path that decides the `assets/<namespace>` default folder. The model editor's
+ * session wins over the active workspace file so a model opened from a queue /
+ * other tab still defaults to its own namespace.
+ */
+function useTextureContextPath(activePath: string | null): string | null {
+  const sessionPath = useModelSession((s) => s.path);
+  const hasModel = useModelSession((s) => Boolean(s.model));
+  return hasModel && sessionPath ? sessionPath : activePath;
 }
 
 function FolderPicker({
@@ -162,7 +181,8 @@ function TextureCreateDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const setActivePath = useProjectStore((s) => s.setActivePath);
   const requestPanel = useUiStore((s) => s.requestPanel);
   const notify = useUiStore((s) => s.notify);
-  const [folder, setFolder] = useState(() => defaultTextureFolder(activePath));
+  const contextPath = useTextureContextPath(activePath);
+  const [folder, setFolder] = useState(() => defaultTextureFolder(contextPath));
   const [name, setName] = useState('new_texture');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,9 +212,10 @@ function TextureCreateDialog({ onClose }: { onClose(): void }): React.ReactEleme
       await api.project.createFolder(folder);
       await createProjectFile(target, 'texture');
       await refresh();
+      const binding = await bindTextureToOpenModel(target, notify);
       setActivePath(target);
       requestPanel('texture');
-      notify('success', '贴图已创建', target);
+      notify('success', `贴图已创建${textureBindingNote(binding)}`, target);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -240,8 +261,9 @@ function TextureCreateDialog({ onClose }: { onClose(): void }): React.ReactEleme
         />
       </div>
       <div className="lh-hint">
-        将创建 <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'new_texture'}.png`}</code>，
-        创建后会直接打开贴图绘制界面。
+        {'将创建 '}
+        <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'new_texture'}.png`}</code>
+        {'；创建后会自动加入当前模型的贴图槽位并绑定到选中的面，随后打开贴图绘制界面。'}
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
@@ -255,9 +277,10 @@ function TextureImportDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const setActivePath = useProjectStore((s) => s.setActivePath);
   const requestPanel = useUiStore((s) => s.requestPanel);
   const notify = useUiStore((s) => s.notify);
-  const defaultSource = defaultSourceDir(info, activePath);
+  const contextPath = useTextureContextPath(activePath);
+  const defaultSource = defaultSourceDir(info, contextPath);
   const [source, setSource] = useState<string | null>(null);
-  const [folder, setFolder] = useState(() => defaultTextureFolder(activePath));
+  const [folder, setFolder] = useState(() => defaultTextureFolder(contextPath));
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -309,9 +332,10 @@ function TextureImportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       const target = uniqueTargetPath(info.files, folder, clean);
       await api.project.importFile(source, target);
       await refresh();
+      const binding = await bindTextureToOpenModel(target, notify);
       setActivePath(target);
       requestPanel('texture');
-      notify('success', '贴图已导入', target);
+      notify('success', `贴图已导入${textureBindingNote(binding)}`, target);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -377,8 +401,9 @@ function TextureImportDialog({ onClose }: { onClose(): void }): React.ReactEleme
         />
       </div>
       <div className="lh-hint">
-        将导入为 <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'texture'}.png`}</code>；
-        同名文件会自动追加序号，不会覆盖现有贴图。
+        {'将导入为 '}
+        <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'texture'}.png`}</code>
+        {'；同名文件会自动追加序号，不会覆盖现有贴图。导入后会自动加入当前模型的贴图槽位并绑定到选中的面。'}
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>

@@ -147,14 +147,38 @@
   box-shadow: 0 0 5px rgba(201, 168, 106, 0.8);
 }
 
-.lh-tex-rail-brush {
+.lh-tex-rail-brush-group {
+  gap: 3px;
+  padding: 2px 0;
+}
+
+.lh-tex-rail-group-cap {
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.5px;
+  color: var(--text-faint, #7b8186);
+  user-select: none;
+}
+
+/* Brush preset swatches are round dots; the brush itself stamps a square. */
+.lh-tex-brush-presets {
   display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.lh-tex-brush-presets.column {
   flex-direction: column;
+  gap: 3px;
+}
+
+.lh-tex-brush-preset {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: 32px;
-  height: 34px;
+  gap: 4px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -163,27 +187,112 @@
   cursor: pointer;
 }
 
-.lh-tex-rail-brush:hover {
+.lh-tex-brush-presets.row .lh-tex-brush-preset {
+  width: auto;
+  min-width: 34px;
+  padding: 0 6px;
+}
+
+.lh-tex-brush-preset:hover {
   background: rgba(255, 255, 255, 0.06);
   color: #ffffff;
 }
 
-.lh-tex-rail-brush.active {
+.lh-tex-brush-preset.active {
   background: rgba(123, 143, 140, 0.2);
   border-color: rgba(123, 143, 140, 0.45);
   color: #ffffff;
 }
 
-.lh-tex-rail-brush-dot {
+.lh-tex-brush-square {
   display: block;
+  flex: 0 0 auto;
   border-radius: 50%;
   background: currentColor;
 }
 
-.lh-tex-rail-brush-label {
-  font-size: 9px;
+.lh-tex-brush-preset-label {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.lh-tex-rail-brush-custom {
+  height: 28px;
+  border: 1px dashed transparent;
+}
+
+.lh-tex-rail-brush-custom:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.lh-tex-rail-brush-custom.open {
+  border-color: rgba(123, 143, 140, 0.55);
+}
+
+.lh-tex-rail-brush-custom-label {
+  font-size: 9.5px;
   line-height: 1;
   letter-spacing: 0.2px;
+}
+
+/* Slider + typed value shared by the rail popover and property panel. */
+.lh-tex-brush-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-tex-brush-fields input[type='range'],
+.lh-tex-compare-scale input[type='range'],
+.lh-tex-compare-inline input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 14px;
+}
+
+.lh-tex-brush-number {
+  width: 52px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+}
+
+.lh-tex-brush-unit {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.lh-tex-brush-popover {
+  position: fixed;
+  z-index: 150;
+  width: 252px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--border-strong, #3d494f);
+  border-radius: 8px;
+  background: var(--bg-2, #08161f);
+  box-shadow: var(--shadow, 0 12px 32px rgba(0, 0, 0, 0.45));
+}
+
+.lh-tex-brush-popover-title {
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--text-dim, #bdc0c3);
+}
+
+.lh-tex-brush-popover-hint {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border, #243239);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-faint, #7b8186);
 }
 
 /* ---------- animation prompt (still texture opened as 动画) ---------- */
@@ -258,6 +367,28 @@
   touch-action: none;
 }
 
+/* Drag & drop: highlight the stage while a texture / PNG file hovers it. */
+.lh-tex-stage.lh-tex-stage-drop {
+  box-shadow: inset 0 0 0 2px rgba(123, 143, 140, 0.55);
+}
+
+.lh-tex-stage.lh-tex-stage-drop::after {
+  content: '松开以粘贴贴图';
+  position: absolute;
+  inset: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--lh-sage, #7b8f8c);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lh-app-bg, #07131d) 68%, transparent);
+  color: var(--text, #e5e9e8);
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+}
+
 .lh-tex-stage-badge {
   position: absolute;
   left: 12px;
@@ -277,41 +408,6 @@
   bottom: auto;
   border-color: var(--lh-sage, #7b8f8c);
   color: var(--lh-sage, #7b8f8c);
-}
-
-.lh-tex-magnifier {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 136px;
-  padding: 6px;
-  background: rgba(8, 22, 31, 0.95);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  pointer-events: none;
-  z-index: 3;
-}
-
-.lh-tex-magnifier.hidden {
-  display: none;
-}
-
-.lh-tex-magnifier canvas {
-  width: 122px;
-  height: 122px;
-  image-rendering: pixelated;
-  border-radius: 4px;
-  background: var(--lh-app-bg, #07131d);
-}
-
-.lh-tex-magnifier span {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  text-align: center;
 }
 
 /* ---------- frame strip ---------- */
@@ -782,4 +878,98 @@
   font-size: 10px;
   color: var(--text-faint);
   text-align: center;
+}
+
+/* ---------- vanilla comparison controls ---------- */
+
+.lh-tex-compare-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lh-tex-compare-toggle input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.lh-tex-compare-toggle:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lh-tex-compare-state {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.lh-tex-compare-state.on {
+  color: var(--accent);
+}
+
+.lh-tex-compare-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lh-tex-compare-field > span {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-tex-compare-scale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lh-tex-compare-scale .lh-ws-range {
+  flex: 1 1 80px;
+  min-width: 56px;
+}
+
+.lh-tex-compare-percent {
+  width: 54px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+}
+
+.lh-tex-compare-percent-unit {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.lh-tex-compare-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-tex-compare-inline .lh-mono {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lh-tex-panel .lh-seg > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lh-tex-panel input:disabled,
+.lh-tex-panel button:disabled {
+  cursor: default;
 }

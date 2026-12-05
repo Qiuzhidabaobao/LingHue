@@ -3,7 +3,8 @@
 // Parts:
 //  - `FaceMultiSelect` – six-face selector with Ctrl/Shift multi-select.
 //  - `FaceTexturePicker` – texture preview with a draggable marquee; dragging a
-//    box writes the UV rect to every selected face (pixel-accurate).
+//    box writes the UV rect to every selected face (pixel-accurate), dragging
+//    inside an existing box moves it, and its corners resize it.
 //  - `FaceTextureActions` – mirror / delete / auto UV / clear UV / rotate UV.
 //
 // Numeric texture / tint / cull fields and the delete checkbox live in the
@@ -24,6 +25,7 @@ import {
   clampUv,
   normalizeUv,
   textureFrameSize,
+  translateUv,
   type TextureFrameSize,
 } from '@shared/model/faceUv';
 import {
@@ -125,14 +127,53 @@ interface CornerPoint {
   y: number;
 }
 
-interface DragState {
-  /** The opposite corner stays fixed while dragging. */
-  anchor: [number, number];
+interface DragBase {
   pointerId: number;
 }
 
+/** Dragging on empty texture space draws a brand-new marquee. */
+interface CreateDrag extends DragBase {
+  mode: 'create';
+  /** The start point stays fixed while the new box is dragged out. */
+  anchor: [number, number];
+}
+
+/** Dragging a corner resizes the box; the opposite corner stays fixed. */
+interface CornerDrag extends DragBase {
+  mode: 'corner';
+  anchor: [number, number];
+  corner: Corner;
+}
+
+/** Dragging inside the box translates it without changing its size. */
+interface MoveDrag extends DragBase {
+  mode: 'move';
+  /** Pixel-snapped UV point where the drag started. */
+  start: [number, number];
+  /** Primary face UV at drag start; the translation is applied on top of it. */
+  startUv: Vec4;
+}
+
+type DragState = CreateDrag | CornerDrag | MoveDrag;
+
+const CORNER_CURSORS: Record<Corner, string> = {
+  nw: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  se: 'nwse-resize',
+};
+
+/**
+ * Below this box size (UV units) corner hit zones would swallow the whole
+ * selection, so the body is allowed to move it instead.
+ */
+const MIN_CORNER_BOX = 3;
+
 function cornerAt(uv: Vec4, point: [number, number]): CornerPoint | null {
   const rect = normalizeUv(uv);
+  // Tiny selections stay draggable as a whole; corner resize needs room for a
+  // body region, otherwise the box could never be moved.
+  if (rect.width < MIN_CORNER_BOX || rect.height < MIN_CORNER_BOX) return null;
   const corners: CornerPoint[] = [
     { corner: 'nw', x: rect.x, y: rect.y },
     { corner: 'ne', x: rect.x + rect.width, y: rect.y },
@@ -153,6 +194,17 @@ function cornerAt(uv: Vec4, point: [number, number]): CornerPoint | null {
   return bestDistance <= threshold ? best : null;
 }
 
+/** True when a UV point lies inside the (normalised) selected rect. */
+function rectContains(uv: Vec4, point: [number, number]): boolean {
+  const rect = normalizeUv(uv);
+  return (
+    point[0] >= rect.x &&
+    point[0] <= rect.x + rect.width &&
+    point[1] >= rect.y &&
+    point[1] <= rect.y + rect.height
+  );
+}
+
 function oppositeCorner(uv: Vec4, corner: Corner): [number, number] {
   const rect = normalizeUv(uv);
   switch (corner) {
@@ -169,8 +221,9 @@ function oppositeCorner(uv: Vec4, corner: Corner): [number, number] {
 }
 
 /**
- * Big texture preview with a marquee box. Dragging draws the region that will be
- * mapped onto the selected face(s); corners resize an existing box.
+ * Big texture preview with a marquee box. Dragging on empty space draws the
+ * region mapped onto the selected face(s); dragging inside an existing box
+ * translates it (`move`) and its corners resize it.
  */
 export function FaceTexturePicker(): React.ReactElement {
   const model = useModelSession((s) => s.model);
@@ -192,19 +245,30 @@ export function FaceTexturePicker(): React.ReactElement {
 
   const [natural, setNatural] = useState<{ url: string; width: number; height: number } | null>(null);
   const [draft, setDraft] = useState<Vec4 | null>(null);
+  const [cursor, setCursorState] = useState('crosshair');
   const draftRef = useRef<Vec4 | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const cursorRef = useRef('crosshair');
+
+  /** Hover changes should not re-render the picker unless the cursor changes. */
+  const setCursor = (next: string): void => {
+    if (cursorRef.current === next) return;
+    cursorRef.current = next;
+    setCursorState(next);
+  };
 
   useEffect(() => {
     // A new blob URL gets a fresh selection; its dimensions arrive via onLoad.
     setDraft(null);
     draftRef.current = null;
+    setCursor('crosshair');
   }, [url]);
 
   useEffect(() => {
     // Switching faces keeps the decoded image, but drops the in-progress box.
     setDraft(null);
     draftRef.current = null;
+    setCursor('crosshair');
   }, [selectedFace, selectedElement]);
 
   const naturalSize = natural && natural.url === url ? natural : null;
@@ -233,6 +297,23 @@ export function FaceTexturePicker(): React.ReactElement {
     return [clampUv(u), clampUv(v)];
   };
 
+  /** Hover feedback: corners resize, the box body moves, everything else draws. */
+  const updateHoverCursor = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const point = pointFromEvent(event);
+    if (point && displayUv) {
+      const corner = cornerAt(displayUv, point);
+      if (corner) {
+        setCursor(CORNER_CURSORS[corner.corner]);
+        return;
+      }
+      if (rectContains(displayUv, point)) {
+        setCursor('move');
+        return;
+      }
+    }
+    setCursor('crosshair');
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0 || !frame || !primary) return;
     const point = pointFromEvent(event);
@@ -240,23 +321,53 @@ export function FaceTexturePicker(): React.ReactElement {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const current = displayUv;
+
+    // 1) Corners resize an existing box (they win over moving).
     const corner = current ? cornerAt(current, point) : null;
     if (current && corner) {
       dragRef.current = {
+        mode: 'corner',
         anchor: oppositeCorner(current, corner.corner),
+        corner: corner.corner,
         pointerId: event.pointerId,
       };
-    } else {
-      dragRef.current = { anchor: point, pointerId: event.pointerId };
-      updateDraft([point[0], point[1], point[0], point[1]]);
+      setCursor(CORNER_CURSORS[corner.corner]);
+      return;
     }
+
+    // 2) Inside an existing box → translate it, keeping width/height.
+    if (current && rectContains(current, point)) {
+      dragRef.current = {
+        mode: 'move',
+        start: point,
+        startUv: current,
+        pointerId: event.pointerId,
+      };
+      setCursor('move');
+      return;
+    }
+
+    // 3) Empty space → draw a brand-new selection from the pressed point.
+    dragRef.current = { mode: 'create', anchor: point, pointerId: event.pointerId };
+    setCursor('crosshair');
+    updateDraft([point[0], point[1], point[0], point[1]]);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag || drag.pointerId !== event.pointerId) {
+      updateHoverCursor(event);
+      return;
+    }
     const point = pointFromEvent(event);
     if (!point) return;
+    if (drag.mode === 'move') {
+      // `pointFromEvent` is pixel-snapped, so the delta is pixel-aligned too.
+      // `translateUv` clamps the box to 0–16 while preserving its size.
+      updateDraft(translateUv(drag.startUv, point[0] - drag.start[0], point[1] - drag.start[1]));
+      setCursor('move');
+      return;
+    }
     const [ax, ay] = drag.anchor;
     updateDraft([
       Math.min(ax, point[0]),
@@ -264,6 +375,7 @@ export function FaceTexturePicker(): React.ReactElement {
       Math.max(ax, point[0]),
       Math.max(ay, point[1]),
     ]);
+    if (drag.mode === 'corner') setCursor(CORNER_CURSORS[drag.corner]);
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>, commit: boolean): void => {
@@ -275,11 +387,35 @@ export function FaceTexturePicker(): React.ReactElement {
     }
     const uv = draftRef.current;
     updateDraft(null);
+    setCursor('crosshair');
     if (!commit || !uv) return;
+    const faces = useModelSession.getState().selectedFaces;
+
+    if (drag.mode === 'move') {
+      // The same snapped delta is applied to each face's own UV, so per-face
+      // mapping differences survive the move (no shared absolute UV).
+      const offsetX = uv[0] - drag.startUv[0];
+      const offsetY = uv[1] - drag.startUv[1];
+      if (offsetX === 0 && offsetY === 0) return;
+      mutateModel(
+        (draftModel) => {
+          const target = draftModel.elements?.[selectedElement];
+          if (!target) return;
+          for (const name of faces) {
+            const face = target.faces[name];
+            if (!face) continue;
+            const base = face.uv ?? defaultFaceUv(name, target.from, target.to);
+            face.uv = translateUv(base, offsetX, offsetY);
+          }
+        },
+        `sidebar-face-move-${selectedElement}-${selectedFace}-${Date.now()}`,
+      );
+      return;
+    }
+
     const rect = normalizeUv(uv);
     // A plain click should not shrink the selection to a zero-sized box.
     if (rect.width < 0.25 || rect.height < 0.25) return;
-    const faces = useModelSession.getState().selectedFaces;
     mutateModel(
       (draftModel) => {
         const target = draftModel.elements?.[selectedElement];
@@ -335,13 +471,25 @@ export function FaceTexturePicker(): React.ReactElement {
       <div className={`lh-mws-pick-stage${url ? ' is-ready' : ''}`}>
         <div
           className="lh-mws-pick-frame"
-          style={frameStyle}
+          style={{ ...frameStyle, cursor }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={(event) => endDrag(event, true)}
           onPointerCancel={(event) => endDrag(event, false)}
+          onPointerLeave={() => {
+            if (!dragRef.current) setCursor('crosshair');
+          }}
+          onDoubleClick={() => {
+            // Round 2 M1: double-click enters the texture painter for this face.
+            if (resolved) openTextureInEditor(resolved);
+          }}
           role="img"
-          aria-label="贴图选区：拖拽框选要映射到当前面的区域"
+          aria-label="贴图选区：拖拽空白处框选要映射到当前面的区域，拖动框内可平移选区，拖动四角可缩放，双击进入贴图绘制"
+          title={
+            resolved
+              ? `${resolved} · 拖动框内可平移选区 · 拖动四角可缩放 · 双击进入贴图绘制`
+              : '拖动框内可平移选区 · 拖动四角可缩放'
+          }
         >
           {url ? (
             <img

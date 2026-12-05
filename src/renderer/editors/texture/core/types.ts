@@ -27,7 +27,8 @@ export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'add';
 
 export type SymmetryMode = 'off' | 'horizontal' | 'vertical' | 'quad';
 
-export type BrushSize = 1 | 2 | 4;
+/** Square brush edge length in pixels (1..64, integer). */
+export type BrushSize = number;
 
 export type PaintMode = 'paint' | 'erase';
 

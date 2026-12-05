@@ -15,6 +15,14 @@ import type {
   ValidationIssue,
   VersionData,
 } from '@shared/types';
+import { parseJsonText } from '@shared/jsonText';
+import {
+  BEDROCK_VANILLA_ITEM_KEYS,
+  BEDROCK_VANILLA_TERRAIN_KEYS,
+  BEDROCK_VANILLA_TEXTURE_PATHS,
+} from '@shared/data/bedrockVanillaKeys';
+import type { BedrockVanillaIndex, BedrockVanillaIndexDiff } from '@shared/bedrock/vanillaIndex';
+import { resolveVanillaTexture } from '@shared/bedrock/vanillaIndex';
 import { isLegacyJavaVersion, mapExportPath, type PathMapContext } from '@shared/export/pathMap';
 import {
   buildChangeReport,
@@ -34,7 +42,7 @@ import {
   legacyTextureRef,
 } from '@shared/export/legacyNames';
 import { packSupportedRange, parsePackMeta } from '@shared/packmeta';
-import { parseAnimationMeta, toFlipbookEntry } from '@shared/animation';
+import { parseAnimationMeta, toFlipbookEntry, type ParsedAnimation } from '@shared/animation';
 import {
   blockstateNameFromPath,
   modelNameFromPath,
@@ -58,6 +66,24 @@ export interface ExportProgress {
   done: number;
   total: number;
   message: string;
+}
+
+/**
+ * 基岩版导出的“动态原版索引”上下文。索引由主进程的
+ * `bedrockVanillaService` 在导出前获取/刷新；缺省时导出退回内置命名表，
+ * 行为与旧版本完全一致（测试与离线场景）。
+ */
+export interface BedrockVanillaExportContext {
+  index: BedrockVanillaIndex | null;
+  source?: string;
+  updated?: boolean;
+  previousVersion?: string | null;
+  diff?: BedrockVanillaIndexDiff | null;
+  error?: string;
+}
+
+export interface ExportContext {
+  bedrockVanilla?: BedrockVanillaExportContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,9 +120,125 @@ interface PlanOptions {
   /** Load file contents (true for a real export, false for validation only). */
   includeData: boolean;
   onProgress?: (progress: ExportProgress) => void;
+  /** 基岩版动态原版索引（可选，缺省退回内置命名表）。 */
+  exportContext?: ExportContext;
 }
 
 type AddIssue = (issue: ValidationIssue) => void;
+
+/**
+ * 一张 Java 贴图在基岩包里的最终落点。
+ *
+ * `matched` 表示该路径/短名出现在 Mojang 原版索引里：此时 PNG 只需覆盖原版
+ * 路径，**不能**再往 `terrain_texture.json` 写同名键——原版同一个键可能用
+ * 数组承载多个变体贴图（例如 `stone` 同时覆盖花岗岩/闪长岩/安山岩），
+ * 单路径覆盖会把这些变体一起抹掉。
+ */
+interface BedrockTextureResolution {
+  outputPath: string;
+  /** 经过动态索引修正前的映射路径（用于报告“路径已修正”）。 */
+  originalOutputPath: string;
+  /** 不带 `.png` 的基岩包内路径。 */
+  texturePath: string;
+  /** 原版索引中引用该路径的图集键，可能为空。 */
+  keys: string[];
+  matched: boolean;
+}
+
+const BEDROCK_TEXTURE_PNG = /^textures\/(blocks|items)\/(.+)\.png$/i;
+
+/**
+ * 离线兜底：用官方索引生成的原版键/路径集合判断某个短名是否原版资源。
+ * 只对“确实是原版”的短名跳过图集键；自定义方块/物品（如 `demo_block`）仍然
+ * 会生成键，保证离线也能给行为包引用。
+ */
+function isKnownVanillaTexture(
+  category: 'blocks' | 'items',
+  key: string,
+  texturePath: string,
+): boolean {
+  if (BEDROCK_VANILLA_TEXTURE_PATHS.has(texturePath)) return true;
+  return category === 'blocks'
+    ? BEDROCK_VANILLA_TERRAIN_KEYS.has(key)
+    : BEDROCK_VANILLA_ITEM_KEYS.has(key);
+}
+
+/**
+ * 一个贴图路径可能被多个图集键引用（例如 stone_granite 同时属于 `stone` 的
+ * 变体数组和 `granite`）。翻页动画的 `atlas_tile` 应优先选“第一个路径就是
+ * 该贴图”的键，否则会去动画化同键的另一个变体。
+ */
+function pickAtlasKeyForTexture(
+  index: BedrockVanillaIndex | null,
+  texturePath: string,
+  keys: string[],
+  fallback: string,
+): string {
+  if (index) {
+    const direct = keys.find((key) => index.terrainKeys[key]?.[0] === texturePath);
+    if (direct) return direct;
+  }
+  return keys[0] ?? fallback;
+}
+
+/** 从 Java 源路径提取 `textures/block|item` 后面的相对名（含子目录）。 */
+function javaTextureNames(sourcePath: string): string[] {
+  const match = /^assets\/[^/]+\/textures\/(?:block|blocks|item|items)\/(.+)\.png$/i.exec(
+    sourcePath.replace(/\\/g, '/'),
+  );
+  if (!match?.[1]) return [];
+  // 只返回完整相对路径（含子目录）；不要把 basename 当作独立候选，
+  // 否则 `furniture/stone.png` 会再次被 `stone` 命中。
+  return [match[1]];
+}
+
+/**
+ * 用原版索引把 `mapExportPath` 的结果修正到 Mojang 真实使用的路径/键。
+ *
+ * 例：Java `granite.png` 在基岩版里是 `textures/blocks/stone_granite`，
+ * 而 `granite` 只是图集键——内置改名表不知道这层关系，索引可以。
+ */
+function resolveBedrockTexture(
+  sourcePath: string,
+  mappedPath: string,
+  index: BedrockVanillaIndex | null,
+): BedrockTextureResolution {
+  const originalOutputPath = mappedPath.replace(/\\/g, '/');
+  const fallback: BedrockTextureResolution = {
+    outputPath: originalOutputPath,
+    originalOutputPath,
+    texturePath: originalOutputPath.replace(/\.png$/i, ''),
+    keys: [],
+    matched: false,
+  };
+  const parsed = BEDROCK_TEXTURE_PNG.exec(originalOutputPath);
+  if (!index || !parsed) return fallback;
+
+  const category = parsed[1]!.toLowerCase() === 'blocks' ? 'blocks' : 'items';
+  const relative = parsed[2]!;
+  const prefix = `textures/${category}`;
+  // 带子目录的贴图只按完整路径查找。否则 `furniture/stone.png` 会被
+  // `textures/blocks/stone` 命中，静默改写原版石头贴图（甚至与真正的
+  // stone.png 撞成重复路径）。
+  const candidates: string[] = [`${prefix}/${relative}`];
+  if (!relative.includes('/')) {
+    candidates.push(relative);
+  }
+  for (const javaName of javaTextureNames(sourcePath)) {
+    candidates.push(`${prefix}/${javaName}`);
+    if (!javaName.includes('/')) candidates.push(javaName);
+  }
+  const uniqueCandidates = [...new Set(candidates.filter(Boolean))];
+  const match = resolveVanillaTexture(index, category, uniqueCandidates);
+  if (!match) return fallback;
+  return {
+    outputPath: `${match.path}.png`,
+    originalOutputPath,
+    texturePath: match.path,
+    keys: match.keys,
+    matched: true,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -245,10 +387,12 @@ function createIssueCollector(): { issues: ValidationIssue[]; addIssue: AddIssue
 }
 
 function isSkippedBedrockResource(candidate: string): boolean {
-  const lower = candidate.toLowerCase();
+  const lower = candidate.toLowerCase().replace(/\\/g, '/');
   if (/\.(ogg|wav|mp3|fsb)$/.test(lower)) return true;
   if (/(^|\/)sounds(\/|\.json$)/.test(lower)) return true;
-  if (/(^|\/)entity(\/|$)/.test(lower)) return true;
+  // Java 实体贴图在 `assets/<ns>/textures/entity/`；不要误伤
+  // `textures/block/entity/...` 这类自定义子目录。
+  if (/^assets\/[^/]+\/textures\/entity\//.test(lower)) return true;
   return false;
 }
 
@@ -256,7 +400,12 @@ function isGeneratedSource(candidate: string, edition: Edition): boolean {
   if (candidate === 'pack.mcmeta') return true;
   if (edition !== 'bedrock') return false;
   if (candidate === 'manifest.json') return true;
-  return /^(assets\/minecraft\/)?textures\/(terrain_texture|flipbook_textures)\.json$/.test(candidate);
+  // The texture registries are generated from the packed textures (and merged
+  // with the hand-written file when the project has one), so the source copy
+  // must never be stored in the archive a second time.
+  return /^(assets\/minecraft\/)?textures\/(terrain_texture|item_texture|flipbook_textures|textures_list)\.json$/.test(
+    candidate,
+  );
 }
 
 function isIconPath(candidate: string, edition: Edition): boolean {
@@ -264,24 +413,18 @@ function isIconPath(candidate: string, edition: Edition): boolean {
   return edition === 'bedrock' && candidate === 'pack_icon.png';
 }
 
-async function readJsonObject(
+/**
+ * Reads and parses one project file. `null` means "unreadable / invalid JSON"
+ * (already reported); a JSON `null` is indistinguishable but harmless.
+ */
+async function readJsonFile(
   store: ProjectStore,
   relativePath: string,
   addIssue: AddIssue,
   code: string,
-): Promise<Record<string, unknown> | null> {
+): Promise<unknown | null> {
   try {
-    const parsed: unknown = JSON.parse(strFromU8(await store.readFile(relativePath)));
-    if (!isRecord(parsed)) {
-      addIssue({
-        severity: 'warning',
-        code,
-        path: relativePath,
-        message: `${relativePath} 顶层不是 JSON 对象，已忽略`,
-      });
-      return null;
-    }
-    return parsed;
+    return parseJsonText(strFromU8(await store.readFile(relativePath)));
   } catch (error) {
     addIssue({
       severity: 'warning',
@@ -291,6 +434,26 @@ async function readJsonObject(
     });
     return null;
   }
+}
+
+async function readJsonObject(
+  store: ProjectStore,
+  relativePath: string,
+  addIssue: AddIssue,
+  code: string,
+): Promise<Record<string, unknown> | null> {
+  const parsed = await readJsonFile(store, relativePath, addIssue, code);
+  if (parsed === null) return null;
+  if (!isRecord(parsed)) {
+    addIssue({
+      severity: 'warning',
+      code,
+      path: relativePath,
+      message: `${relativePath} 顶层不是 JSON 对象，已忽略`,
+    });
+    return null;
+  }
+  return parsed;
 }
 
 // ---------------------------------------------------------------------------
@@ -769,109 +932,597 @@ function buildBedrockManifest(store: ProjectStore, versions: VersionData, target
   return { path: 'manifest.json', data: jsonToBytes(manifest) };
 }
 
-async function buildBedrockTerrain(
+const BEDROCK_TERRAIN_ATLAS_PATH = 'textures/terrain_texture.json';
+const BEDROCK_ITEM_ATLAS_PATH = 'textures/item_texture.json';
+const BEDROCK_FLIPBOOK_PATH = 'textures/flipbook_textures.json';
+const BEDROCK_TEXTURES_LIST_PATH = 'textures/textures_list.json';
+
+/**
+ * Atlas keys are short names, not file paths. The schema pattern is
+ * `^[a-z0-9_:.\-]*$`, so `/` is invalid (which used to make the whole terrain
+ * atlas unusable) and the key is derived from the file stem only.
+ */
+function sanitizeBedrockShortName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
+}
+
+interface BedrockAtlasTexturePath {
+  namespace: string;
+  category: 'blocks' | 'items';
+  /** Short name used as the `texture_data` key. */
+  key: string;
+}
+
+/**
+ * Parses a mapped Bedrock texture path
+ * (`textures/[<namespace>/](blocks|items)/<name>.png`).
+ *
+ * `minecraft` textures use their file stem (`grass_top`), custom namespaces keep
+ * a `namespace:stem` key (`mymod:x`) so they cannot shadow a vanilla short name.
+ */
+function parseBedrockAtlasTexturePath(packPath: string): BedrockAtlasTexturePath | null {
+  const match = /^textures\/(?:([^/]+)\/)?(blocks|items)\/(.+)\.png$/i.exec(packPath.replace(/\\/g, '/'));
+  if (!match) return null;
+  const namespace = sanitizeBedrockShortName(match[1] ?? 'minecraft') || 'minecraft';
+  const category = match[2]!.toLowerCase() as 'blocks' | 'items';
+  const fileName = match[3]!.split('/').pop() ?? '';
+  const base = sanitizeBedrockShortName(fileName) || 'texture';
+  return { namespace, category, key: namespace === 'minecraft' ? base : `${namespace}:${base}` };
+}
+
+/**
+ * Picks the atlas key for a generated texture.
+ *
+ * A generated texture intentionally overrides a same-named hand-written entry
+ * (re-exporting must be able to update its path). When two *different* packed
+ * textures flatten to the same short name, the later one gets `_2`, `_3`, … so
+ * it neither overwrites the first one nor an unrelated hand-written entry.
+ */
+function claimBedrockAtlasKey(base: string, claimed: Set<string>, existing: Set<string>): string {
+  if (!claimed.has(base)) return base;
+  for (let index = 2; index < 10000; index++) {
+    const candidate = `${base}_${index}`;
+    if (!claimed.has(candidate) && !existing.has(candidate)) return candidate;
+  }
+  return base;
+}
+
+interface BedrockAtlasSpec {
+  category: 'blocks' | 'items';
+  outputPath: string;
+  textureName: string;
+  /** Fields used only when the project has no hand-written atlas yet. */
+  defaults: Record<string, unknown>;
+  issueCode: string;
+}
+
+interface BedrockAtlasPlan {
+  entry: GeneratedEntry | null;
+  /** Pack texture path without `.png` → atlas short name. */
+  keys: Map<string, string>;
+}
+
+/**
+ * `textures/textures_list.json` 是 Mojang 官方推荐的贴图清单（纯字符串数组，
+ * 不带 `.png`）。原版包用它加速图集预载；缺少时内容日志会警告，贴图很多时
+ * 还可能错配。这里按“本次实际打包的贴图”生成，增量导出也不会指向缺失文件。
+ */
+function buildBedrockTexturesList(
+  selected: PlannedFile[],
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  context: PathMapContext,
+): GeneratedEntry | null {
+  const paths = new Set<string>();
+  for (const entry of selected) {
+    if (!/\.png$/i.test(entry.file.path)) continue;
+    const resolution = resolutions.get(entry.file.path);
+    let texturePath = resolution?.texturePath ?? null;
+    if (!texturePath) {
+      const mapped = mapExportPath(entry.file.path, context);
+      if (mapped.dropped || !/^textures\//i.test(mapped.path)) continue;
+      texturePath = mapped.path.replace(/\.png$/i, '');
+    }
+    if (!/^textures\//i.test(texturePath) || texturePath.includes('..')) continue;
+    paths.add(texturePath);
+  }
+  if (paths.size === 0) return null;
+  return { path: BEDROCK_TEXTURES_LIST_PATH, data: jsonToBytes([...paths].sort()) };
+}
+
+/**
+ * Builds one Bedrock texture registry (`terrain_texture.json` or
+ * `item_texture.json`).
+ *
+ * Only files actually packed by this export are registered, so an incremental
+ * archive never points at a PNG it does not contain. A hand-written atlas at
+ * `assets/minecraft/textures/<name>.json` or `textures/<name>.json` is merged:
+ * every other `texture_data` entry and every other field is preserved.
+ */
+async function buildBedrockAtlas(
   store: ProjectStore,
-  files: FileEntry[],
+  selectedFiles: FileEntry[],
   fileSet: Set<string>,
   context: PathMapContext,
   addIssue: AddIssue,
-): Promise<GeneratedEntry> {
-  const existingPath = ['assets/minecraft/textures/terrain_texture.json', 'textures/terrain_texture.json'].find(
-    (candidate) => fileSet.has(candidate),
+  spec: BedrockAtlasSpec,
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  vanillaIndex: BedrockVanillaIndex | null,
+  strictVanillaKeys: boolean,
+): Promise<BedrockAtlasPlan> {
+  const existingPath = [`assets/minecraft/${spec.outputPath}`, spec.outputPath].find((candidate) =>
+    fileSet.has(candidate),
   );
-  const existing = existingPath ? await readJsonObject(store, existingPath, addIssue, 'terrain.parse-error') : null;
+  const existing = existingPath ? await readJsonObject(store, existingPath, addIssue, spec.issueCode) : null;
 
   const textureData: Record<string, unknown> = {};
-  if (existing && isRecord(existing.texture_data)) Object.assign(textureData, existing.texture_data);
+  if (existing && isRecord(existing.texture_data)) {
+    // Migrate legacy/invalid hand-written keys (`blocks/foo` from older LingHue
+    // exports, uppercase names, …) to schema-legal short names instead of
+    // preserving a key that makes the whole atlas unusable.
+    const usedExisting = new Set<string>();
+    for (const [rawKey, value] of Object.entries(existing.texture_data)) {
+      let key = rawKey;
+      if (!/^[a-z0-9_:.\-]+$/.test(key)) {
+        const base = sanitizeBedrockShortName(key.split('/').pop() ?? '') || 'texture';
+        key = base;
+        let suffix = 2;
+        while (usedExisting.has(key)) key = `${base}_${suffix++}`;
+        addIssue({
+          severity: 'warning',
+          code: 'atlas.key-migrated',
+          path: existingPath ?? spec.outputPath,
+          message: `图集键「${rawKey}」不符合基岩版短名规范，已迁移为「${key}」`,
+        });
+      }
+      usedExisting.add(key);
+      textureData[key] = value;
+    }
+  }
+  const existingKeys = new Set(Object.keys(textureData));
 
-  for (const file of files) {
+  const claimed = new Set<string>();
+  const keys = new Map<string, string>();
+  let generatedEntries = 0;
+  let skippedWithoutIndex = 0;
+  const hasCategoryIndex =
+    Boolean(vanillaIndex) &&
+    (spec.category === 'blocks' ? vanillaIndex!.stats.terrainKeys > 0 : vanillaIndex!.stats.itemKeys > 0);
+  const offlineMode = strictVanillaKeys && !hasCategoryIndex;
+  for (const file of selectedFiles) {
     if (!/\.png$/i.test(file.path)) continue;
     if (isSkippedBedrockResource(file.path)) continue;
+    const resolution = resolutions.get(file.path);
     const mapped = mapExportPath(file.path, context);
-    if (mapped.dropped || !mapped.path.startsWith('textures/')) continue;
-    const logicalPath = mapped.path.replace(/\.png$/i, '');
-    const key = logicalPath.slice('textures/'.length);
-    if (!key) continue;
-    // Project-generated entries override same-named existing entries while all
-    // other hand-written entries are preserved (D6). Bedrock accepts both a
-    // plain texture string and an object with a `path` (plus optional tint /
-    // variation fields); the object form keeps room for future tint support.
-    textureData[key] = { textures: { path: logicalPath } };
+    if (mapped.dropped) continue;
+    const mappedPath = resolution?.outputPath ?? mapped.path;
+    if (!/\.png$/i.test(mappedPath)) continue;
+    const parsed = parseBedrockAtlasTexturePath(mappedPath);
+    if (!parsed || parsed.category !== spec.category) continue;
+    const texturePath = resolution?.texturePath ?? mappedPath.replace(/\.png$/i, '');
+    // Several Java names can map onto one Bedrock name (`grass_block_top` and
+    // `grass_top`): the duplicate output path is already reported by the plan,
+    // and one registry entry is enough.
+    if (keys.has(texturePath)) continue;
+    if (resolution?.matched && vanillaIndex) {
+      // 原版已有这个路径/键，PNG 按路径覆盖即可。绝不能再写同名键：原版同一
+      // 键可能是多路径数组（stone 覆盖花岗岩/闪长岩/安山岩等变体）。
+      keys.set(
+        texturePath,
+        pickAtlasKeyForTexture(vanillaIndex, texturePath, resolution.keys, parsed.key),
+      );
+      continue;
+    }
+    if (
+      offlineMode &&
+      parsed.namespace === 'minecraft' &&
+      isKnownVanillaTexture(spec.category, parsed.key, texturePath)
+    ) {
+      // 没有原版索引就无法判断该短名是否是多路径变体键；已知原版资源只覆盖
+      // PNG，不为它写键。自定义新贴图（不在兜底集合里）仍会生成键。
+      skippedWithoutIndex += 1;
+      continue;
+    }
+    const key = claimBedrockAtlasKey(parsed.key, claimed, existingKeys);
+    claimed.add(key);
+    keys.set(texturePath, key);
+    // Bedrock accepts a string, an object or an array for `textures`; the
+    // object form leaves room for a future tint / variation UI.
+    textureData[key] = { textures: { path: texturePath } };
+    generatedEntries += 1;
   }
 
+  if (skippedWithoutIndex > 0) {
+    addIssue({
+      severity: 'warning',
+      code: 'bedrock.atlas-offline',
+      message: `未获取到完整的基岩版原版索引，已跳过 ${skippedWithoutIndex} 个已知原版贴图的图集键生成（仅按路径覆盖 PNG），避免覆盖原版多路径变体；联网后重新导出可恢复`,
+    });
+  }
+
+  // No generated entry and no project file: do not ship an empty atlas.
+  if (generatedEntries === 0 && !existing) {
+    return { entry: null, keys };
+  }
   const document: Record<string, unknown> = existing
     ? { ...existing, texture_data: textureData }
     : {
         resource_pack_name: store.config.name,
-        texture_name: 'atlas.terrain',
-        padding: 8,
-        num_mip_levels: 4,
+        texture_name: spec.textureName,
+        ...spec.defaults,
         texture_data: textureData,
       };
-  return { path: 'textures/terrain_texture.json', data: jsonToBytes(document) };
+  return { entry: { path: spec.outputPath, data: jsonToBytes(document) }, keys };
 }
 
-async function buildBedrockFlipbook(
+/** Terrain atlas: block textures only (`textures/blocks/**`). */
+async function buildBedrockTerrain(
   store: ProjectStore,
-  files: FileEntry[],
+  selectedFiles: FileEntry[],
   fileSet: Set<string>,
   context: PathMapContext,
   addIssue: AddIssue,
-): Promise<GeneratedEntry | null> {
-  const existingPath = ['assets/minecraft/textures/flipbook_textures.json', 'textures/flipbook_textures.json'].find(
-    (candidate) => fileSet.has(candidate),
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  vanillaIndex: BedrockVanillaIndex | null,
+  strictVanillaKeys: boolean,
+): Promise<BedrockAtlasPlan> {
+  return buildBedrockAtlas(
+    store,
+    selectedFiles,
+    fileSet,
+    context,
+    addIssue,
+    {
+      category: 'blocks',
+      outputPath: BEDROCK_TERRAIN_ATLAS_PATH,
+      textureName: 'atlas.terrain',
+      defaults: { padding: 8, num_mip_levels: 4 },
+      issueCode: 'terrain.parse-error',
+    },
+    resolutions,
+    vanillaIndex,
+    strictVanillaKeys,
   );
-  const existing = existingPath ? await readJsonObject(store, existingPath, addIssue, 'flipbook.parse-error') : null;
+}
+
+/** Item atlas: item textures only (`textures/items/**`). */
+async function buildBedrockItemTexture(
+  store: ProjectStore,
+  selectedFiles: FileEntry[],
+  fileSet: Set<string>,
+  context: PathMapContext,
+  addIssue: AddIssue,
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  vanillaIndex: BedrockVanillaIndex | null,
+  strictVanillaKeys: boolean,
+): Promise<BedrockAtlasPlan> {
+  return buildBedrockAtlas(
+    store,
+    selectedFiles,
+    fileSet,
+    context,
+    addIssue,
+    {
+      category: 'items',
+      outputPath: BEDROCK_ITEM_ATLAS_PATH,
+      textureName: 'atlas.items',
+      defaults: {},
+      issueCode: 'item-texture.parse-error',
+    },
+    resolutions,
+    vanillaIndex,
+    strictVanillaKeys,
+  );
+}
+
+/**
+ * 校验 Java 动画能否落到基岩 flipbook 的硬性格式：
+ * 帧必须纵向堆叠、每帧为正方形（边长 = 贴图宽度）、总高 = 宽 × 帧数。
+ * 非方形帧、横向排布、`width/height` 与 PNG 不符都只能降级/提示。
+ */
+async function validateFlipbookFrames(
+  store: ProjectStore,
+  sourcePath: string,
+  animation: ParsedAnimation,
+  addIssue: AddIssue,
+): Promise<void> {
+  let size: { width: number; height: number } | null = null;
+  try {
+    size = await readPngSizeFromFile(resolveWithin(store.sourceRoot, sourcePath));
+  } catch {
+    return;
+  }
+  if (!size) return;
+  const frameWidth = animation.frameWidth ?? size.width;
+  const frameHeight = animation.frameHeight ?? frameWidth;
+  if (frameWidth !== size.width) {
+    addIssue({
+      severity: 'warning',
+      code: 'flipbook.frame-size-unsupported',
+      path: sourcePath,
+      message: `动画声明帧宽 ${frameWidth}px，与 PNG 宽度 ${size.width}px 不一致；基岩 flipbook 要求帧宽等于贴图宽度，动画可能错位`,
+    });
+    return;
+  }
+  if (frameHeight !== frameWidth) {
+    addIssue({
+      severity: 'warning',
+      code: 'flipbook.frame-size-unsupported',
+      path: sourcePath,
+      message: `动画帧为 ${frameWidth}×${frameHeight}px，不是正方形；基岩 flipbook 要求帧宽=帧高（且等于贴图宽度），动画可能错位`,
+    });
+  }
+  if (!Number.isFinite(frameHeight) || frameHeight <= 0 || size.height % frameHeight !== 0) {
+    addIssue({
+      severity: 'warning',
+      code: 'flipbook.frame-size-unsupported',
+      path: sourcePath,
+      message: `PNG 高度 ${size.height}px 不是帧高 ${frameHeight}px 的整数倍；基岩 flipbook 只支持纵向等高等宽帧`,
+    });
+    return;
+  }
+  const frameCount = Math.max(1, Math.round(size.height / frameHeight));
+  const outOfRange = animation.frames.filter(
+    (index) => !Number.isInteger(index) || index < 0 || index >= frameCount,
+  );
+  if (outOfRange.length > 0) {
+    addIssue({
+      severity: 'warning',
+      code: 'flipbook.frames-out-of-range',
+      path: sourcePath,
+      message: `动画帧索引 ${outOfRange.slice(0, 6).join(', ')} 超出贴图实际帧数 ${frameCount}，超出的帧在基岩版会被忽略`,
+    });
+  }
+}
+
+/** 旧版 LingHue/项目手写的 flipbook 路径可能没有 `textures/` 前缀。 */
+function normalizeFlipbookTexturePath(value: string): string {
+  let path = value.trim().replace(/\\/g, '/').replace(/\.png$/i, '');
+  if (path.startsWith('textures/')) return path;
+  if (path.startsWith('blocks/') || path.startsWith('items/')) return `textures/${path}`;
+  if (path.startsWith('block/')) return `textures/blocks/${path.slice('block/'.length)}`;
+  if (path.startsWith('item/')) return `textures/items/${path.slice('item/'.length)}`;
+  return `textures/${path}`;
+}
+
+/**
+ * Builds `flipbook_textures.json`. Bedrock requires a **top-level array**; the
+ * old `{ "flipbook_textures": [...] }` wrapper is migrated while keeping its
+ * entries.
+ *
+ * Animation metadata is a Java-only file, so a flipbook entry is generated for
+ * every packed block PNG that has a `<name>.png.mcmeta` next to it. The
+ * `flipbook_texture` uses the mapped pack path without `.png`, and `atlas_tile`
+ * reuses the exact terrain short name assigned by `buildBedrockTerrain`.
+ */
+async function buildBedrockFlipbook(
+  store: ProjectStore,
+  selectedFiles: FileEntry[],
+  fileSet: Set<string>,
+  terrainKeys: Map<string, string>,
+  context: PathMapContext,
+  addIssue: AddIssue,
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  vanillaIndex: BedrockVanillaIndex | null,
+  strictVanillaKeys: boolean,
+): Promise<GeneratedEntry | null> {
+  const existingPath = [`assets/minecraft/${BEDROCK_FLIPBOOK_PATH}`, BEDROCK_FLIPBOOK_PATH].find((candidate) =>
+    fileSet.has(candidate),
+  );
+  const existing = existingPath ? await readJsonFile(store, existingPath, addIssue, 'flipbook.parse-error') : null;
+
+  let existingEntries: unknown[] = [];
+  if (Array.isArray(existing)) {
+    existingEntries = existing;
+  } else if (isRecord(existing) && Array.isArray(existing.flipbook_textures)) {
+    existingEntries = existing.flipbook_textures;
+  } else if (existing !== null) {
+    addIssue({
+      severity: 'warning',
+      code: 'flipbook.format',
+      path: existingPath ?? BEDROCK_FLIPBOOK_PATH,
+      message: `${existingPath ?? BEDROCK_FLIPBOOK_PATH} 既不是数组，也没有 flipbook_textures 数组，已忽略原有内容`,
+    });
+  }
 
   const byTexture = new Map<string, unknown>();
-  if (existing && Array.isArray(existing.flipbook_textures)) {
-    for (const raw of existing.flipbook_textures) {
-      if (!isRecord(raw) || typeof raw.flipbook_texture !== 'string') continue;
-      byTexture.set(raw.flipbook_texture, raw);
+  let migratedPaths = 0;
+  for (const raw of existingEntries) {
+    if (!isRecord(raw) || typeof raw.flipbook_texture !== 'string') continue;
+    const normalizedPath = normalizeFlipbookTexturePath(raw.flipbook_texture);
+    let entry: Record<string, unknown> = raw;
+    if (normalizedPath !== raw.flipbook_texture) {
+      entry = { ...entry, flipbook_texture: normalizedPath };
+      migratedPaths += 1;
     }
+    if (
+      typeof raw.atlas_tile === 'string' &&
+      !/^[a-z0-9_:.\-]+$/.test(raw.atlas_tile)
+    ) {
+      const migrated = sanitizeBedrockShortName(raw.atlas_tile.split('/').pop() ?? '') || 'texture';
+      entry = { ...entry, atlas_tile: migrated };
+      addIssue({
+        severity: 'warning',
+        code: 'flipbook.atlas-migrated',
+        path: existingPath ?? BEDROCK_FLIPBOOK_PATH,
+        message: `翻页动画 atlas_tile「${raw.atlas_tile}」不符合基岩版短名规范，已迁移为「${migrated}」`,
+      });
+    }
+    byTexture.set(normalizedPath, entry);
+  }
+  if (migratedPaths > 0) {
+    addIssue({
+      severity: 'info',
+      code: 'flipbook.path-migrated',
+      path: existingPath ?? BEDROCK_FLIPBOOK_PATH,
+      message: `已把 ${migratedPaths} 个旧 flipbook 条目补全为 textures/... 路径`,
+    });
   }
 
   let generatedAny = false;
-  for (const file of files) {
-    if (!/\.png\.mcmeta$/i.test(file.path)) continue;
+  let itemAnimationWarnings = 0;
+  let skippedOfflineAnimations = 0;
+  const offlineMode = strictVanillaKeys && (!vanillaIndex || vanillaIndex.stats.terrainKeys === 0);
+  for (const file of selectedFiles) {
+    if (!/\.png$/i.test(file.path)) continue;
     if (isSkippedBedrockResource(file.path)) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(strFromU8(await store.readFile(file.path)));
-    } catch (error) {
-      addIssue({
-        severity: 'warning',
-        code: 'animation.parse-error',
-        path: file.path,
-        message: `动画 mcmeta 解析失败：${errorMessage(error)}`,
-      });
+    const resolution = resolutions.get(file.path);
+    const mapped = mapExportPath(file.path, context);
+    if (mapped.dropped) continue;
+    const mappedPath = resolution?.outputPath ?? mapped.path;
+    if (!/\.png$/i.test(mappedPath)) continue;
+    const parsed = parseBedrockAtlasTexturePath(mappedPath);
+    if (!parsed) continue;
+    const texturePath = resolution?.texturePath ?? mappedPath.replace(/\.png$/i, '');
+    // The `.mcmeta` source file itself is dropped by the path map, so it is
+    // looked up next to the selected PNG to stay inside this export's file set.
+    // 没有动画元数据的普通物品贴图不应触发“物品动画不支持”的提示。
+    const metaPath = `${file.path}.mcmeta`;
+    if (!fileSet.has(metaPath)) continue;
+    if (parsed.category !== 'blocks') {
+      // Bedrock 原版 flipbook 只登记方块图集；物品（时钟/指南针）是代码硬编码
+      // 的逐帧贴图，资源包 flipbook 对物品无效。降级为首帧静态图并提示。
+      if (itemAnimationWarnings < 20) {
+        addIssue({
+          severity: 'warning',
+          code: 'flipbook.item-unsupported',
+          path: file.path,
+          message: `${file.path} 是物品贴图动画；基岩版 flipbook 只作用于方块图集，物品动画不会生效，整张帧图会作为图标显示，请手工裁剪首帧`,
+        });
+      }
+      itemAnimationWarnings += 1;
       continue;
     }
-    const animation = parseAnimationMeta(parsed);
+    if (
+      offlineMode &&
+      parsed.namespace === 'minecraft' &&
+      isKnownVanillaTexture('blocks', parsed.key, texturePath)
+    ) {
+      // 没有原版索引时无法知道该路径对应的原版 atlas 键（water_still →
+      // still_water 等），写错 atlas_tile 会动错图块；已知原版动画跳过，
+      // 自定义动画仍按自定义键生成。
+      skippedOfflineAnimations += 1;
+      continue;
+    }
+    const raw = await readJsonFile(store, metaPath, addIssue, 'animation.parse-error');
+    if (raw === null) continue;
+    const animation = parseAnimationMeta(raw);
     if (!animation) continue;
 
-    const texturePath = file.path.slice(0, -'.mcmeta'.length);
-    const mapped = mapExportPath(texturePath, context);
-    if (mapped.dropped) continue;
-    const entry = toFlipbookEntry(texturePath, animation);
-    const logicalPath = mapped.path.replace(/\.png$/i, '');
+    const entry = toFlipbookEntry(file.path, animation);
     // `toFlipbookEntry` keeps the Java category (`block/x`); Bedrock stores the
     // full pack-relative path (`textures/blocks/x`).
-    entry.flipbook_texture = logicalPath;
-    entry.atlas_tile = logicalPath.split('/').pop() ?? logicalPath;
-    byTexture.set(logicalPath, entry);
+    entry.flipbook_texture = texturePath;
+    // 原版翻转条目优先（例如 water_still 的 atlas_tile 是 `still_water`，
+    // 不是文件名），其次是本次 terrain 分配的键。
+    const vanillaFlipbook = vanillaIndex?.flipbooks[texturePath];
+    entry.atlas_tile =
+      vanillaFlipbook?.atlasTile ??
+      pickAtlasKeyForTexture(
+        vanillaIndex,
+        texturePath,
+        vanillaIndex?.terrainKeysByPath[texturePath] ?? [],
+        terrainKeys.get(texturePath) ?? parsed.key,
+      );
+    if (vanillaFlipbook?.replicate && vanillaFlipbook.replicate > 1) {
+      // 流动水/岩浆原版用 replicate 复制像素；Java 动画改色后仍需保留。
+      entry.replicate = vanillaFlipbook.replicate;
+    }
+    await validateFlipbookFrames(store, file.path, animation, addIssue);
+    byTexture.set(texturePath, entry);
     generatedAny = true;
   }
 
+  if (skippedOfflineAnimations > 0) {
+    addIssue({
+      severity: 'warning',
+      code: 'bedrock.flipbook-offline',
+      message: `未获取到完整的基岩版原版索引，已跳过 ${skippedOfflineAnimations} 个方块翻页动画（无法确定原版 atlas_tile）；联网后重新导出可恢复`,
+    });
+  }
   if (!generatedAny && byTexture.size === 0) return null;
-  const document: Record<string, unknown> = existing ? { ...existing } : {};
-  document.flipbook_textures = [...byTexture.values()];
-  return { path: 'textures/flipbook_textures.json', data: jsonToBytes(document) };
+  return { path: BEDROCK_FLIPBOOK_PATH, data: jsonToBytes([...byTexture.values()]) };
 }
 
 // ---------------------------------------------------------------------------
 // Planning (shared by validateExport + runExport)
 // ---------------------------------------------------------------------------
+
+const BEDROCK_INDEX_SOURCE_LABELS: Record<string, string> = {
+  github: 'Mojang 官方 bedrock-samples',
+  'local-client': '本地基岩原版包',
+  cache: '本地缓存',
+};
+
+/**
+ * 把动态索引的工作结果写进导出报告：用了哪个版本、Mojang 是否更新、
+ * 哪些贴图路径被原版数据修正、哪些自定义贴图没有原版对应。
+ */
+function reportBedrockVanilla(
+  addIssue: AddIssue,
+  context: BedrockVanillaExportContext | undefined,
+  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
+  selectedPaths: ReadonlySet<string>,
+): void {
+  if (!context) return;
+  const index = context.index;
+  if (!index) {
+    addIssue({
+      severity: 'warning',
+      code: 'bedrock.vanilla-unavailable',
+      message: context.error
+        ? `未能获取基岩版原版索引（${context.error}），本次使用内置命名表转换；联网后重新导出即可自动更新`
+        : '本次未启用基岩版原版索引（离线或无缓存），使用内置命名表转换；联网后重新导出即可自动更新',
+    });
+    return;
+  }
+
+  const sourceLabel = BEDROCK_INDEX_SOURCE_LABELS[context.source ?? index.source] ?? index.source;
+  addIssue({
+    severity: 'info',
+    code: 'bedrock.vanilla-index',
+    message: `基岩版原版索引 ${index.version}（${sourceLabel}）：${index.stats.terrainKeys} 个方块键 / ${index.stats.itemKeys} 个物品键 / ${index.stats.textureFiles} 个贴图`,
+  });
+
+  if (context.updated) {
+    const diff = context.diff;
+    const addedKeys = (diff?.addedTerrainKeys.length ?? 0) + (diff?.addedItemKeys.length ?? 0);
+    const addedFiles = diff?.addedFiles.length ?? 0;
+    const changedFlipbooks = (diff?.addedFlipbooks.length ?? 0) + (diff?.changedFlipbooks.length ?? 0);
+    const examples = [...(diff?.addedTerrainKeys ?? []), ...(diff?.addedItemKeys ?? [])].slice(0, 6);
+    const from = context.previousVersion ? `${context.previousVersion} → ${index.version}` : index.version;
+    addIssue({
+      severity: 'info',
+      code: 'bedrock.vanilla-updated',
+      message: `检测到 Mojang 基岩版原版内容更新（${from}）：新增 ${addedKeys} 个索引键${examples.length > 0 ? `（如 ${examples.join('、')}）` : ''}、${addedFiles} 个贴图、${changedFlipbooks} 个翻页条目；本次导出已按新索引转码`,
+    });
+  }
+
+  const values = [...resolutions.entries()]
+    .filter(([sourcePath]) => selectedPaths.has(sourcePath))
+    .map(([, entry]) => entry);
+  const remapped = values.filter((entry) => entry.matched && entry.outputPath !== entry.originalOutputPath);
+  if (remapped.length > 0) {
+    const examples = remapped.slice(0, 12).map((entry) => {
+      const from = entry.originalOutputPath.replace(/^textures\//i, '').replace(/\.png$/i, '');
+      return `${from} → ${entry.texturePath.replace(/^textures\//i, '')}`;
+    });
+    addIssue({
+      severity: 'info',
+      code: 'bedrock.texture-remapped',
+      message: `按原版索引修正 ${remapped.length} 个贴图路径：${examples.join('、')}${remapped.length > 12 ? ' …' : ''}`,
+    });
+  }
+
+  const unmatched = values.filter((entry) => !entry.matched);
+  if (unmatched.length > 0) {
+    const examples = unmatched.slice(0, 12).map((entry) => entry.texturePath.replace(/^textures\//i, ''));
+    addIssue({
+      severity: 'info',
+      code: 'bedrock.texture-unmatched',
+      message: `${unmatched.length} 个贴图未在原版索引的键/路径中找到（可能是自定义贴图，或原版索引尚未收录）：${examples.join('、')}${unmatched.length > 12 ? ' …' : ''}`,
+    });
+  }
+}
 
 async function buildPlan(
   store: ProjectStore,
@@ -885,6 +1536,13 @@ async function buildPlan(
   const fileSet = new Set(files.map((file) => file.path));
   const edition = target.edition;
   const context: PathMapContext = { edition, versionId: target.version, versions };
+  const bedrockVanilla = edition === 'bedrock' ? options.exportContext?.bedrockVanilla : undefined;
+  const vanillaIndex = bedrockVanilla?.index ?? null;
+  // 调用方显式带了“动态索引上下文”却拿不到索引（离线/首次运行）时，对
+  // minecraft 命名空间不写图集键：原版键可能是多路径变体数组，离线无法判断，
+  // 写了会把 stone 的花岗岩/闪长岩/安山岩一起覆盖。
+  const strictVanillaKeys = Boolean(bedrockVanilla);
+  const textureResolutions = new Map<string, BedrockTextureResolution>();
   const dropped: string[] = [];
   const skipped: string[] = [];
 
@@ -939,9 +1597,8 @@ async function buildPlan(
     });
   };
 
-  const candidates: Candidate[] = [];
-  for (let index = 0; index < files.length; index++) {
-    const file = files[index]!;
+  let candidates: Candidate[] = [];
+  for (let index = 0; index < files.length; index++) {    const file = files[index]!;
     if (options.onProgress && (index % 8 === 0 || index === files.length - 1)) {
       report(index + 1, files.length, `正在整理 ${file.path}`);
     }
@@ -989,7 +1646,61 @@ async function buildPlan(
       });
       continue;
     }
-    candidates.push({ file, outputPath: mapped.path });
+
+    let outputPath = mapped.path;
+    if (edition === 'bedrock' && /^textures\/(blocks|items)\/.+\.png$/i.test(outputPath)) {
+      const resolution = resolveBedrockTexture(file.path, outputPath, vanillaIndex);
+      textureResolutions.set(file.path, resolution);
+      outputPath = resolution.outputPath;
+      try {
+        assertSafeRelativePath(outputPath);
+      } catch (error) {
+        addIssue({
+          severity: 'error',
+          code: 'path.illegal-character',
+          path: file.path,
+          message: `原版索引修正后的路径非法（${outputPath}）：${errorMessage(error)}`,
+        });
+        continue;
+      }
+    }
+    candidates.push({ file, outputPath });
+  }
+
+  // 动态索引可能把两个 Java 名修正到同一个基岩路径（granite 与 stone_granite）。
+  // 保留“原路径本来就是该基岩路径”的文件，其余降级为 warning，避免整个导出被
+  // path.duplicate 硬阻断。
+  if (edition === 'bedrock' && vanillaIndex) {
+    const groupsByOutput = new Map<string, Candidate[]>();
+    for (const candidate of candidates) {
+      if (!/\.png$/i.test(candidate.outputPath)) continue;
+      const key = candidate.outputPath.toLowerCase();
+      const group = groupsByOutput.get(key);
+      if (group) group.push(candidate);
+      else groupsByOutput.set(key, [candidate]);
+    }
+    const removed = new Set<Candidate>();
+    for (const [outputPath, group] of groupsByOutput) {
+      if (group.length < 2) continue;
+      const canonical =
+        group.find(
+          (candidate) => textureResolutions.get(candidate.file.path)?.originalOutputPath === candidate.outputPath,
+        ) ??
+        group.find((candidate) => textureResolutions.get(candidate.file.path)?.matched) ??
+        group[0]!;
+      for (const candidate of group) {
+        if (candidate !== canonical) removed.add(candidate);
+      }
+      addIssue({
+        severity: 'warning',
+        code: 'bedrock.texture-collision',
+        path: outputPath,
+        message: `多个源贴图映射到同一基岩路径，已保留 ${canonical.file.path}：${group
+          .map((candidate) => candidate.file.path)
+          .join('、')}`,
+      });
+    }
+    if (removed.size > 0) candidates = candidates.filter((candidate) => !removed.has(candidate));
   }
 
   // Duplicate / case-insensitive output paths.
@@ -1163,9 +1874,52 @@ async function buildPlan(
     );
   } else {
     generated.push(buildBedrockManifest(store, versions, target.version));
-    generated.push(await buildBedrockTerrain(store, files, fileSet, context, addIssue));
-    const flipbook = await buildBedrockFlipbook(store, files, fileSet, context, addIssue);
+    // Texture registries may only reference files that are actually packed:
+    // pass the selection (not every project file) so incremental archives never
+    // gain entries for omitted PNGs.
+    const selectedFiles = selected.map((entry) => entry.file);
+    const terrain = await buildBedrockTerrain(
+      store,
+      selectedFiles,
+      fileSet,
+      context,
+      addIssue,
+      textureResolutions,
+      vanillaIndex,
+      strictVanillaKeys,
+    );
+    if (terrain.entry) generated.push(terrain.entry);
+    const itemTexture = await buildBedrockItemTexture(
+      store,
+      selectedFiles,
+      fileSet,
+      context,
+      addIssue,
+      textureResolutions,
+      vanillaIndex,
+      strictVanillaKeys,
+    );
+    if (itemTexture.entry) generated.push(itemTexture.entry);
+    const flipbook = await buildBedrockFlipbook(
+      store,
+      selectedFiles,
+      fileSet,
+      terrain.keys,
+      context,
+      addIssue,
+      textureResolutions,
+      vanillaIndex,
+      strictVanillaKeys,
+    );
     if (flipbook) generated.push(flipbook);
+    const texturesList = buildBedrockTexturesList(selected, textureResolutions, context);
+    if (texturesList) generated.push(texturesList);
+    reportBedrockVanilla(
+      addIssue,
+      bedrockVanilla,
+      textureResolutions,
+      new Set(selected.map((entry) => entry.file.path)),
+    );
   }
 
   if (dropped.length > 0) {
@@ -1227,6 +1981,7 @@ export async function validateExport(
   targets: ExportTarget[],
   mode: ExportMode,
   versions: VersionData,
+  exportContext?: ExportContext,
 ): Promise<ExportValidation> {
   if (!targets || targets.length === 0) {
     const issues: ValidationIssue[] = [
@@ -1237,7 +1992,7 @@ export async function validateExport(
 
   const plans: ExportPlan[] = [];
   for (const target of targets) {
-    plans.push(await buildPlan(store, target, mode, versions, { includeData: false }));
+    plans.push(await buildPlan(store, target, mode, versions, { includeData: false, exportContext }));
   }
 
   const issues: ValidationIssue[] = [];
@@ -1363,12 +2118,14 @@ export async function runExport(
   request: ExportRequest,
   versions: VersionData,
   onProgress?: (progress: ExportProgress) => void,
+  exportContext?: ExportContext,
 ): Promise<ExportResult> {
   if (!request.outputPath) throw new Error('未指定导出路径');
   const mode = request.mode ?? store.config.settings.exportMode ?? 'full';
   const plan = await buildPlan(store, request.target, mode, versions, {
     includeData: true,
     onProgress,
+    exportContext,
   });
 
   // Model/blockstate reference issues are surfaced in the report but do not
@@ -1484,6 +2241,7 @@ export async function runBatchExport(
   request: BatchExportRequest,
   versions: VersionData,
   onProgress?: (target: ExportTarget, progress: ExportProgress) => void,
+  exportContext?: ExportContext,
 ): Promise<BatchExportResult> {
   if (!request.outputDir || !request.outputDir.trim()) throw new Error('未指定多版本导出文件夹');
   const targets = request.targets.filter(
@@ -1513,6 +2271,7 @@ export async function runBatchExport(
         },
         versions,
         (progress) => onProgress?.(target, progress),
+        exportContext,
       );
       results.push(result);
     } catch (error) {

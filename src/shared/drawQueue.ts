@@ -344,15 +344,67 @@ export function buildDrawQueueBoardItems(
   });
 }
 
-/** Filters board rows by three-state progress and a path search query. */
+/**
+ * User-facing board state. It differs from the persisted `ProgressState` in one
+ * important way: an unmarked (`todo`) queue item that already exists in the
+ * project is *effectively done*, so it gets its own `done` class instead of
+ * being counted and filtered as `todo`.
+ */
+export type DrawQueueDisplayState = 'todo' | 'done' | 'modified' | 'vanilla';
+
+/** Stable iteration order for the four mutually exclusive display states. */
+export const DRAW_QUEUE_DISPLAY_STATES: readonly DrawQueueDisplayState[] = [
+  'todo',
+  'done',
+  'modified',
+  'vanilla',
+];
+
+/** `all` is the board-wide filter; it deliberately excludes `done` rows. */
+export type DrawQueueStateFilter = 'all' | DrawQueueDisplayState;
+
+export type DrawQueueBoardCounts = Record<DrawQueueDisplayState, number>;
+
+/**
+ * Classifies one board row into exactly one display state:
+ * - `done`: unmarked (`todo`) but the project already contains the file;
+ * - `todo`: unmarked and still missing from the project;
+ * - `modified` / `vanilla`: explicitly marked, even though they also count as
+ *   completed for the progress summary (they must not be double-counted in
+ *   `done`).
+ */
+export function displayQueueState(item: DrawQueueBoardItem): DrawQueueDisplayState {
+  if (item.state === 'modified' || item.state === 'vanilla') return item.state;
+  return item.completed ? 'done' : 'todo';
+}
+
+/** Counts the four display states; the sum equals the queue length. */
+export function countDrawQueueBoardItems(
+  items: readonly DrawQueueBoardItem[],
+): DrawQueueBoardCounts {
+  const counts: DrawQueueBoardCounts = { todo: 0, done: 0, modified: 0, vanilla: 0 };
+  for (const item of items) counts[displayQueueState(item)] += 1;
+  return counts;
+}
+
+/**
+ * Filters board rows by display state and a path search query (both stack).
+ * `all` shows todo + modified + vanilla but never `done`; `done` shows only
+ * automatically completed rows.
+ */
 export function filterDrawQueueBoardItems(
   items: readonly DrawQueueBoardItem[],
-  filter: 'all' | ProgressState = 'all',
+  filter: DrawQueueStateFilter = 'all',
   query = '',
 ): DrawQueueBoardItem[] {
   const needle = query.trim().toLowerCase();
   return items.filter((item) => {
-    if (filter !== 'all' && item.state !== filter) return false;
+    const state = displayQueueState(item);
+    if (filter === 'all') {
+      if (state === 'done') return false;
+    } else if (state !== filter) {
+      return false;
+    }
     if (needle && !item.path.toLowerCase().includes(needle)) return false;
     return true;
   });

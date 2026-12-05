@@ -155,6 +155,40 @@
   font-size: 12px;
 }
 
+/* Filter chips are real buttons so keyboard / assistive tech and clicks all
+   work; reset the native button chrome and keep a visible focus ring. */
+.lh-qb .lh-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lh-qb .lh-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.lh-qb .lh-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lh-qb .lh-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.lh-qb .lh-chip[aria-pressed='true']:hover {
+  color: var(--accent);
+}
+
 .lh-qb-directory-input {
   flex: 1;
   min-width: 220px;

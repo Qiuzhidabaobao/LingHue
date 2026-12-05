@@ -9,6 +9,18 @@ import { applyTheme } from './theme';
 import { useProjectStore } from './store/projectStore';
 import { useUiStore, type PanelId, type WorkspaceEditor } from './store/uiStore';
 import { useUpdateStore } from './store/updateStore';
+import { useTextureEditorStore } from './editors/texture/state/editorStore';
+import { useModelSession } from './editors/model/session';
+import { useAssetClipboardStore } from './store/clipboardStore';
+import { getShortcutAction, matchesShortcut, useShortcutStore } from './shortcuts';
+
+/** Text fields keep their native typing / undo / copy-paste behaviour. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return true;
+  return element.isContentEditable;
+}
 
 export default function App(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
@@ -55,40 +67,31 @@ export default function App(): React.ReactElement {
   }, []);
 
   useEffect(() => {
+    // Menu actions are deliberately handled only here (the native menu no
+    // longer registers accelerators), so a custom binding takes effect
+    // immediately and the old key stops working. Menu items stay clickable.
     const onKeyDown = (event: KeyboardEvent): void => {
-      const mod = event.ctrlKey || event.metaKey;
-      if (!mod) return;
-      const target = event.target as HTMLElement | null;
-      const typing = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-      switch (event.key.toLowerCase()) {
-        case 's':
-          event.preventDefault();
-          if (useProjectStore.getState().info) void useProjectStore.getState().save();
-          break;
-        case 'n':
-          if (typing) return;
-          event.preventDefault();
-          void handleMenu('new-project');
-          break;
-        case 'o':
-          if (typing) return;
-          event.preventDefault();
-          void handleMenu('open-project');
-          break;
-        case 'e':
-          if (typing) return;
-          event.preventDefault();
-          if (useProjectStore.getState().info) useUiStore.getState().setDialog('export', true);
-          break;
-        case 'k':
-          if (event.shiftKey) {
-            event.preventDefault();
-            if (useProjectStore.getState().info) useUiStore.getState().setDialog('snapshot', true);
-          }
-          break;
-        default:
-          break;
-      }
+      if (event.defaultPrevented) return;
+      const typing = isTypingTarget(event.target);
+      const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+      const run = (id: string, command: string): boolean => {
+        if (!matchesShortcut(event, id)) return false;
+        const action = getShortcutAction(id);
+        // Save/save-as keep working inside text fields, matching the old
+        // native accelerators; plain-letter bindings never fire while typing.
+        if (typing && !(action?.allowInInput && hasModifier)) return false;
+        event.preventDefault();
+        void handleMenu(command);
+        return true;
+      };
+      if (run('project.saveAs', 'save-as')) return;
+      if (run('project.save', 'save')) return;
+      if (run('project.new', 'new-project')) return;
+      if (run('project.open', 'open-project')) return;
+      if (run('project.importPack', 'import-pack')) return;
+      if (run('project.snapshot', 'snapshot')) return;
+      if (run('project.hotReload', 'hot-reload')) return;
+      if (run('project.export', 'export')) return;
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -106,6 +109,10 @@ export default function App(): React.ReactElement {
       store: useProjectStore,
       ui: useUiStore,
       update: useUpdateStore,
+      texture: useTextureEditorStore,
+      model: useModelSession,
+      clipboard: useAssetClipboardStore,
+      shortcuts: useShortcutStore,
     };
   }, []);
 

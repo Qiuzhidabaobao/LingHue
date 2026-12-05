@@ -4,14 +4,16 @@ import { reloadTextureFromDisk, saveTexture } from '../state/loadSave';
 import { useUiStore } from '../../../store/uiStore';
 import { useQueueStore } from '../../../store/queueStore';
 import { navigateQueue } from '../../../queue/queueNavigation';
+import { BrushCustomButton, BrushPresetButtons } from './BrushSizeControl';
 
-const TOOLS: Array<{ id: EditorTool; label: string; key: string }> = [
+const TOOLS: Array<{ id: EditorTool; label: string; key: string; hint?: string }> = [
   { id: 'pencil', label: '铅笔', key: 'B' },
   { id: 'eraser', label: '橡皮', key: 'E' },
   { id: 'fill', label: '填充', key: 'G' },
   { id: 'picker', label: '取色', key: 'I' },
   { id: 'line', label: '直线', key: 'L' },
-  { id: 'rect', label: '矩形', key: 'R' },
+  { id: 'rect', label: '矩形', key: 'R', hint: '矩形：左键描边，右键填充' },
+  { id: 'ellipse', label: '圆形', key: 'O', hint: '圆形：左键描边，右键填充' },
   { id: 'move', label: '移动', key: 'V' },
 ];
 
@@ -67,6 +69,7 @@ const TOOL_ICONS: Record<EditorTool, React.ReactNode> = {
     </>
   ),
   rect: <rect x="4" y="5" width="16" height="14" rx="1" />,
+  ellipse: <circle cx="12" cy="12" r="8" />,
   move: (
     <>
       <path d="M12 3v18M3 12h18" />
@@ -120,7 +123,7 @@ export function EditorToolbar(): React.ReactElement {
             key={tool.id}
             type="button"
             className={`lh-tex-rail-btn ${activeTool === tool.id ? 'active' : ''}`}
-            title={`${tool.label} (${tool.key})`}
+            title={tool.hint ? `${tool.hint} (${tool.key})` : `${tool.label} (${tool.key})`}
             aria-label={tool.label}
             aria-pressed={activeTool === tool.id}
             onClick={() => setActiveTool(tool.id)}
@@ -128,6 +131,16 @@ export function EditorToolbar(): React.ReactElement {
             <RailIcon>{TOOL_ICONS[tool.id]}</RailIcon>
           </button>
         ))}
+      </div>
+
+      <span className="lh-tex-rail-sep" aria-hidden="true" />
+
+      <div className="lh-tex-rail-group lh-tex-rail-brush-group" role="group" aria-label="画笔粗细">
+        <span className="lh-tex-rail-group-cap" aria-hidden="true">
+          粗细
+        </span>
+        <BrushPresetButtons direction="column" />
+        <BrushCustomButton />
       </div>
 
       <span className="lh-tex-rail-sep" aria-hidden="true" />

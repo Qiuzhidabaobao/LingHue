@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import type { ProjectSettings } from '@shared/types';
+import type { ProjectSettings, TextureCompareSettings } from '@shared/types';
 import type { BlendMode, BrushSize, RgbaImage, SymmetryMode } from '../core/types';
 import {
+  BRUSH_SIZE_PRESETS,
+  blitImageOver,
   createImage,
   diffBounds,
   extractPaletteFromImage,
@@ -9,6 +11,8 @@ import {
   copyRegion,
   insertBand,
   nearestResample,
+  normalizeBrushSize,
+  paintEllipse,
   paintLine,
   paintPoint,
   paintRect,
@@ -18,6 +22,7 @@ import {
   shiftPixelsInto,
   writeRegion,
 } from '../core/pixels';
+import { normalizeCompareScale } from '../core/compare';
 import type { Rect } from '../core/types';
 import { HistoryStack, type HistoryStateSnapshot } from '../core/history';
 import {
@@ -66,7 +71,7 @@ import { useUiStore } from '../../../store/uiStore';
 export type CompareMode = 'side-by-side' | 'overlay' | 'blink';
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type ReferenceState = 'idle' | 'loading' | 'ready' | 'unavailable';
-export type EditorTool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
+export type EditorTool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'ellipse' | 'move';
 
 export interface TextureEditorState {
   doc: TextureDoc | null;
@@ -82,14 +87,16 @@ export interface TextureEditorState {
   grid: boolean;
   /** 3×3 tiled preview; the centre tile is the editable canvas. */
   tilePreview: boolean;
-  magnifier: boolean;
-  rectFilled: boolean;
   moveTarget: 'all' | 'active';
   zoom: number;
   pan: { x: number; y: number };
   fitRequest: number;
 
+  /** Vanilla comparison is opt-in and defaults to off. */
+  compareEnabled: boolean;
   compareMode: CompareMode;
+  /** Side-by-side reference size relative to the editable texture (0.25..4). */
+  compareScale: number;
   compareOpacity: number;
   blinkMs: number;
   reference: RgbaImage | null;
@@ -114,8 +121,6 @@ export interface TextureEditorState {
   setSymmetry(mode: SymmetryMode): void;
   setGrid(value: boolean): void;
   setTilePreview(value: boolean): void;
-  setMagnifier(value: boolean): void;
-  setRectFilled(value: boolean): void;
   setMoveTarget(target: 'all' | 'active'): void;
   setZoom(zoom: number): void;
   setPan(pan: { x: number; y: number }): void;
@@ -126,12 +131,21 @@ export interface TextureEditorState {
   paintSegment(from: { x: number; y: number }, to: { x: number; y: number }, mode: 'paint' | 'erase'): void;
   strokeLineEnd(from: { x: number; y: number }, to: { x: number; y: number }, mode: 'paint' | 'erase'): void;
   strokeRectEnd(from: { x: number; y: number }, to: { x: number; y: number }, filled: boolean): void;
+  strokeEllipseEnd(from: { x: number; y: number }, to: { x: number; y: number }, filled: boolean): void;
   fillAt(x: number, y: number): void;
   moveBegin(): void;
   moveTo(dx: number, dy: number): void;
   moveEnd(): void;
   pickAt(x: number, y: number): void;
   endStroke(label: string): void;
+
+  /**
+   * Pastes an image into a new layer above the active one, anchored at the
+   * top-left of the current frame (source-over, clipped). The layer and its
+   * pixels form a single undo step. Returns false (and leaves the document
+   * untouched) when the image is empty or fully transparent.
+   */
+  pasteImage(image: RgbaImage, label?: string): boolean;
 
   addLayer(): void;
   duplicateLayer(): void;
@@ -160,7 +174,9 @@ export interface TextureEditorState {
   createAnimation(): void;
   applyAnimationMeta(text: string): { ok: boolean; error?: string };
 
+  setCompareEnabled(value: boolean): void;
   setCompareMode(mode: CompareMode): void;
+  setCompareScale(value: number): void;
   setCompareOpacity(value: number): void;
   setBlinkMs(value: number): void;
   setReference(image: RgbaImage | null): void;
@@ -198,6 +214,54 @@ function persistSettings(patch: Partial<ProjectSettings>): void {
   })();
 }
 
+/**
+ * Reference files are read-only: their comparison preferences stay in memory
+ * and are never written back to the project settings.
+ */
+function isReadOnlyReferencePath(path: string): boolean {
+  const project = useProjectStore.getState();
+  if (project.activeSource === 'reference') return true;
+  if (project.info?.files.some((file) => file.path === path)) return false;
+  return project.referenceFiles.some((file) => file.path === path);
+}
+
+/** Debounced comparison-preference writer (slider drags must not spam disk). */
+let comparePendingPath: string | null = null;
+let comparePendingPatch: Partial<TextureCompareSettings> = {};
+let compareSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushCompareSettings(): void {
+  if (compareSaveTimer) {
+    clearTimeout(compareSaveTimer);
+    compareSaveTimer = null;
+  }
+  const path = comparePendingPath;
+  if (!path) return;
+  const patch = comparePendingPatch;
+  comparePendingPath = null;
+  comparePendingPatch = {};
+  const info = useProjectStore.getState().info;
+  if (!info) return;
+  const current = info.config.settings.compareByPath ?? {};
+  persistSettings({
+    compareByPath: { ...current, [path]: { ...(current[path] ?? {}), ...patch } },
+  });
+}
+
+/** Writes one comparison preference for the active texture path (debounced). */
+function persistCompareEntry(patch: Partial<TextureCompareSettings>): void {
+  const doc = useTextureEditorStore.getState().doc;
+  const project = useProjectStore.getState();
+  if (!doc || !project.info || isReadOnlyReferencePath(doc.path)) return;
+  // Switching textures flushes the previous entry immediately so its settings
+  // are never lost while the next texture is being edited.
+  if (comparePendingPath && comparePendingPath !== doc.path) flushCompareSettings();
+  comparePendingPath = doc.path;
+  comparePendingPatch = { ...comparePendingPatch, ...patch };
+  if (compareSaveTimer) clearTimeout(compareSaveTimer);
+  compareSaveTimer = setTimeout(flushCompareSettings, 250);
+}
+
 function note(message: string, detail?: string): void {
   useUiStore.getState().notify('warning', message, detail);
 }
@@ -225,6 +289,16 @@ function ensureActiveLayer(doc: TextureDoc): void {
   if (!doc.layers.some((layer) => layer.id === doc.activeLayerId)) {
     doc.activeLayerId = doc.layers[0]?.id ?? '';
   }
+}
+
+/** Free name for a pasted layer: 粘贴贴图, then 粘贴贴图 2, 粘贴贴图 3, … */
+function uniquePasteLayerName(doc: TextureDoc): string {
+  const base = '粘贴贴图';
+  const taken = new Set(doc.layers.map((layer) => layer.name));
+  if (!taken.has(base)) return base;
+  let index = 2;
+  while (taken.has(`${base} ${index}`)) index += 1;
+  return `${base} ${index}`;
 }
 
 function hexRgba(hex: string): [number, number, number, number] {
@@ -332,14 +406,14 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   symmetry: 'off',
   grid: false,
   tilePreview: false,
-  magnifier: true,
-  rectFilled: false,
   moveTarget: 'all',
   zoom: 1,
   pan: { x: 0, y: 0 },
   fitRequest: 0,
 
+  compareEnabled: false,
   compareMode: 'side-by-side',
+  compareScale: 1,
   compareOpacity: 0.5,
   blinkMs: 500,
   reference: null,
@@ -349,9 +423,11 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   recent: [],
 
   adoptDocument(doc) {
+    flushCompareSettings();
     history.clear();
     strokeCapture = null;
     const settings = useProjectStore.getState().info?.config.settings;
+    const compareEntry = doc.path ? settings?.compareByPath?.[doc.path] : undefined;
     set((prev) => ({
       doc,
       loadState: 'ready',
@@ -360,7 +436,18 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
       grid: settings?.grid ?? prev.grid,
-      compareMode: settings?.compareMode ?? prev.compareMode,
+      brushSize: normalizeBrushSize(settings?.brushSize ?? prev.brushSize),
+      compareEnabled: compareEntry?.enabled ?? settings?.compareEnabled ?? false,
+      compareMode: compareEntry?.mode ?? settings?.compareMode ?? 'side-by-side',
+      compareScale: normalizeCompareScale(compareEntry?.scale ?? settings?.compareScale ?? 1),
+      compareOpacity:
+        compareEntry?.opacity !== undefined
+          ? Math.max(0.05, Math.min(1, compareEntry.opacity))
+          : 0.5,
+      blinkMs:
+        compareEntry?.blinkMs !== undefined
+          ? Math.max(80, Math.min(2000, Math.round(compareEntry.blinkMs)))
+          : 500,
       palette: settings?.palette ?? prev.palette,
       recent: settings?.recentColors ?? prev.recent,
       zoom: 1,
@@ -372,6 +459,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   beginLoad(_path) {
+    flushCompareSettings();
     history.clear();
     strokeCapture = null;
     set((prev) => ({
@@ -400,6 +488,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   clearDocument() {
+    flushCompareSettings();
     history.clear();
     strokeCapture = null;
     set((prev) => ({
@@ -450,14 +539,20 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   setBrushSize(size) {
-    set({ brushSize: size });
+    const next = normalizeBrushSize(size);
+    set({ brushSize: next });
+    persistSettings({ brushSize: next });
   },
 
   nudgeBrush(direction) {
-    const sizes: BrushSize[] = [1, 2, 4];
-    const index = sizes.indexOf(get().brushSize);
-    const next = Math.max(0, Math.min(sizes.length - 1, index + direction));
-    set({ brushSize: sizes[next] });
+    const presets: number[] = [...BRUSH_SIZE_PRESETS];
+    const current = get().brushSize;
+    const index = presets.indexOf(current);
+    const next =
+      index >= 0
+        ? presets[(index + direction + presets.length) % presets.length]
+        : current + direction;
+    get().setBrushSize(next);
   },
 
   setColor(hex) {
@@ -484,14 +579,6 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
 
   setTilePreview(value) {
     set({ tilePreview: value, fitRequest: useTextureEditorStore.getState().fitRequest + 1 });
-  },
-
-  setMagnifier(value) {
-    set({ magnifier: value });
-  },
-
-  setRectFilled(value) {
-    set({ rectFilled: value });
   },
 
   setMoveTarget(target) {
@@ -588,6 +675,26 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     state.useColor(state.color);
   },
 
+  strokeEllipseEnd(from, to, filled) {
+    const state = get();
+    const doc = state.doc;
+    if (!doc) return;
+    const layer = activeLayer(doc);
+    if (!layer) return;
+    state.beginStroke();
+    const rect = paintEllipse(layer.image, from, to, {
+      area: activeFrameBounds(doc),
+      size: state.brushSize,
+      color: hexRgba(state.color),
+      mode: 'paint',
+      symmetry: state.symmetry,
+      filled,
+    });
+    applyStrokeRect(doc, layer, rect);
+    endStrokeInternal(filled ? '填充圆形' : '圆形');
+    state.useColor(state.color);
+  },
+
   fillAt(x, y) {
     const state = get();
     const doc = state.doc;
@@ -658,6 +765,47 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
 
   endStroke(label) {
     endStrokeInternal(label);
+  },
+
+  pasteImage(image, label) {
+    const doc = get().doc;
+    if (!doc || image.width <= 0 || image.height <= 0) return false;
+    const area = activeFrameBounds(doc);
+    // Pasting always creates a full-sheet layer so the drop never overwrites
+    // existing artwork. Pixels are anchored at the frame's top-left and
+    // clipped to its band, so animated sheets never leak into other frames.
+    const layer = createEmptyLayer(doc, uniquePasteLayerName(doc));
+    const rect = blitImageOver(layer.image, image, 0, area.y, area);
+    if (!rect) return false; // empty / fully transparent: no layer, no history
+    markLayerPixels(layer, rect);
+    const index = doc.layers.findIndex((item) => item.id === doc.activeLayerId);
+    const insertAt = index >= 0 ? index + 1 : doc.layers.length;
+    const previousActive = doc.activeLayerId;
+    doc.layers.splice(insertAt, 0, layer);
+    doc.activeLayerId = layer.id;
+    invalidateComposite(doc);
+    // The new layer and its pixels are a single history entry (same pattern
+    // as duplicateLayer / deleteLayer), so one undo removes both.
+    pushCommand(
+      label?.trim() ? label.trim() : '粘贴贴图',
+      layer.image.data.byteLength,
+      () => {
+        const at = doc.layers.findIndex((item) => item.id === layer.id);
+        if (at >= 0) doc.layers.splice(at, 1);
+        doc.activeLayerId = previousActive;
+        ensureActiveLayer(doc);
+        invalidateComposite(doc);
+      },
+      () => {
+        if (!doc.layers.some((item) => item.id === layer.id)) {
+          doc.layers.splice(Math.min(insertAt, doc.layers.length), 0, layer);
+        }
+        doc.activeLayerId = layer.id;
+        invalidateComposite(doc);
+      },
+    );
+    bumpCanvas();
+    return true;
   },
 
   addLayer() {
@@ -1142,17 +1290,32 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     return { ok: true };
   },
 
+  setCompareEnabled(value) {
+    set({ compareEnabled: value });
+    persistCompareEntry({ enabled: value });
+  },
+
   setCompareMode(mode) {
     set({ compareMode: mode });
-    persistSettings({ compareMode: mode });
+    persistCompareEntry({ mode });
+  },
+
+  setCompareScale(value) {
+    const next = normalizeCompareScale(value);
+    set({ compareScale: next });
+    persistCompareEntry({ scale: next });
   },
 
   setCompareOpacity(value) {
-    set({ compareOpacity: Math.max(0.05, Math.min(1, value)) });
+    const next = Math.max(0.05, Math.min(1, Math.round(value * 100) / 100));
+    set({ compareOpacity: next });
+    persistCompareEntry({ opacity: next });
   },
 
   setBlinkMs(value) {
-    set({ blinkMs: Math.max(80, Math.min(2000, Math.round(value))) });
+    const next = Math.max(80, Math.min(2000, Math.round(value)));
+    set({ blinkMs: next });
+    persistCompareEntry({ blinkMs: next });
   },
 
   setReference(image) {

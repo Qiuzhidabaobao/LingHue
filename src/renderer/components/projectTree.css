@@ -651,3 +651,17 @@
   border-radius: 3px;
   font-size: 11px;
 }
+
+/* ---------- asset drag sources (project tree rows + texture gallery tiles) ----------
+   Only elements that actually carry a texture/model payload get the grab
+   cursor; colours stay untouched so hover/selected/vanilla styles still win. */
+
+.lh-tree-row.lh-tree-file[draggable='true'],
+.lh-gallery-tile[draggable='true'] {
+  cursor: grab;
+}
+
+.lh-tree-row.lh-tree-file[draggable='true']:active,
+.lh-gallery-tile[draggable='true']:active {
+  cursor: grabbing;
+}

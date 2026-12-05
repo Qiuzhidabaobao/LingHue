@@ -131,16 +131,8 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
             />
             导出前自动更新快照（只保留最新一份）
           </label>
-          <div className="lh-row">
-            <label style={{ width: 130 }}>默认导出内容</label>
-            <select
-              className="lh-select"
-              value={settings.exportMode}
-              onChange={(e) => void update({ exportMode: e.target.value as 'incremental' | 'full' })}
-            >
-              <option value="incremental">增量：只导出标记过/改动过的文件</option>
-              <option value="full">全量：导出项目内全部文件</option>
-            </select>
+          <div className="lh-hint">
+            导出对话框默认以全量打开；需要只打包改动文件时，在对话框里点小字「改为增量导出」。
           </div>
           <div className="lh-hint">
             这些值保存在项目的 <code>project.json</code> 中，只对当前项目生效；全局设置不再包含项目选项。

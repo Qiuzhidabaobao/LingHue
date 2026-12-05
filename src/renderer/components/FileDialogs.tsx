@@ -12,6 +12,7 @@ import {
 import { api, errorMessage } from '../api';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
+import { assetBaseName, assetKindFromPath, copyAsset } from '../store/clipboardStore';
 
 export interface MenuItem {
   label: string;
@@ -500,7 +501,6 @@ export function useFileMenu(activePath: string | null): {
 } {
   const info = useProjectStore((s) => s.info);
   const refresh = useProjectStore((s) => s.refresh);
-  const setActivePath = useProjectStore((s) => s.setActivePath);
   const setProgress = useProjectStore((s) => s.setProgress);
   const notify = useUiStore((s) => s.notify);
   const [menu, setMenu] = useState<{ x: number; y: number; path: string; isDir: boolean } | null>(null);
@@ -516,6 +516,8 @@ export function useFileMenu(activePath: string | null): {
     const target = menu.path;
     const dir = menu.isDir ? target : target.split('/').slice(0, -1).join('/');
     const isFile = !menu.isDir;
+    /** Textures / model JSON can be handed to the in-app asset clipboard. */
+    const assetKind = isFile ? assetKindFromPath(target) : null;
     const mark = (state: ProgressState) => () => {
       const list = isFile ? [target] : files.filter((f) => f.path.startsWith(`${target}/`)).map((f) => f.path);
       void (async () => {
@@ -537,6 +539,22 @@ export function useFileMenu(activePath: string | null): {
             { label: '标记为已修改', onClick: mark('modified') },
             { label: '标记为沿用原版', onClick: mark('vanilla') },
             { label: '', separator: true, onClick: () => undefined },
+            ...(assetKind
+              ? [
+                  {
+                    label: assetKind === 'texture' ? '复制贴图' : '复制模型',
+                    onClick: () => {
+                      const name = assetBaseName(target);
+                      copyAsset(assetKind, target);
+                      if (assetKind === 'texture') {
+                        notify('info', `已复制贴图：${name}`, '在贴图面板 Ctrl+V 或拖到画布粘贴');
+                      } else {
+                        notify('info', `已复制模型：${name}`, '在模型面板 Ctrl+V 打开');
+                      }
+                    },
+                  } satisfies MenuItem,
+                ]
+              : []),
             {
               label: '复制路径',
               onClick: () => {
@@ -571,7 +589,9 @@ export function useFileMenu(activePath: string | null): {
     openMenu(event, path, isDir) {
       event.preventDefault();
       event.stopPropagation();
-      setActivePath(isDir ? activePath : path);
+      // Right-clicking is not selection: menu actions carry their own target
+      // path. Changing activePath here would blank editors such as the model
+      // workspace when the user only wants to copy a texture.
       setMenu({ x: event.clientX, y: event.clientY, path, isDir });
     },
     openNew(dir) {

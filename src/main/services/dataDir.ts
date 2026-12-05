@@ -34,48 +34,169 @@ const SKIPPED_ENTRIES = new Set([
   'data-location.json',
 ]);
 
+/**
+ * Chromium's own profile storage. These LevelDB/SQLite files are held open by
+ * the running browser process, so a copy during migration is expected to fail;
+ * Electron recreates them in the target folder on the next start. They are
+ * therefore reported as "skipped" instead of "failed" — a failed migration must
+ * mean real user data (logs / recent projects / caches) could not be copied.
+ */
+const RUNTIME_ENTRIES = new Set([
+  'network',
+  'local storage',
+  'session storage',
+  'indexeddb',
+  'databases',
+  'webstorage',
+  'service worker',
+  'shared dictionary',
+  'extensions',
+  'extension state',
+  'sync extension settings',
+  'local extension settings',
+  'managed extension settings',
+  'file system',
+  'cachestorage',
+  'gpu cache',
+  'preferences',
+  'secure preferences',
+]);
+
+function isRuntimeEntry(entry: string): boolean {
+  return RUNTIME_ENTRIES.has(entry.toLowerCase());
+}
+
 export interface DataDirChangeResult {
   dataDir: string;
   defaultDataDir: string;
   copied: string[];
   failed: string[];
+  /** False when locked files stopped the switch; the old location stays active. */
+  applied: boolean;
 }
 
+/**
+ * A bootstrap-time fallback happens before the log service exists (it needs the
+ * userData path itself). Remember it so `initServices()` can persist the reason
+ * into the normal diagnostic log once logging is available.
+ */
+let bootstrapWarning: string | null = null;
+
+function noteBootstrapWarning(message: string, detail?: unknown): void {
+  console.warn(message, detail ?? '');
+  const suffix = detail === undefined ? '' : ` | ${detail instanceof Error ? detail.message : String(detail)}`;
+  bootstrapWarning = `${message}${suffix}`;
+}
+
+/** Returns and clears the latest bootstrap fallback warning (if any). */
+export function consumeDataDirWarning(): string | null {
+  const warning = bootstrapWarning;
+  bootstrapWarning = null;
+  return warning;
+}
+
+/**
+ * Electron's own `--user-data-dir` switch (used by scripts/smoke.mjs for an
+ * isolated profile) must win over our bootstrap pointer: applying a custom
+ * folder on top would leak the real profile into a smoke run.
+ */
+export function hasExplicitUserDataDir(argv: readonly string[] = process.argv): boolean {
+  return argv.some((arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='));
+}
+
+function locationFilePath(): string {
+  return path.join(DEFAULT_USER_DATA_DIR, DATA_LOCATION_FILE);
+}
+
+/** Windows path comparison is case-insensitive; never treat the same folder as a move. */
+export function isSameDataPath(a: string, b: string): boolean {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/** Reads the bootstrap pointer; missing/invalid files yield `null` (default). */
 function readConfiguredDir(): string | null {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(path.join(DEFAULT_USER_DATA_DIR, DATA_LOCATION_FILE), 'utf8');
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const value = (parsed as { dataDir?: unknown }).dataDir;
-    if (typeof value !== 'string' || !value.trim() || !path.isAbsolute(value)) return null;
-    return path.resolve(value);
+    raw = fs.readFileSync(locationFilePath(), 'utf8');
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') console.warn('[dataDir] 无法读取数据位置配置，回退默认路径', err);
+    if (code !== 'ENOENT') noteBootstrapWarning('[dataDir] 无法读取数据位置配置，回退默认路径', err);
     return null;
   }
+  let parsed: unknown;
+  try {
+    // Editors / PowerShell may store the pointer with a UTF-8 BOM; JSON.parse
+    // rejects it, which would silently fall back to the default folder.
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch (err) {
+    noteBootstrapWarning('[dataDir] 数据位置配置不是合法 JSON，回退默认路径', err);
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    noteBootstrapWarning('[dataDir] 数据位置配置格式无效，回退默认路径');
+    return null;
+  }
+  const value = (parsed as { dataDir?: unknown }).dataDir;
+  if (typeof value !== 'string' || !value.trim()) {
+    noteBootstrapWarning('[dataDir] 数据位置配置缺少路径，回退默认路径');
+    return null;
+  }
+  if (!path.isAbsolute(value.trim())) {
+    noteBootstrapWarning('[dataDir] 数据位置配置不是绝对路径，回退默认路径', value);
+    return null;
+  }
+  return path.resolve(value.trim());
+}
+
+/** Creates a probe file so a read-only / offline drive is detected up front. */
+function assertWritableDirectory(dir: string): void {
+  const probe = path.join(dir, `.linghue-write-test-${process.pid}-${Date.now()}.tmp`);
+  fs.writeFileSync(probe, '');
+  fs.rmSync(probe, { force: true });
 }
 
 /**
  * Applies the persisted custom data directory (must run before the single
  * instance lock / app ready / service construction). Falls back to Electron's
  * default userData folder when the pointer is missing, invalid or unreadable.
+ *
+ * `DEFAULT_USER_DATA_DIR` is captured while this module loads, i.e. before any
+ * `app.setPath()` call, so it stays the real default.
  */
 export function applyConfiguredDataDir(): string {
-  const configured = readConfiguredDir();
-  if (!configured || path.resolve(configured) === path.resolve(DEFAULT_USER_DATA_DIR)) {
+  if (hasExplicitUserDataDir()) {
+    console.log(
+      '[dataDir] 检测到 --user-data-dir 启动参数，保持隔离数据目录',
+      DEFAULT_USER_DATA_DIR,
+    );
     return DEFAULT_USER_DATA_DIR;
   }
+
+  const configured = readConfiguredDir();
+  if (!configured) return DEFAULT_USER_DATA_DIR;
+  if (isSameDataPath(configured, DEFAULT_USER_DATA_DIR)) return DEFAULT_USER_DATA_DIR;
+
   try {
     fs.mkdirSync(configured, { recursive: true });
+    assertWritableDirectory(configured);
     app.setPath('userData', configured);
-    // Keep Chromium's localStorage/IndexedDB in the same custom folder.
-    app.setPath('sessionData', configured);
-    return configured;
   } catch (err) {
-    console.warn('[dataDir] 自定义数据目录不可用，回退默认路径', err);
+    noteBootstrapWarning('[dataDir] 自定义数据目录不可用，回退默认路径', `${configured}：${err instanceof Error ? err.message : String(err)}`);
     return DEFAULT_USER_DATA_DIR;
   }
+
+  // Chromium's localStorage/IndexedDB follow userData, but sessionData is a
+  // separate path on some platforms; keep them together inside the custom dir.
+  try {
+    app.setPath('sessionData', configured);
+  } catch (err) {
+    noteBootstrapWarning('[dataDir] 无法把会话数据放入自定义目录，继续使用自定义用户数据目录', `${configured}：${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  console.log('[dataDir] 已启用自定义数据目录', configured);
+  return configured;
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -88,23 +209,31 @@ function isInside(parent: string, child: string): boolean {
  * bootstrap pointer. The caller is responsible for relaunching the app.
  *
  * Existing files in the target are overwritten by the current data; read-only
- * or locked Chromium storage entries are reported in `failed` instead of making
- * the whole migration fail.
+ * or locked Chromium runtime storage entries are skipped (Electron recreates
+ * them), while genuinely locked user data is reported in `failed` instead of
+ * making the whole migration fail. Callers must surface a non-empty `failed`.
  */
 export async function changeDataDirectory(target: string | null): Promise<DataDirChangeResult> {
   const current = path.resolve(app.getPath('userData'));
-  const next = target?.trim() ? path.resolve(target.trim()) : DEFAULT_USER_DATA_DIR;
+  const trimmed = typeof target === 'string' ? target.trim() : '';
+  const next = trimmed ? path.resolve(trimmed) : DEFAULT_USER_DATA_DIR;
   const result: DataDirChangeResult = {
     dataDir: next,
     defaultDataDir: DEFAULT_USER_DATA_DIR,
     copied: [],
     failed: [],
+    applied: false,
   };
-  if (next === current) return result;
+  const skippedRuntime: string[] = [];
+  if (isSameDataPath(next, current)) {
+    console.log('[dataDir] 数据位置未变化', current);
+    return result;
+  }
   if (isInside(current, next) || isInside(next, current)) {
     throw new Error('新位置不能与当前数据目录互相嵌套');
   }
 
+  console.log('[dataDir] 开始迁移数据目录', { from: current, to: next });
   await fsp.mkdir(next, { recursive: true });
   let entries: string[] = [];
   try {
@@ -121,13 +250,27 @@ export async function changeDataDirectory(target: string | null): Promise<DataDi
       });
       result.copied.push(entry);
     } catch (err) {
+      if (isRuntimeEntry(entry)) {
+        // Chromium holds these open; it will recreate them in the new profile.
+        skippedRuntime.push(entry);
+        console.log(`[dataDir] 跳过运行中的 Chromium 存储 ${entry}`);
+        continue;
+      }
       result.failed.push(entry);
-      console.warn(`[dataDir] 复制 ${entry} 失败`, err);
+      console.warn(`[dataDir] 复制 ${entry} 失败（文件可能被占用）`, err);
     }
   }
 
-  const locationFile = path.join(DEFAULT_USER_DATA_DIR, DATA_LOCATION_FILE);
-  if (next === DEFAULT_USER_DATA_DIR) {
+  // Locked user data means the copy is incomplete: keep the old location
+  // active instead of switching the app to a half-migrated folder. The target
+  // keeps what was copied so a retry only refreshes it.
+  if (result.failed.length > 0) {
+    console.warn('[dataDir] 迁移未完成，保留原数据位置', result.failed);
+    return result;
+  }
+
+  const locationFile = locationFilePath();
+  if (isSameDataPath(next, DEFAULT_USER_DATA_DIR)) {
     await fsp.rm(locationFile, { force: true });
   } else {
     await fsp.mkdir(DEFAULT_USER_DATA_DIR, { recursive: true });
@@ -137,5 +280,12 @@ export async function changeDataDirectory(target: string | null): Promise<DataDi
       'utf8',
     );
   }
+  result.applied = true;
+  console.log('[dataDir] 数据目录迁移完成', {
+    to: next,
+    copied: result.copied.length,
+    failed: result.failed.length,
+    skippedRuntime: skippedRuntime.length,
+  });
   return result;
 }

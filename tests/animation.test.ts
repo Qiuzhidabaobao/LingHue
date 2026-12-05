@@ -58,17 +58,34 @@ describe('animation meta helpers (M2/M3 共用)', () => {
   it('converts to a Bedrock flipbook entry', () => {
     const animation = { frametime: 4, interpolate: true, frames: [0, 2, 1], frameTimes: [4, 4, 4] };
     const entry = toFlipbookEntry('assets/minecraft/textures/block/fire_0.png', animation);
-    expect(entry.flipbook_texture).toBe('block/fire_0');
+    expect(entry.flipbook_texture).toBe('textures/blocks/fire_0');
     expect(entry.atlas_tile).toBe('fire_0');
     expect(entry.ticks_per_frame).toBe(4);
     expect(entry.frames).toEqual([0, 2, 1]);
     expect(entry.blend_frames).toBe(true);
   });
 
-  it('keeps custom frame times in the flipbook entry', () => {
+  it('keeps custom frame times by repeating frame indices', () => {
     const animation = { frametime: 2, interpolate: false, frames: [0, 1], frameTimes: [2, 9] };
     const entry = toFlipbookEntry('assets/minecraft/textures/block/a.png', animation);
-    expect(entry.frames).toEqual([0, { index: 1, time: 9 }]);
+    // 基岩 frames 只接受整数；9 tick 用 5 次重复（10 tick）近似。
+    expect(entry.frames).toEqual([0, 1, 1, 1, 1, 1]);
+  });
+
+  it('omits frames when Java only declares frametime', () => {
+    const animation = { frametime: 2, interpolate: true, frames: [], frameTimes: [] };
+    const entry = toFlipbookEntry('assets/minecraft/textures/block/water_still.png', animation);
+    expect(entry.frames).toBeUndefined();
+    expect(entry.ticks_per_frame).toBe(2);
+    expect(entry.blend_frames).toBe(true);
+  });
+
+  it('uses the shortest frame time as the benchmark instead of slowing short frames', () => {
+    const animation = { frametime: 4, interpolate: false, frames: [0, 1], frameTimes: [4, 1] };
+    const entry = toFlipbookEntry('assets/minecraft/textures/block/a.png', animation);
+    // 基准取 1 tick：帧 0 重复 4 次、帧 1 重复 1 次，总时长与 Java 一致。
+    expect(entry.ticks_per_frame).toBe(1);
+    expect(entry.frames).toEqual([0, 0, 0, 0, 1]);
   });
 
   it('converts colours to and from hex', () => {

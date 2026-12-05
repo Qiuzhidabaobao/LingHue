@@ -18,6 +18,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useQueueStore } from '../../store/queueStore';
 import { navigateQueue } from '../../queue/queueNavigation';
+import { matchesShortcut } from '../../shortcuts';
 import { showModelWorkspaceTab } from '../../components/workspace/ModelWorkspaceSidebar';
 import { ModelToolRail } from './components/ModelToolRail';
 import {
@@ -28,6 +29,7 @@ import {
 import { NewModelDialog } from './components/NewModelDialog';
 import { useModelWorkspaceStore } from './state/workspaceStore';
 import { useModelSession } from './session';
+import { useModelAssetDrop } from './modelTextureActions';
 import './model.css';
 
 /** Which file the module-level hidden-element list belongs to. */
@@ -129,6 +131,8 @@ export function ModelEditor(): React.ReactElement {
   const [vertexSnap, setVertexSnap] = useState(true);
   const viewportRef = useRef<ModelViewportHandle>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Round 2 M3: internal texture/model drags, OS file drops and Ctrl+V paste.
+  const assetDrop = useModelAssetDrop();
 
   const isModel = Boolean(activePath && modelNameFromPath(activePath));
   const isBlockstate = Boolean(activePath && blockstateNameFromPath(activePath));
@@ -168,15 +172,23 @@ export function ModelEditor(): React.ReactElement {
     });
   }, [activePath, info]);
 
-  // Undo/redo keyboard shortcut, scoped to the model workspace.
+  // Undo/redo keyboard shortcut, scoped to the model workspace. Bindings come
+  // from the shared registry (Settings → 快捷键), with a second editable redo
+  // binding so Ctrl+Shift+Z keeps working by default.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const mod = event.ctrlKey || event.metaKey;
-      if (!mod) return;
-      const key = event.key.toLowerCase();
-      if (key !== 'z' && key !== 'y') return;
+      if (event.defaultPrevented) return;
+      const undo = matchesShortcut(event, 'model.undo');
+      const redo =
+        matchesShortcut(event, 'model.redo') || matchesShortcut(event, 'model.redoAlt');
+      if (!undo && !redo) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return;
+      if (
+        target &&
+        (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)
+      ) {
+        return;
+      }
       const root = rootRef.current;
       const active = document.activeElement;
       const inside =
@@ -184,7 +196,7 @@ export function ModelEditor(): React.ReactElement {
       if (!inside && active !== document.body) return;
       event.preventDefault();
       event.stopPropagation();
-      if (key === 'y' || (key === 'z' && event.shiftKey)) useModelSession.getState().redo();
+      if (redo) useModelSession.getState().redo();
       else useModelSession.getState().undo();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -193,7 +205,7 @@ export function ModelEditor(): React.ReactElement {
 
   if (!activePath || (!isModel && !isBlockstate)) {
     return (
-      <div className="lh-panel lh-mmodel" ref={rootRef}>
+      <div className="lh-panel lh-mmodel" ref={rootRef} {...assetDrop.dropProps}>
         <div className="lh-panel-empty">
           <div style={{ fontSize: 28, opacity: 0.4 }}>▦</div>
           <div>从左侧文件树选择 models/ 或 blockstates/ 下的 JSON 文件</div>
@@ -201,6 +213,7 @@ export function ModelEditor(): React.ReactElement {
             模型文件在 3D 画布中编辑：移动、旋转、缩放、枢轴与顶点捕捉在左侧工具条；JSON 与文本在顶部标签。
           </div>
         </div>
+        {assetDrop.overlay}
       </div>
     );
   }
@@ -210,7 +223,11 @@ export function ModelEditor(): React.ReactElement {
 
   if (isBlockstate) {
     return (
-      <div className="lh-panel lh-mpanel lh-mmodel lh-mmodel-simple" ref={rootRef}>
+      <div
+        className="lh-panel lh-mpanel lh-mmodel lh-mmodel-simple"
+        ref={rootRef}
+        {...assetDrop.dropProps}
+      >
         <div className="lh-mmodel-blockstate">
           <div className="lh-mmodel-blockstate-mark">▤</div>
           <div className="lh-mmodel-blockstate-title">blockstate 文件</div>
@@ -258,6 +275,7 @@ export function ModelEditor(): React.ReactElement {
           )}
         </div>
         <NewModelDialog />
+        {assetDrop.overlay}
       </div>
     );
   }
@@ -270,7 +288,7 @@ export function ModelEditor(): React.ReactElement {
   const issueCount = issues.length;
 
   return (
-    <div className="lh-panel lh-mpanel lh-mmodel" ref={rootRef}>
+    <div className="lh-panel lh-mpanel lh-mmodel" ref={rootRef} {...assetDrop.dropProps}>
       <div className="lh-mmodel-workspace">
         <ModelToolRail
           tool={tool}
@@ -397,6 +415,12 @@ export function ModelEditor(): React.ReactElement {
             </div>
           )}
 
+          {!loadingDoc && model && (
+            <div className="lh-mmodel-drop-tip" title="内部贴图拖入会加入贴图库并绑定选中面；模型文件拖入会直接打开">
+              可拖入贴图加入贴图库 / 拖入模型打开，Ctrl+V 粘贴
+            </div>
+          )}
+
           <button
             type="button"
             className={`lh-mmodel-issues${issueCount > 0 ? ' has-issues' : ''}`}
@@ -414,6 +438,7 @@ export function ModelEditor(): React.ReactElement {
       </div>
 
       <NewModelDialog />
+      {assetDrop.overlay}
     </div>
   );
 }

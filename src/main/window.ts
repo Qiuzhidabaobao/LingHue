@@ -1,14 +1,17 @@
 import { BrowserWindow, shell } from 'electron';
 import path from 'node:path';
+import { attachWindowStateTracking, getRestoredWindowState } from './services/windowState';
 
 export interface WindowOptions {
   devServerUrl?: string;
 }
 
 export function createMainWindow(options: WindowOptions): BrowserWindow {
+  // Restore the last size/position (clamped to the current displays) before the
+  // window is constructed so it never flashes at the wrong geometry.
+  const restored = getRestoredWindowState();
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    ...restored.bounds,
     minWidth: 1100,
     minHeight: 680,
     show: false,
@@ -25,7 +28,12 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
     },
   });
 
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (restored.maximized) win.maximize();
+    win.show();
+  });
+
+  attachWindowStateTracking(win);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) void shell.openExternal(url);

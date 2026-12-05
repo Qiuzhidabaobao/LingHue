@@ -6,6 +6,7 @@ import { strFromU8 } from 'fflate';
 import { ProjectStore } from '../src/main/services/projectStore';
 import { runBatchExport, runExport, validateExport } from '../src/main/services/exportEngine';
 import { BUILTIN_VERSION_DATA } from '../src/shared/data/versions';
+import { buildVanillaIndex } from '../src/shared/bedrock/vanillaIndex';
 import { unpackZip } from '../src/main/utils/zip';
 import type { FileEntry, ReferenceManifest } from '../src/shared/types';
 
@@ -82,6 +83,16 @@ function readJson(zip: Map<string, Uint8Array>, entryPath: string): any {
   const data = zip.get(entryPath);
   if (!data) throw new Error(`ZIP 中缺少 ${entryPath}`);
   return JSON.parse(strFromU8(data));
+}
+
+/** Finds the terrain atlas short name whose texture path matches `texturePath`. */
+function terrainKeyForPath(terrain: any, texturePath: string): string | undefined {
+  for (const [key, value] of Object.entries(terrain?.texture_data ?? {})) {
+    const textures = (value as any)?.textures;
+    const path = typeof textures === 'string' ? textures : textures?.path;
+    if (path === texturePath) return key;
+  }
+  return undefined;
 }
 
 describe('exportEngine — Java', () => {
@@ -751,7 +762,7 @@ describe('exportEngine — 高版本 pack.mcmeta / items 模型适配', () => {
 });
 
 describe('exportEngine — Bedrock', () => {
-  it('生成 manifest / terrain_texture / flipbook 并丢弃模型与跳过声音', async () => {
+  it('生成 manifest / terrain_texture / item_texture / flipbook 并丢弃模型与跳过声音', async () => {
     const { store } = await newProject();
     await seedProject(store);
     await put(
@@ -781,15 +792,33 @@ describe('exportEngine — Bedrock', () => {
     expect(zip.has('textures/items/b.png')).toBe(true);
     expect(zip.has('assets/minecraft/textures/block/a.png')).toBe(false);
 
+    // terrain_texture.json keys are short names, never `blocks/...` paths.
     const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
-    expect(terrain.texture_data['blocks/a']).toEqual({ textures: { path: 'textures/blocks/a' } });
-    expect(terrain.texture_data['blocks/anim']).toEqual({ textures: { path: 'textures/blocks/anim' } });
-    expect(terrain.texture_data['custom/old']).toEqual({ textures: 'textures/custom/old' });
+    expect(terrain.texture_data.a).toEqual({ textures: { path: 'textures/blocks/a' } });
+    expect(terrain.texture_data.anim).toEqual({ textures: { path: 'textures/blocks/anim' } });
+    expect(terrain.texture_data['blocks/a']).toBeUndefined();
+    expect(terrain.texture_data['blocks/anim']).toBeUndefined();
+    // Legacy invalid keys from older exports are migrated to schema-legal short
+    // names instead of being preserved (which would break the whole atlas).
+    expect(terrain.texture_data.old).toEqual({ textures: 'textures/custom/old' });
+    expect(terrain.texture_data['custom/old']).toBeUndefined();
+    // Items belong to item_texture.json, not to the terrain atlas.
+    expect(terrain.texture_data.b).toBeUndefined();
 
+    const itemTexture = readJson(zip, 'textures/item_texture.json') as any;
+    expect(itemTexture.texture_name).toBe('atlas.items');
+    expect(itemTexture.texture_data.b).toEqual({ textures: { path: 'textures/items/b' } });
+    expect(itemTexture.texture_data['items/b']).toBeUndefined();
+    expect(itemTexture.texture_data.a).toBeUndefined();
+
+    // flipbook_textures.json is a top-level array, keyed to the terrain short name.
     const flipbook = readJson(zip, 'textures/flipbook_textures.json') as any;
-    expect(flipbook.flipbook_textures).toHaveLength(1);
-    expect(flipbook.flipbook_textures[0].flipbook_texture).toBe('textures/blocks/anim');
-    expect(flipbook.flipbook_textures[0].ticks_per_frame).toBe(2);
+    expect(Array.isArray(flipbook)).toBe(true);
+    expect(flipbook).toHaveLength(1);
+    expect(flipbook[0].flipbook_texture).toBe('textures/blocks/anim');
+    expect(flipbook[0].atlas_tile).toBe('anim');
+    expect(flipbook[0].ticks_per_frame).toBe(2);
+    expect(flipbook[0].blend_frames).toBe(true);
 
     expect(zip.has('assets/minecraft/models/block/a.json')).toBe(false);
     expect(zip.has('assets/minecraft/blockstates/a.json')).toBe(false);
@@ -802,6 +831,564 @@ describe('exportEngine — Bedrock', () => {
     const lang = strFromU8(zip.get('texts/en_US.lang')!);
     expect(lang).toContain('block.minecraft.stone=Stone');
     expect(zip.has('pack_icon.png')).toBe(true);
+  });
+
+  it('把 Java 现代纹理名映射为基岩版仍在使用的旧版名', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/grass_block_top.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/oak_planks.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/item/oak_door.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-legacy-names.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+
+    const zip = await readZip(out);
+    expect(zip.has('textures/blocks/grass_top.png')).toBe(true);
+    expect(zip.has('textures/blocks/planks_oak.png')).toBe(true);
+    expect(zip.has('textures/items/door_wood.png')).toBe(true);
+    expect(zip.has('textures/blocks/grass_block_top.png')).toBe(false);
+    expect(zip.has('textures/blocks/oak_planks.png')).toBe(false);
+    expect(zip.has('textures/items/oak_door.png')).toBe(false);
+
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data.grass_top).toEqual({ textures: { path: 'textures/blocks/grass_top' } });
+    expect(terrain.texture_data.planks_oak).toEqual({ textures: { path: 'textures/blocks/planks_oak' } });
+    expect(terrain.texture_data.grass_block_top).toBeUndefined();
+    expect(terrain.texture_data.oak_planks).toBeUndefined();
+
+    const itemTexture = readJson(zip, 'textures/item_texture.json') as any;
+    expect(itemTexture.texture_data.door_wood).toEqual({ textures: { path: 'textures/items/door_wood' } });
+    expect(itemTexture.texture_data.oak_door).toBeUndefined();
+  });
+
+  it('所有生成的图集短名都符合基岩版 schema（不含 / 且为小写短名）', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/a.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/Bad Name.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/anim.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/anim.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 2, frames: [0, 1] } }),
+    );
+    await put(store, 'assets/minecraft/textures/item/b.png', PNG_1X1);
+    await put(store, 'assets/mymod/textures/block/x.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-schema.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    const itemTexture = readJson(zip, 'textures/item_texture.json') as any;
+
+    const keys = [...Object.keys(terrain.texture_data), ...Object.keys(itemTexture.texture_data)];
+    expect(keys.length).toBeGreaterThanOrEqual(5);
+    for (const key of keys) {
+      expect(key, `图集键 ${key} 不符合 schema`).toMatch(/^[a-z0-9_:.\-]+$/);
+    }
+    // The file stem is sanitised instead of leaking `/` or spaces into the key.
+    expect(terrain.texture_data.bad_name).toEqual({ textures: { path: 'textures/blocks/Bad Name' } });
+    expect(terrain.texture_data['mymod:x']).toEqual({ textures: { path: 'textures/mymod/blocks/x' } });
+
+    const flipbook = readJson(zip, 'textures/flipbook_textures.json') as any;
+    for (const entry of flipbook) {
+      expect(entry.atlas_tile).toMatch(/^[a-z0-9_:.\-]+$/);
+    }
+  });
+
+  it('自定义命名空间保留原纹理名并生成 namespace:短名 键', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/mymod/textures/block/x.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-custom-namespace.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    // Folder mapping still applies to custom namespaces, but the stem is untouched.
+    expect(zip.has('textures/mymod/blocks/x.png')).toBe(true);
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data['mymod:x']).toEqual({ textures: { path: 'textures/mymod/blocks/x' } });
+    expect(terrain.texture_data.x).toBeUndefined();
+  });
+
+  it('同一图集中不同路径产生同名短名时追加 _2 后缀', async () => {
+    const { store } = await newProject();
+    // "foo bar" and "foo_bar" both sanitise to the short name `foo_bar`.
+    await put(store, 'assets/minecraft/textures/block/foo bar.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/foo_bar.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-collisions.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data.foo_bar).toEqual({ textures: { path: 'textures/blocks/foo bar' } });
+    expect(terrain.texture_data.foo_bar_2).toEqual({ textures: { path: 'textures/blocks/foo_bar' } });
+    for (const key of Object.keys(terrain.texture_data)) {
+      expect(key).toMatch(/^[a-z0-9_:.\-]+$/);
+    }
+  });
+
+  it('保留已有图集的其它条目与字段，生成条目覆盖同名键', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/a.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/terrain_texture.json',
+      JSON.stringify({
+        resource_pack_name: 'handwritten',
+        texture_name: 'atlas.terrain',
+        padding: 2,
+        author_note: 'keep-me',
+        texture_data: {
+          a: { textures: 'textures/stale/a' },
+          keep: { textures: 'textures/custom/keep' },
+        },
+      }),
+    );
+
+    const out = outputPath(store, 'bedrock-merge.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    // Other fields and unrelated entries survive the merge.
+    expect(terrain.padding).toBe(2);
+    expect(terrain.author_note).toBe('keep-me');
+    expect(terrain.texture_data.keep).toEqual({ textures: 'textures/custom/keep' });
+    // A generated entry refreshes the path of a same-named hand-written key.
+    expect(terrain.texture_data.a).toEqual({ textures: { path: 'textures/blocks/a' } });
+  });
+
+  it('动画条目的 atlas_tile 与对应 terrain 短名一致', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/grass_block_top.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/grass_block_top.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 3, frames: [0, 1] } }),
+    );
+    await put(store, 'assets/mymod/textures/block/anim.png', PNG_1X1);
+    await put(
+      store,
+      'assets/mymod/textures/block/anim.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 1, frames: [0], interpolate: true } }),
+    );
+
+    const out = outputPath(store, 'bedrock-flipbook-keys.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    const flipbook = readJson(zip, 'textures/flipbook_textures.json') as any;
+    expect(Array.isArray(flipbook)).toBe(true);
+    expect(flipbook).toHaveLength(2);
+
+    const byTexture = new Map<string, any>(flipbook.map((entry: any) => [entry.flipbook_texture, entry]));
+    for (const [texturePath, expectedTile] of [
+      ['textures/blocks/grass_top', 'grass_top'],
+      ['textures/mymod/blocks/anim', 'mymod:anim'],
+    ] as const) {
+      const entry = byTexture.get(texturePath);
+      expect(entry, `flipbook 缺少 ${texturePath}`).toBeTruthy();
+      const terrainKey = terrainKeyForPath(terrain, texturePath);
+      expect(terrainKey).toBe(expectedTile);
+      expect(entry.atlas_tile).toBe(terrainKey);
+    }
+    expect(byTexture.get('textures/blocks/grass_top').ticks_per_frame).toBe(3);
+  });
+
+  it('把旧的 { flipbook_textures: [...] } 包装迁移为顶层数组并保留条目', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/anim.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/anim.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 2, frames: [0, 1] } }),
+    );
+    await put(
+      store,
+      'assets/minecraft/textures/flipbook_textures.json',
+      JSON.stringify({
+        flipbook_textures: [
+          { flipbook_texture: 'textures/blocks/old', atlas_tile: 'old', ticks_per_frame: 4, frames: [0, 1] },
+          { flipbook_texture: 'textures/blocks/anim', atlas_tile: 'stale', ticks_per_frame: 9 },
+        ],
+      }),
+    );
+
+    const out = outputPath(store, 'bedrock-flipbook-migrate.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    const flipbook = readJson(zip, 'textures/flipbook_textures.json') as any;
+    expect(Array.isArray(flipbook)).toBe(true);
+    expect(flipbook).toHaveLength(2);
+    const old = flipbook.find((entry: any) => entry.flipbook_texture === 'textures/blocks/old');
+    expect(old.ticks_per_frame).toBe(4);
+    // The generated entry replaces the stale one with the same flipbook_texture.
+    const anim = flipbook.find((entry: any) => entry.flipbook_texture === 'textures/blocks/anim');
+    expect(anim.atlas_tile).toBe('anim');
+    expect(anim.ticks_per_frame).toBe(2);
+  });
+
+  it('增量导出只为本次打包的纹理生成图集与翻页条目', async () => {
+    const { store } = await newProject();
+    await seedProject(store);
+    await put(
+      store,
+      'assets/minecraft/textures/terrain_texture.json',
+      JSON.stringify({ texture_data: { keep: { textures: 'textures/custom/keep' } } }),
+    );
+    await put(store, 'assets/mymod/textures/block/x.png', PNG_1X1);
+    await store.setProgress('assets/mymod/textures/block/x.png', 'modified');
+
+    const out = outputPath(store, 'bedrock-incremental.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'incremental', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    expect(zip.has('textures/mymod/blocks/x.png')).toBe(true);
+    // Unmarked seed textures are not packed.
+    expect(zip.has('textures/blocks/a.png')).toBe(false);
+    expect(zip.has('textures/items/b.png')).toBe(false);
+    expect(zip.has('textures/blocks/anim.png')).toBe(false);
+
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data['mymod:x']).toEqual({ textures: { path: 'textures/mymod/blocks/x' } });
+    expect(terrain.texture_data.keep).toEqual({ textures: 'textures/custom/keep' });
+    // No registry entry may point at a PNG this archive does not contain.
+    expect(terrain.texture_data.a).toBeUndefined();
+    expect(terrain.texture_data.anim).toBeUndefined();
+    // No item was packed and no hand-written item atlas exists.
+    expect(zip.has('textures/item_texture.json')).toBe(false);
+    // anim.png is not packed, so its .mcmeta must not create a flipbook entry.
+    expect(zip.has('textures/flipbook_textures.json')).toBe(false);
+  });
+});
+
+function vanillaIndexFixture() {
+  return buildVanillaIndex({
+    version: '1.26.60.5',
+    source: 'github',
+    fetchedAt: '2026-12-06T00:00:00.000Z',
+    terrain: {
+      texture_data: {
+        // 原版同一个键可能承载多个变体路径；导出绝不能把它压成单路径。
+        stone: ['textures/blocks/stone', 'textures/blocks/stone_granite'],
+        granite: 'textures/blocks/stone_granite',
+        grass_top: 'textures/blocks/grass_top',
+        still_water: 'textures/blocks/water_still',
+      },
+    },
+    item: { texture_data: { door_wood: 'textures/items/door_wood' } },
+    flipbook: [
+      {
+        flipbook_texture: 'textures/blocks/water_still',
+        atlas_tile: 'still_water',
+        ticks_per_frame: 2,
+        replicate: 2,
+      },
+    ],
+    texturesList: [
+      'textures/blocks/stone',
+      'textures/blocks/stone_granite',
+      'textures/blocks/grass_top',
+      'textures/blocks/water_still',
+      'textures/items/door_wood',
+    ],
+    blocks: { 'minecraft:stone': { textures: { up: 'stone' } } },
+  });
+}
+
+describe('exportEngine — 基岩版动态原版索引', () => {
+  it('按 Mojang 原版索引修正贴图路径，且不覆盖原版多路径键', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/stone.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/granite.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/water_still.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/water_still.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 3, frames: [0] } }),
+    );
+    await put(store, 'assets/minecraft/textures/block/custom_thing.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/item/oak_door.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-dynamic-index.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: vanillaIndexFixture(), source: 'github' } },
+    );
+
+    const zip = await readZip(out);
+    // Java granite → Bedrock stone_granite，而不是不存在的 granite.png。
+    expect(zip.has('textures/blocks/stone_granite.png')).toBe(true);
+    expect(zip.has('textures/blocks/granite.png')).toBe(false);
+    expect(zip.has('textures/blocks/stone.png')).toBe(true);
+    expect(zip.has('textures/blocks/custom_thing.png')).toBe(true);
+    expect(zip.has('textures/items/door_wood.png')).toBe(true);
+
+    const terrain = readJson(zip, 'textures/terrain_texture.json') as any;
+    // 原版键不重建：stone 是 [stone, stone_granite, ...] 的变体数组，
+    // 单路径覆盖会把花岗岩/闪长岩一起抹掉。
+    expect(terrain.texture_data.stone).toBeUndefined();
+    expect(terrain.texture_data.granite).toBeUndefined();
+    expect(terrain.texture_data.grass_top).toBeUndefined();
+    // 自定义贴图仍需要图集键（供行为包方块/物品引用）。
+    expect(terrain.texture_data.custom_thing).toEqual({ textures: { path: 'textures/blocks/custom_thing' } });
+
+    // 物品贴图只覆盖原版路径，不需要重写 item_texture.json。
+    expect(zip.has('textures/item_texture.json')).toBe(false);
+
+    const flipbook = readJson(zip, 'textures/flipbook_textures.json') as any;
+    expect(flipbook).toHaveLength(1);
+    expect(flipbook[0]).toMatchObject({
+      flipbook_texture: 'textures/blocks/water_still',
+      atlas_tile: 'still_water',
+      ticks_per_frame: 3,
+      replicate: 2,
+      frames: [0],
+    });
+
+    // Mojang 官方 textures_list.json：列出本次打包的全部贴图。
+    const list = readJson(zip, 'textures/textures_list.json') as string[];
+    expect(list).toContain('textures/blocks/stone');
+    expect(list).toContain('textures/blocks/stone_granite');
+    expect(list).toContain('textures/blocks/water_still');
+    expect(list).toContain('textures/items/door_wood');
+    expect(list).toContain('textures/blocks/custom_thing');
+
+    expect(result.issues.some((issue) => issue.code === 'bedrock.vanilla-index')).toBe(true);
+    const remapped = result.issues.find((issue) => issue.code === 'bedrock.texture-remapped');
+    expect(remapped?.message).toContain('granite');
+    expect(remapped?.message).toContain('stone_granite');
+  });
+
+  it('Mojang 更新索引时在导出报告中提示新增内容', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/stone.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-vanilla-updated.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      {
+        bedrockVanilla: {
+          index: vanillaIndexFixture(),
+          source: 'github',
+          updated: true,
+          previousVersion: '1.21.90.3',
+          diff: {
+            addedTerrainKeys: ['copper_grate'],
+            removedTerrainKeys: [],
+            addedItemKeys: [],
+            removedItemKeys: [],
+            addedFlipbooks: [],
+            removedFlipbooks: [],
+            changedFlipbooks: [],
+            addedFiles: ['textures/blocks/copper_grate'],
+            removedFiles: [],
+          },
+        },
+      },
+    );
+    const updated = result.issues.find((issue) => issue.code === 'bedrock.vanilla-updated');
+    expect(updated?.message).toContain('1.21.90.3 → 1.26.60.5');
+    expect(updated?.message).toContain('copper_grate');
+  });
+
+  it('物品贴图动画被明确降级而非写出无效 flipbook', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/item/clock.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/item/clock.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 2, frames: [0] } }),
+    );
+
+    const out = outputPath(store, 'bedrock-item-animation.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: vanillaIndexFixture(), source: 'github' } },
+    );
+    expect(result.issues.some((issue) => issue.code === 'flipbook.item-unsupported')).toBe(true);
+    const zip = await readZip(out);
+    expect(zip.has('textures/flipbook_textures.json')).toBe(false);
+  });
+  it('子目录里的同名贴图不会被裸文件名劫持到原版路径', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/furniture/stone.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-subdir.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: vanillaIndexFixture(), source: 'github' } },
+    );
+    const zip = await readZip(out);
+    expect(zip.has('textures/blocks/furniture/stone.png')).toBe(true);
+    expect(zip.has('textures/blocks/stone.png')).toBe(false);
+  });
+
+  it('两个源贴图被修正到同一路径时保留规范文件并警告，而不是硬失败', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/granite.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/stone_granite.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-collision.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: vanillaIndexFixture(), source: 'github' } },
+    );
+    expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+    expect(result.issues.some((issue) => issue.code === 'bedrock.texture-collision')).toBe(true);
+    const zip = await readZip(out);
+    expect(zip.has('textures/blocks/stone_granite.png')).toBe(true);
+  });
+
+  it('离线且无原版索引时不为 minecraft 命名空间写图集键，只覆盖 PNG', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/stone.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-offline.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: null, error: 'offline' } },
+    );
+    const zip = await readZip(out);
+    expect(zip.has('textures/blocks/stone.png')).toBe(true);
+    expect(zip.has('textures/terrain_texture.json')).toBe(false);
+    expect(result.issues.some((issue) => issue.code === 'bedrock.atlas-offline')).toBe(true);
+    expect(result.issues.some((issue) => issue.code === 'bedrock.vanilla-unavailable')).toBe(true);
+  });
+
+  it('离线时自定义新贴图仍会生成图集键', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/demo_block.png', PNG_1X1);
+
+    const out = outputPath(store, 'bedrock-offline-custom.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: null, error: 'offline' } },
+    );
+    const terrain = readJson(await readZip(out), 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data.demo_block).toEqual({ textures: { path: 'textures/blocks/demo_block' } });
+  });
+
+  it('手写图集带 // 注释时仍能解析并合并', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/a.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/terrain_texture.json',
+      '// Mojang 官方片段\n' +
+        JSON.stringify({
+          texture_data: { keep: { textures: 'textures/custom/keep' } },
+        }),
+    );
+
+    const out = outputPath(store, 'bedrock-commented-atlas.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const terrain = readJson(await readZip(out), 'textures/terrain_texture.json') as any;
+    expect(terrain.texture_data.keep).toEqual({ textures: 'textures/custom/keep' });
+    expect(terrain.texture_data.a).toBeTruthy();
+  });
+
+  it('旧 flipbook 的 blocks/ 路径会补全为 textures/ 并避免重复条目', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/anim.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/anim.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 2, frames: [0] } }),
+    );
+    await put(
+      store,
+      'assets/minecraft/textures/flipbook_textures.json',
+      JSON.stringify([{ flipbook_texture: 'blocks/anim', atlas_tile: 'anim', ticks_per_frame: 9 }]),
+    );
+
+    const out = outputPath(store, 'bedrock-flipbook-path.zip');
+    const result = await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const flipbook = readJson(await readZip(out), 'textures/flipbook_textures.json') as any;
+    expect(flipbook).toHaveLength(1);
+    expect(flipbook[0].flipbook_texture).toBe('textures/blocks/anim');
+    expect(flipbook[0].ticks_per_frame).toBe(2);
+    expect(result.issues.some((issue) => issue.code === 'flipbook.path-migrated')).toBe(true);
+  });
+
+  it('同一路径属于多个图集键时，翻页动画选择首路径匹配的键', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/stone_granite.png', PNG_1X1);
+    await put(
+      store,
+      'assets/minecraft/textures/block/stone_granite.png.mcmeta',
+      JSON.stringify({ animation: { frametime: 2, frames: [0] } }),
+    );
+
+    const out = outputPath(store, 'bedrock-atlas-key.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+      undefined,
+      { bedrockVanilla: { index: vanillaIndexFixture(), source: 'github' } },
+    );
+    const flipbook = readJson(await readZip(out), 'textures/flipbook_textures.json') as any;
+    expect(flipbook[0].atlas_tile).toBe('granite');
   });
 });
 

@@ -165,6 +165,104 @@ export function rectFillPoints(x0: number, y0: number, x1: number, y1: number): 
 }
 
 // ---------------------------------------------------------------------------
+// Ellipse: pixel-centre ellipse inscribed in the drag bounding box
+// ---------------------------------------------------------------------------
+
+interface EllipseSpan {
+  start: number;
+  end: number;
+}
+
+/**
+ * Row spans of the pixel-centre ellipse inscribed in a `width`×`height` box.
+ * The comparison `(dx·h)² + (dy·w)² <= (w·h)²` is evaluated with integers, so
+ * the rasterisation is exactly symmetric and has no floating-point jitter.
+ */
+function ellipseSpans(width: number, height: number): Array<EllipseSpan | null> {
+  const w = Math.max(1, Math.trunc(width));
+  const h = Math.max(1, Math.trunc(height));
+  const total = w * h * (w * h);
+  const hSquared = h * h;
+  const spans: Array<EllipseSpan | null> = new Array(h);
+  for (let y = 0; y < h; y++) {
+    const dy = y * 2 + 1 - h;
+    const remaining = total - dy * w * (dy * w);
+    if (remaining < 0) {
+      spans[y] = null;
+      continue;
+    }
+    let maxDx = Math.floor(Math.sqrt(remaining) / h);
+    // Guard the sqrt against rounding: keep the largest |dx| that still fits.
+    while ((maxDx + 1) * (maxDx + 1) * hSquared <= remaining) maxDx++;
+    while (maxDx * maxDx * hSquared > remaining) maxDx--;
+    // dx = 2x + 1 - w, so |dx| <= maxDx gives the inclusive x span.
+    const start = Math.max(0, Math.ceil((w - maxDx - 1) / 2));
+    const end = Math.min(w - 1, Math.floor((w + maxDx - 1) / 2));
+    spans[y] = start <= end ? { start, end } : null;
+  }
+  return spans;
+}
+
+function isEllipseCell(
+  spans: ReadonlyArray<EllipseSpan | null>,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+): boolean {
+  if (x < 0 || y < 0 || x >= width || y >= height) return false;
+  const span = spans[y];
+  return span !== null && x >= span.start && x <= span.end;
+}
+
+/** Every pixel inside the ellipse inscribed in the inclusive bounding box. */
+export function ellipseFillPoints(x0: number, y0: number, x1: number, y1: number): Point[] {
+  const left = Math.min(x0, x1);
+  const right = Math.max(x0, x1);
+  const top = Math.min(y0, y1);
+  const bottom = Math.max(y0, y1);
+  const width = right - left + 1;
+  const height = bottom - top + 1;
+  const spans = ellipseSpans(width, height);
+  const points: Point[] = [];
+  for (let y = 0; y < height; y++) {
+    const span = spans[y];
+    if (!span) continue;
+    for (let x = span.start; x <= span.end; x++) points.push({ x: left + x, y: top + y });
+  }
+  return points;
+}
+
+/**
+ * One-pixel ring: every filled cell with at least one 4-neighbour outside the
+ * ellipse. Always a subset of {@link ellipseFillPoints}, so it stays inside the
+ * bounding box and cannot contain duplicates.
+ */
+export function ellipseOutlinePoints(x0: number, y0: number, x1: number, y1: number): Point[] {
+  const left = Math.min(x0, x1);
+  const right = Math.max(x0, x1);
+  const top = Math.min(y0, y1);
+  const bottom = Math.max(y0, y1);
+  const width = right - left + 1;
+  const height = bottom - top + 1;
+  const spans = ellipseSpans(width, height);
+  const points: Point[] = [];
+  for (let y = 0; y < height; y++) {
+    const span = spans[y];
+    if (!span) continue;
+    for (let x = span.start; x <= span.end; x++) {
+      const boundary =
+        !isEllipseCell(spans, width, height, x - 1, y) ||
+        !isEllipseCell(spans, width, height, x + 1, y) ||
+        !isEllipseCell(spans, width, height, x, y - 1) ||
+        !isEllipseCell(spans, width, height, x, y + 1);
+      if (boundary) points.push({ x: left + x, y: top + y });
+    }
+  }
+  return points;
+}
+
+// ---------------------------------------------------------------------------
 // Symmetry
 // ---------------------------------------------------------------------------
 
@@ -191,9 +289,25 @@ export function symmetryPoints(x: number, y: number, area: Rect, mode: SymmetryM
 // Brushes
 // ---------------------------------------------------------------------------
 
-/** Top-left offset of a square brush so it feels anchored under the cursor. */
+export const BRUSH_SIZE_MIN = 1;
+export const BRUSH_SIZE_MAX = 64;
+/** The three quick presets shown in the tool rail / property panel. */
+export const BRUSH_SIZE_PRESETS = [1, 2, 4] as const;
+
+/** Clamps any input to an integer square brush edge in 1..64. */
+export function normalizeBrushSize(size: number): number {
+  if (!Number.isFinite(size)) return BRUSH_SIZE_MIN;
+  return Math.max(BRUSH_SIZE_MIN, Math.min(BRUSH_SIZE_MAX, Math.round(size)));
+}
+
+/**
+ * Top-left offset of a square brush so it feels anchored under the cursor.
+ * Odd sizes are centred on the cursor; even sizes put the cursor on the
+ * top-left cell (matching the historical 2px / 4px behaviour).
+ */
 export function brushOffset(size: BrushSize): number {
-  return -Math.floor((size - 1) / 2);
+  const offset = -Math.floor((normalizeBrushSize(size) - 1) / 2);
+  return offset === 0 ? 0 : offset;
 }
 
 export function stampBrush(
@@ -205,15 +319,16 @@ export function stampBrush(
   mode: PaintMode,
   area: Rect,
 ): Rect | null {
-  const offset = brushOffset(size);
+  const edge = normalizeBrushSize(size);
+  const offset = brushOffset(edge);
   let minX = 0;
   let minY = 0;
   let maxX = -1;
   let maxY = -1;
-  for (let by = 0; by < size; by++) {
+  for (let by = 0; by < edge; by++) {
     const y = cy + offset + by;
     if (y < area.y || y >= area.y + area.h || y < 0 || y >= image.height) continue;
-    for (let bx = 0; bx < size; bx++) {
+    for (let bx = 0; bx < edge; bx++) {
       const x = cx + offset + bx;
       if (x < area.x || x >= area.x + area.w || x < 0 || x >= image.width) continue;
       const i = (y * image.width + x) * 4;
@@ -281,6 +396,26 @@ export function paintRect(
   const points = options.filled
     ? rectFillPoints(from.x, from.y, to.x, to.y)
     : rectOutlinePoints(from.x, from.y, to.x, to.y);
+  const seen = new Set<string>();
+  for (const point of points) {
+    const key = `${point.x},${point.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirty = unionRect(dirty, paintPoint(image, point.x, point.y, options));
+  }
+  return dirty;
+}
+
+export function paintEllipse(
+  image: RgbaImage,
+  from: Point,
+  to: Point,
+  options: PaintOptions & { filled: boolean },
+): Rect | null {
+  let dirty: Rect | null = null;
+  const points = options.filled
+    ? ellipseFillPoints(from.x, from.y, to.x, to.y)
+    : ellipseOutlinePoints(from.x, from.y, to.x, to.y);
   const seen = new Set<string>();
   for (const point of points) {
     const key = `${point.x},${point.y}`;
@@ -372,12 +507,23 @@ export function fillWithSymmetry(
 // Preview helpers (no mutation)
 // ---------------------------------------------------------------------------
 
-function pushBrushCells(target: Set<number>, width: number, point: Point, size: BrushSize): void {
-  const offset = brushOffset(size);
-  for (let by = 0; by < size; by++) {
-    for (let bx = 0; bx < size; bx++) {
+function pushBrushCells(
+  target: Set<number>,
+  width: number,
+  point: Point,
+  size: BrushSize,
+  area: Rect,
+): void {
+  const edge = normalizeBrushSize(size);
+  const offset = brushOffset(edge);
+  for (let by = 0; by < edge; by++) {
+    for (let bx = 0; bx < edge; bx++) {
       const x = point.x + offset + bx;
       const y = point.y + offset + by;
+      // Clip before encoding the cell key: negative coordinates would collide
+      // with valid `y * width + x` keys and leak preview pixels.
+      if (x < area.x || y < area.y || x >= area.x + area.w || y >= area.y + area.h) continue;
+      if (x < 0 || x >= width) continue;
       target.add(y * width + x);
     }
   }
@@ -394,7 +540,7 @@ export function linePreviewPoints(
   const cells = new Set<number>();
   for (const point of bresenham(from.x, from.y, to.x, to.y)) {
     for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
-      pushBrushCells(cells, width, mirrored, size);
+      pushBrushCells(cells, width, mirrored, size, area);
     }
   }
   return cellsToPoints(cells, width, area);
@@ -415,7 +561,28 @@ export function rectPreviewPoints(
     : rectOutlinePoints(from.x, from.y, to.x, to.y);
   for (const point of source) {
     for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
-      pushBrushCells(cells, width, mirrored, size);
+      pushBrushCells(cells, width, mirrored, size, area);
+    }
+  }
+  return cellsToPoints(cells, width, area);
+}
+
+export function ellipsePreviewPoints(
+  width: number,
+  from: Point,
+  to: Point,
+  size: BrushSize,
+  filled: boolean,
+  area: Rect,
+  symmetry: SymmetryMode,
+): Point[] {
+  const cells = new Set<number>();
+  const source = filled
+    ? ellipseFillPoints(from.x, from.y, to.x, to.y)
+    : ellipseOutlinePoints(from.x, from.y, to.x, to.y);
+  for (const point of source) {
+    for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
+      pushBrushCells(cells, width, mirrored, size, area);
     }
   }
   return cellsToPoints(cells, width, area);
@@ -578,6 +745,68 @@ export function writeRegion(image: RgbaImage, rect: Rect, data: Uint8ClampedArra
     const start = ((rect.y + row) * image.width + rect.x) * 4;
     image.data.set(data.subarray(row * rowBytes, row * rowBytes + rowBytes), start);
   }
+}
+
+/**
+ * Alpha-composites `source` over `target` at (dx, dy) and returns the touched
+ * rectangle. Writes are clipped to `clip` (the active animation frame) and to
+ * the target bounds, so pasted images never bleed into neighbouring frames.
+ */
+export function blitImageOver(
+  target: RgbaImage,
+  source: RgbaImage,
+  dx: number,
+  dy: number,
+  clip: Rect,
+): Rect | null {
+  const x0 = Math.max(clip.x, 0, dx);
+  const y0 = Math.max(clip.y, 0, dy);
+  const x1 = Math.min(clip.x + clip.w, target.width, dx + source.width);
+  const y1 = Math.min(clip.y + clip.h, target.height, dy + source.height);
+  if (x1 <= x0 || y1 <= y0) return null;
+  let changed = false;
+  for (let y = y0; y < y1; y++) {
+    const sourceRow = (y - dy) * source.width;
+    const targetRow = y * target.width;
+    for (let x = x0; x < x1; x++) {
+      const si = (sourceRow + (x - dx)) * 4;
+      const di = (targetRow + x) * 4;
+      const sa = source.data[si + 3];
+      if (sa === 0) continue;
+      if (sa === 255) {
+        target.data[di] = source.data[si];
+        target.data[di + 1] = source.data[si + 1];
+        target.data[di + 2] = source.data[si + 2];
+        target.data[di + 3] = 255;
+      } else {
+        // Source-over with straight (non-premultiplied) alpha.
+        const srcAlpha = sa / 255;
+        const dstAlpha = target.data[di + 3] / 255;
+        const inv = 1 - srcAlpha;
+        const outAlpha = srcAlpha + dstAlpha * inv;
+        if (outAlpha <= 0) {
+          target.data[di] = 0;
+          target.data[di + 1] = 0;
+          target.data[di + 2] = 0;
+          target.data[di + 3] = 0;
+        } else {
+          target.data[di] = Math.round(
+            (source.data[si] * srcAlpha + target.data[di] * dstAlpha * inv) / outAlpha,
+          );
+          target.data[di + 1] = Math.round(
+            (source.data[si + 1] * srcAlpha + target.data[di + 1] * dstAlpha * inv) / outAlpha,
+          );
+          target.data[di + 2] = Math.round(
+            (source.data[si + 2] * srcAlpha + target.data[di + 2] * dstAlpha * inv) / outAlpha,
+          );
+          target.data[di + 3] = Math.round(outAlpha * 255);
+        }
+      }
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 /** Bounding box of the pixels that differ between two equally sized images. */

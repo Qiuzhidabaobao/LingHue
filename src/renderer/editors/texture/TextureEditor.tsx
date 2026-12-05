@@ -131,7 +131,7 @@ export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.Re
             <div className="lh-hint">
               {activePath
                 ? '模型 / blockstate 请在「模型」标签页编辑。'
-                : '支持铅笔 / 橡皮 / 填充 / 直线 / 矩形 / 移动、多图层、动画与调色板。'}
+                : '支持铅笔 / 橡皮 / 填充 / 直线 / 矩形 / 圆形 / 移动、多图层、动画与调色板。'}
             </div>
           </div>
         </div>
