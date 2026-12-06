@@ -18,7 +18,8 @@ export type WorkspaceEditor =
   | 'preview'
   | 'queue'
   | 'diff'
-  | 'reference';
+  | 'reference'
+  | 'brush';
 
 /** Which side of the project tree is shown on the left. */
 export const FILE_VIEWS = ['project', 'reference'] as const;
@@ -29,18 +30,32 @@ export const ACTIVE_TOOLS = [
   'pencil',
   'eraser',
   'fill',
+  'gradient',
   'picker',
   'line',
   'rect',
   'ellipse',
+  'selectRect',
+  'selectEllipse',
+  'selectLasso',
   'move',
   'rotate',
   'scale',
 ] as const;
 export type ActiveTool = (typeof ACTIVE_TOOLS)[number];
 
+/** Tool rail presentation; folded groups can be switched in Settings → 外观. */
+export const TOOLBAR_MODES = ['folded', 'expanded'] as const;
+export type ToolbarMode = (typeof TOOLBAR_MODES)[number];
+
 /** Extra editors are opened on demand and rendered as closable trailing tabs. */
-export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = ['preview', 'queue', 'diff', 'reference'];
+export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = [
+  'preview',
+  'queue',
+  'diff',
+  'reference',
+  'brush',
+];
 
 export function isExtraEditor(view: WorkspaceEditor): boolean {
   return EXTRA_WORKSPACE_EDITORS.includes(view);
@@ -107,6 +122,10 @@ interface UiState {
   activeTool: ActiveTool;
   setActiveTool(tool: ActiveTool): void;
 
+  /** Folded tool groups (default) or every tool expanded, persisted app-wide. */
+  toolbarMode: ToolbarMode;
+  setToolbarMode(mode: ToolbarMode): void;
+
   /** Workspace centre column: which editor is on screen. */
   activeEditor: WorkspaceEditor;
   setActiveEditor(view: WorkspaceEditor): void;
@@ -138,6 +157,15 @@ interface UiState {
 let notificationId = 1;
 /** Last non-extra editor, restored when the active extra tab is closed. */
 let lastBaseEditor: WorkspaceEditor = 'texture';
+
+/**
+ * Last non-extra editor. App-level extra tabs (the 画笔 area) must not be
+ * persisted as a project's last editor, so the project store saves this value
+ * instead when the brush area is on screen.
+ */
+export function currentBaseEditor(): Exclude<WorkspaceEditor, 'brush'> {
+  return lastBaseEditor === 'brush' ? 'texture' : lastBaseEditor;
+}
 
 export const useUiStore = create<UiState>((set, get) => ({
   notifications: [],
@@ -200,6 +228,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   setActiveTool(tool) {
     writeUiPref(UI_PREF_KEYS.activeTool, tool);
     set({ activeTool: tool });
+  },
+
+  toolbarMode: readUiPref(UI_PREF_KEYS.toolbarMode, TOOLBAR_MODES, 'folded'),
+  setToolbarMode(mode) {
+    writeUiPref(UI_PREF_KEYS.toolbarMode, mode);
+    set({ toolbarMode: mode });
   },
 
   activeEditor: 'texture',

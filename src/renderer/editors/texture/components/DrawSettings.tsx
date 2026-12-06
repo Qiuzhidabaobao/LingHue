@@ -140,6 +140,17 @@ export function DrawSettings(): React.ReactElement {
       <div className="lh-ws-note">
         提示：Ctrl+V 或把贴图拖到画布可粘贴贴图；粘贴按左上角对齐，超出部分会被裁剪。
       </div>
+      <div className="lh-ws-note">
+        选择工具：矩形 (M)、圆形/弧形 (Shift+M)、自定义形状 (Q)。建立选区后铅笔、橡皮、直线、形状与填充只作用于选区内；
+        Ctrl+A 全选，Ctrl+D 取消。
+      </div>
+      <div className="lh-ws-note">
+        画笔形状：左侧「粗细」组中的画笔按钮，左键打开「画笔」操作区，右键选择 / 新建 / 导入导出画笔。
+      </div>
+      <div className="lh-ws-note">
+        渐变填充 (Shift+G)：设置面板显示在画板右上角，可调起止颜色与角度；在画布拖动决定方向，单击按角度填充。
+        填充 / 形状 / 选择等同类工具可折叠，设置 → 外观 中可切换「工具折叠 / 全部展开」。
+      </div>
     </div>
   );
 }

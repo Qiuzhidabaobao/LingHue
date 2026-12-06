@@ -1,5 +1,6 @@
 import type {
   BlendMode,
+  BrushMask,
   BrushSize,
   CompositeLayer,
   PaintMode,
@@ -8,6 +9,7 @@ import type {
   Rect,
   Rgba,
   RgbaImage,
+  SelectionMask,
   SymmetryMode,
 } from './types';
 
@@ -290,14 +292,26 @@ export function symmetryPoints(x: number, y: number, area: Rect, mode: SymmetryM
 // ---------------------------------------------------------------------------
 
 export const BRUSH_SIZE_MIN = 1;
+/**
+ * Current maximum square-brush edge exposed by the UI. This is the single
+ * source of truth: raise it (and the slider / validation follow) to support
+ * larger brushes.
+ */
 export const BRUSH_SIZE_MAX = 64;
+/**
+ * Hard cap accepted by {@link normalizeBrushSize} when a future UI passes an
+ * explicit maximum. Keeping a much higher hard cap means raising
+ * {@link BRUSH_SIZE_MAX} later never invalidates persisted values.
+ */
+export const BRUSH_SIZE_HARD_MAX = 1024;
 /** The three quick presets shown in the tool rail / property panel. */
 export const BRUSH_SIZE_PRESETS = [1, 2, 4] as const;
 
-/** Clamps any input to an integer square brush edge in 1..64. */
-export function normalizeBrushSize(size: number): number {
+/** Clamps any input to an integer square brush edge in 1..`max`. */
+export function normalizeBrushSize(size: number, max: number = BRUSH_SIZE_MAX): number {
   if (!Number.isFinite(size)) return BRUSH_SIZE_MIN;
-  return Math.max(BRUSH_SIZE_MIN, Math.min(BRUSH_SIZE_MAX, Math.round(size)));
+  const upper = Math.max(BRUSH_SIZE_MIN, Math.min(BRUSH_SIZE_HARD_MAX, Math.round(max)));
+  return Math.max(BRUSH_SIZE_MIN, Math.min(upper, Math.round(size)));
 }
 
 /**
@@ -305,11 +319,35 @@ export function normalizeBrushSize(size: number): number {
  * Odd sizes are centred on the cursor; even sizes put the cursor on the
  * top-left cell (matching the historical 2px / 4px behaviour).
  */
-export function brushOffset(size: BrushSize): number {
-  const offset = -Math.floor((normalizeBrushSize(size) - 1) / 2);
+export function brushOffset(size: BrushSize, max: number = BRUSH_SIZE_MAX): number {
+  const offset = -Math.floor((normalizeBrushSize(size, max) - 1) / 2);
   return offset === 0 ? 0 : offset;
 }
 
+/** Row-major index of a brush cell, tolerating a mask of a different size. */
+function brushCellIndex(mask: BrushMask, edge: number, bx: number, by: number): number {
+  if (mask.size === edge) return by * edge + bx;
+  const mx = Math.min(mask.size - 1, Math.floor((bx * mask.size) / edge));
+  const my = Math.min(mask.size - 1, Math.floor((by * mask.size) / edge));
+  return my * mask.size + mx;
+}
+
+/** True when the pixel is inside the selection (or when there is no selection). */
+export function clipAllows(clip: SelectionMask | null | undefined, x: number, y: number): boolean {
+  if (!clip) return true;
+  if (x < 0 || y < 0 || x >= clip.width || y >= clip.height) return false;
+  return clip.data[y * clip.width + x] !== 0;
+}
+
+/**
+ * Stamps the brush at `(cx, cy)` clipped to the frame `area` and the optional
+ * selection `clip`.
+ *
+ * `brush` is the shaped alpha mask resized to `size`; when absent the stamp is
+ * the historical solid N×N square. Partial alpha is alpha-composited (paint)
+ * or multiplied out (erase), so soft / noise brushes blend instead of producing
+ * hard holes.
+ */
 export function stampBrush(
   image: RgbaImage,
   cx: number,
@@ -318,9 +356,12 @@ export function stampBrush(
   color: Rgba,
   mode: PaintMode,
   area: Rect,
+  brush?: BrushMask | null,
+  clip?: SelectionMask | null,
 ): Rect | null {
-  const edge = normalizeBrushSize(size);
-  const offset = brushOffset(edge);
+  const edge = normalizeBrushSize(size, BRUSH_SIZE_HARD_MAX);
+  const offset = brushOffset(edge, BRUSH_SIZE_HARD_MAX);
+  const mask = brush && brush.size > 0 ? brush : null;
   let minX = 0;
   let minY = 0;
   let maxX = -1;
@@ -331,18 +372,45 @@ export function stampBrush(
     for (let bx = 0; bx < edge; bx++) {
       const x = cx + offset + bx;
       if (x < area.x || x >= area.x + area.w || x < 0 || x >= image.width) continue;
+      if (!clipAllows(clip, x, y)) continue;
+      const alpha = mask ? mask.alpha[brushCellIndex(mask, edge, bx, by)] ?? 0 : 255;
+      if (alpha === 0) continue;
       const i = (y * image.width + x) * 4;
       const { data } = image;
       if (mode === 'erase') {
-        data[i] = 0;
-        data[i + 1] = 0;
-        data[i + 2] = 0;
-        data[i + 3] = 0;
+        if (alpha >= 255) {
+          data[i] = 0;
+          data[i + 1] = 0;
+          data[i + 2] = 0;
+          data[i + 3] = 0;
+        } else {
+          data[i + 3] = Math.round(data[i + 3] * (1 - alpha / 255));
+        }
       } else {
-        data[i] = color[0];
-        data[i + 1] = color[1];
-        data[i + 2] = color[2];
-        data[i + 3] = color[3];
+        // Source-over with straight (non-premultiplied) alpha. A full-alpha
+        // brush reproduces the historical opaque overwrite exactly.
+        const sa = Math.min(1, Math.max(0, color[3] / 255)) * (alpha / 255);
+        if (sa >= 1) {
+          data[i] = color[0];
+          data[i + 1] = color[1];
+          data[i + 2] = color[2];
+          data[i + 3] = 255;
+        } else {
+          const da = data[i + 3] / 255;
+          const outA = sa + da * (1 - sa);
+          if (outA <= 0) {
+            data[i] = 0;
+            data[i + 1] = 0;
+            data[i + 2] = 0;
+            data[i + 3] = 0;
+          } else {
+            const inv = da * (1 - sa);
+            data[i] = Math.round((color[0] * sa + data[i] * inv) / outA);
+            data[i + 1] = Math.round((color[1] * sa + data[i + 1] * inv) / outA);
+            data[i + 2] = Math.round((color[2] * sa + data[i + 2] * inv) / outA);
+            data[i + 3] = Math.round(outA * 255);
+          }
+        }
       }
       if (maxX < 0) {
         minX = x;
@@ -367,7 +435,17 @@ export function paintPoint(image: RgbaImage, x: number, y: number, options: Pain
   for (const point of symmetryPoints(x, y, options.area, options.symmetry)) {
     dirty = unionRect(
       dirty,
-      stampBrush(image, point.x, point.y, options.size, options.color, options.mode, options.area),
+      stampBrush(
+        image,
+        point.x,
+        point.y,
+        options.size,
+        options.color,
+        options.mode,
+        options.area,
+        options.brush,
+        options.clip,
+      ),
     );
   }
   return dirty;
@@ -428,7 +506,8 @@ export function paintEllipse(
 
 /**
  * Fills the 4-connected region of exactly matching RGBA pixels. `area` limits
- * the fill (animation frames only touch their own band).
+ * the fill (animation frames only touch their own band); `clip` restricts the
+ * seeded region to the current selection.
  */
 export function floodFill(
   image: RgbaImage,
@@ -436,10 +515,12 @@ export function floodFill(
   sy: number,
   color: Rgba,
   area: Rect,
+  clip?: SelectionMask | null,
 ): Rect | null {
   if (!rectContains(area, sx, sy) || !rectContains({ x: 0, y: 0, w: image.width, h: image.height }, sx, sy)) {
     return null;
   }
+  if (!clipAllows(clip, sx, sy)) return null;
   const { width, data } = image;
   const start = (sy * width + sx) * 4;
   const target = packRgba(data[start], data[start + 1], data[start + 2], data[start + 3]);
@@ -457,6 +538,7 @@ export function floodFill(
     const index = stack.pop()!;
     const x = index % width;
     const y = (index - x) / width;
+    if (!clipAllows(clip, x, y)) continue;
     const i = index * 4;
     if (packRgba(data[i], data[i + 1], data[i + 2], data[i + 3]) !== target) continue;
     data[i] = color[0];
@@ -495,10 +577,11 @@ export function fillWithSymmetry(
   color: Rgba,
   area: Rect,
   symmetry: SymmetryMode,
+  clip?: SelectionMask | null,
 ): Rect | null {
   let dirty: Rect | null = null;
   for (const point of symmetryPoints(x, y, area, symmetry)) {
-    dirty = unionRect(dirty, floodFill(image, point.x, point.y, color, area));
+    dirty = unionRect(dirty, floodFill(image, point.x, point.y, color, area, clip));
   }
   return dirty;
 }
@@ -513,17 +596,22 @@ function pushBrushCells(
   point: Point,
   size: BrushSize,
   area: Rect,
+  brush?: BrushMask | null,
+  clip?: SelectionMask | null,
 ): void {
-  const edge = normalizeBrushSize(size);
-  const offset = brushOffset(edge);
+  const edge = normalizeBrushSize(size, BRUSH_SIZE_HARD_MAX);
+  const offset = brushOffset(edge, BRUSH_SIZE_HARD_MAX);
+  const mask = brush && brush.size > 0 ? brush : null;
   for (let by = 0; by < edge; by++) {
     for (let bx = 0; bx < edge; bx++) {
+      if (mask && (mask.alpha[brushCellIndex(mask, edge, bx, by)] ?? 0) === 0) continue;
       const x = point.x + offset + bx;
       const y = point.y + offset + by;
       // Clip before encoding the cell key: negative coordinates would collide
       // with valid `y * width + x` keys and leak preview pixels.
       if (x < area.x || y < area.y || x >= area.x + area.w || y >= area.y + area.h) continue;
       if (x < 0 || x >= width) continue;
+      if (!clipAllows(clip, x, y)) continue;
       target.add(y * width + x);
     }
   }
@@ -536,11 +624,13 @@ export function linePreviewPoints(
   size: BrushSize,
   area: Rect,
   symmetry: SymmetryMode,
+  brush?: BrushMask | null,
+  clip?: SelectionMask | null,
 ): Point[] {
   const cells = new Set<number>();
   for (const point of bresenham(from.x, from.y, to.x, to.y)) {
     for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
-      pushBrushCells(cells, width, mirrored, size, area);
+      pushBrushCells(cells, width, mirrored, size, area, brush, clip);
     }
   }
   return cellsToPoints(cells, width, area);
@@ -554,6 +644,8 @@ export function rectPreviewPoints(
   filled: boolean,
   area: Rect,
   symmetry: SymmetryMode,
+  brush?: BrushMask | null,
+  clip?: SelectionMask | null,
 ): Point[] {
   const cells = new Set<number>();
   const source = filled
@@ -561,7 +653,7 @@ export function rectPreviewPoints(
     : rectOutlinePoints(from.x, from.y, to.x, to.y);
   for (const point of source) {
     for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
-      pushBrushCells(cells, width, mirrored, size, area);
+      pushBrushCells(cells, width, mirrored, size, area, brush, clip);
     }
   }
   return cellsToPoints(cells, width, area);
@@ -575,6 +667,8 @@ export function ellipsePreviewPoints(
   filled: boolean,
   area: Rect,
   symmetry: SymmetryMode,
+  brush?: BrushMask | null,
+  clip?: SelectionMask | null,
 ): Point[] {
   const cells = new Set<number>();
   const source = filled
@@ -582,7 +676,7 @@ export function ellipsePreviewPoints(
     : ellipseOutlinePoints(from.x, from.y, to.x, to.y);
   for (const point of source) {
     for (const mirrored of symmetryPoints(point.x, point.y, area, symmetry)) {
-      pushBrushCells(cells, width, mirrored, size, area);
+      pushBrushCells(cells, width, mirrored, size, area, brush, clip);
     }
   }
   return cellsToPoints(cells, width, area);

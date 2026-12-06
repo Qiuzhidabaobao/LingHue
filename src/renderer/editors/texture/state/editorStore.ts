@@ -1,8 +1,14 @@
 import { create } from 'zustand';
-import type { ProjectSettings, TextureCompareSettings } from '@shared/types';
-import type { BlendMode, BrushSize, RgbaImage, SymmetryMode } from '../core/types';
+import type { GradientFillSettings, ProjectSettings, TextureCompareSettings } from '@shared/types';
+import type {
+  BlendMode,
+  BrushMask,
+  BrushSize,
+  RgbaImage,
+  SelectionMask,
+  SymmetryMode,
+} from '../core/types';
 import {
-  BRUSH_SIZE_PRESETS,
   blitImageOver,
   createImage,
   diffBounds,
@@ -24,9 +30,24 @@ import {
   shiftPixelsInto,
   writeRegion,
 } from '../core/pixels';
+import {
+  createSelection,
+  invertSelection as invertSelectionMask,
+  isSelectionEmpty,
+  selectionBounds,
+} from '../core/selection';
+import {
+  applyLinearGradient,
+  gradientVectorBetween,
+  gradientVectorForArea,
+  hexToRgba,
+  normalizeGradientAngle,
+  type GradientVector,
+} from '../core/gradient';
 import { normalizeCompareScale } from '../core/compare';
 import type { Rect } from '../core/types';
 import { HistoryStack, type HistoryStateSnapshot } from '../core/history';
+import { activeBrushMask } from './brushStore';
 import {
   addPaletteColor as addPaletteEntry,
   normalizePalette,
@@ -77,10 +98,14 @@ export type EditorTool =
   | 'pencil'
   | 'eraser'
   | 'fill'
+  | 'gradient'
   | 'picker'
   | 'line'
   | 'rect'
   | 'ellipse'
+  | 'selectRect'
+  | 'selectEllipse'
+  | 'selectLasso'
   | 'move'
   | 'rotate'
   | 'scale';
@@ -103,8 +128,15 @@ export interface TextureEditorState {
    * clicked) layer and single-layer operations keep targeting it.
    */
   selectedLayerIds: string[];
+  /**
+   * Active selection mask (document sized). Painting / filling is clipped to
+   * it; `null` means the whole canvas is editable.
+   */
+  selection: SelectionMask | null;
 
   brushSize: BrushSize;
+  /** Linear gradient fill colours + angle (persisted in project settings). */
+  gradient: GradientFillSettings;
   color: string;
   symmetry: SymmetryMode;
   grid: boolean;
@@ -138,6 +170,25 @@ export interface TextureEditorState {
 
   setBrushSize(size: BrushSize): void;
   nudgeBrush(direction: 1 | -1): void;
+  setGradient(patch: Partial<GradientFillSettings>): void;
+  /** Snapshots the active layer for a gradient drag / click. */
+  gradientBegin(): void;
+  /** Re-rasterises the gradient from the drag endpoints (live preview). */
+  gradientTo(from: { x: number; y: number }, to: { x: number; y: number }): void;
+  /** Fills the selection (or current frame) using the panel angle. */
+  gradientToAngle(): void;
+  /** Commits the gradient drag as one undo entry. */
+  gradientEnd(): void;
+  /** Aborts a gradient drag, restoring the pre-drag pixels. */
+  gradientCancel(): void;
+  /** One-shot angle fill, used by the panel button. */
+  gradientByAngle(): void;
+  setSelection(selection: SelectionMask | null): void;
+  clearSelection(): void;
+  /** Selects the whole active animation frame. */
+  selectAll(): void;
+  /** Inverts the current selection (no selection selects everything). */
+  invertSelection(): void;
   setColor(hex: string): void;
   useColor(hex: string): void;
   setSymmetry(mode: SymmetryMode): void;
@@ -394,6 +445,84 @@ function hexRgba(hex: string): [number, number, number, number] {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255, 255];
 }
 
+/**
+ * Shaped brush mask for the current size. The brush library always provides a
+ * solid square default, so painting keeps its historical behaviour even before
+ * the user picks a shaped brush.
+ */
+function paintBrushMask(size: BrushSize): BrushMask {
+  return activeBrushMask(size);
+}
+
+/** Brush shape + selection clip shared by every rasterising command. */
+function paintOptionsFor(state: TextureEditorState): { brush: BrushMask; clip: SelectionMask | null } {
+  return { brush: paintBrushMask(state.brushSize), clip: state.selection };
+}
+
+const DEFAULT_GRADIENT: GradientFillSettings = {
+  from: '#8fd6a4',
+  to: '#123a2a',
+  angle: 90,
+};
+
+/** Validates a stored gradient patch against the editor defaults. */
+function normalizeGradientSettings(
+  patch: Partial<GradientFillSettings> | undefined,
+  fallback: GradientFillSettings,
+): GradientFillSettings {
+  const from = normalizeHex(patch?.from ?? '') ?? fallback.from;
+  const to = normalizeHex(patch?.to ?? '') ?? fallback.to;
+  const rawAngle = patch?.angle;
+  return {
+    from,
+    to,
+    angle: normalizeGradientAngle(
+      typeof rawAngle === 'number' && Number.isFinite(rawAngle) ? rawAngle : fallback.angle,
+    ),
+  };
+}
+
+/** Restores one frame band from a pre-stroke capture (gradient preview). */
+function restoreBandFromCapture(
+  layer: EditorLayer,
+  band: Rect,
+  source: Uint8ClampedArray,
+): void {
+  const width = layer.image.width;
+  const bytesPerRow = width * 4;
+  const start = Math.max(0, band.y);
+  const end = Math.min(layer.image.height, band.y + band.h);
+  for (let row = start; row < end; row++) {
+    const offset = row * bytesPerRow;
+    layer.image.data.set(source.subarray(offset, offset + bytesPerRow), offset);
+  }
+  markLayerPixels(layer, { x: 0, y: start, w: width, h: Math.max(0, end - start) });
+}
+
+/**
+ * Restores the captured band and rasterises one gradient vector into the
+ * active layer, clipped to the selection and the active animation frame.
+ */
+function applyGradientVector(state: TextureEditorState, vector: GradientVector): Rect | null {
+  const doc = state.doc;
+  const capture = strokeCapture;
+  if (!doc || !capture) return null;
+  const layer = activeLayer(doc);
+  if (!layer) return null;
+  const before = capture.get(layer.id);
+  if (!before) return null;
+  const band = activeFrameBounds(doc);
+  restoreBandFromCapture(layer, band, before);
+  const rect = applyLinearGradient(layer.image, band, vector, state.selection);
+  if (rect) {
+    markLayerPixels(layer, rect);
+    markCompositeRect(doc, rect);
+    doc.dirty = true;
+  }
+  bumpCanvas();
+  return rect;
+}
+
 function pushCommand(label: string, bytes: number, undo: () => void, redo: () => void): void {
   history.push({ label, bytes, undo, redo });
   touch();
@@ -487,8 +616,10 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   canvasTick: 0,
   historyInfo: historyInfo(),
   selectedLayerIds: [],
+  selection: null,
 
   brushSize: 1,
+  gradient: DEFAULT_GRADIENT,
   color: '#6cc07d',
   symmetry: 'off',
   grid: false,
@@ -522,8 +653,10 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
       selectedLayerIds: [doc.activeLayerId],
+      selection: null,
       grid: settings?.grid ?? prev.grid,
       brushSize: normalizeBrushSize(settings?.brushSize ?? prev.brushSize),
+      gradient: normalizeGradientSettings(settings?.gradientFill, DEFAULT_GRADIENT),
       compareEnabled: compareEntry?.enabled ?? settings?.compareEnabled ?? false,
       compareMode: compareEntry?.mode ?? settings?.compareMode ?? 'side-by-side',
       compareScale: normalizeCompareScale(compareEntry?.scale ?? settings?.compareScale ?? 1),
@@ -559,6 +692,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
       selectedLayerIds: [],
+      selection: null,
     }));
   },
 
@@ -573,6 +707,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
       selectedLayerIds: [],
+      selection: null,
     }));
   },
 
@@ -590,6 +725,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
       selectedLayerIds: [],
+      selection: null,
     }));
   },
 
@@ -637,14 +773,119 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   nudgeBrush(direction) {
-    const presets: number[] = [...BRUSH_SIZE_PRESETS];
-    const current = get().brushSize;
-    const index = presets.indexOf(current);
-    const next =
-      index >= 0
-        ? presets[(index + direction + presets.length) % presets.length]
-        : current + direction;
-    get().setBrushSize(next);
+    // Step by one across the whole supported range (1..BRUSH_SIZE_MAX), so
+    // `[` / `]` can reach every value instead of cycling a few presets.
+    get().setBrushSize(normalizeBrushSize(get().brushSize + direction));
+  },
+
+  setGradient(patch) {
+    const next = normalizeGradientSettings({ ...get().gradient, ...patch }, get().gradient);
+    const current = get().gradient;
+    if (next.from === current.from && next.to === current.to && next.angle === current.angle) return;
+    set({ gradient: next });
+    persistSettings({ gradientFill: next });
+  },
+
+  gradientBegin() {
+    const state = get();
+    const doc = state.doc;
+    if (!doc || !activeLayer(doc)) return;
+    state.beginStroke();
+  },
+
+  gradientTo(from, to) {
+    const state = get();
+    const doc = state.doc;
+    if (!doc) return;
+    const endpoints = gradientVectorBetween(from, to);
+    applyGradientVector(state, {
+      ...endpoints,
+      from: hexToRgba(state.gradient.from),
+      to: hexToRgba(state.gradient.to),
+    });
+  },
+
+  gradientToAngle() {
+    const state = get();
+    const doc = state.doc;
+    if (!doc) return;
+    const target = (state.selection ? selectionBounds(state.selection) : null) ?? activeFrameBounds(doc);
+    const axis = gradientVectorForArea(target, state.gradient.angle);
+    applyGradientVector(state, {
+      ...axis,
+      from: hexToRgba(state.gradient.from),
+      to: hexToRgba(state.gradient.to),
+    });
+  },
+
+  gradientEnd() {
+    endStrokeInternal('渐变填充');
+  },
+
+  gradientCancel() {
+    const doc = get().doc;
+    const capture = strokeCapture;
+    strokeCapture = null;
+    if (!doc || !capture) return;
+    const band = activeFrameBounds(doc);
+    for (const [id, before] of capture) {
+      const layer = doc.layers.find((item) => item.id === id);
+      if (!layer) continue;
+      restoreBandFromCapture(layer, band, before);
+    }
+    markCompositeRect(doc, band);
+    bumpCanvas();
+  },
+
+  gradientByAngle() {
+    const state = get();
+    if (!state.doc) return;
+    state.gradientBegin();
+    get().gradientToAngle();
+    get().gradientEnd();
+  },
+
+  setSelection(selection) {
+    const doc = get().doc;
+    if (!doc) {
+      if (get().selection) set({ selection: null });
+      return;
+    }
+    const next = selection && !isSelectionEmpty(selection) ? selection : null;
+    if (get().selection === next) return;
+    // Selection is a view/edit constraint, not document content: never dirty.
+    set((prev) => ({
+      selection: next,
+      revision: prev.revision + 1,
+      canvasTick: prev.canvasTick + 1,
+    }));
+  },
+
+  clearSelection() {
+    if (!get().selection) return;
+    set((prev) => ({
+      selection: null,
+      revision: prev.revision + 1,
+      canvasTick: prev.canvasTick + 1,
+    }));
+  },
+
+  selectAll() {
+    const doc = get().doc;
+    if (!doc) return;
+    const area = activeFrameBounds(doc);
+    const selection = createSelection(doc.width, doc.height);
+    for (let y = area.y; y < area.y + area.h; y++) {
+      selection.data.fill(255, y * doc.width + area.x, y * doc.width + area.x + area.w);
+    }
+    get().setSelection(selection);
+  },
+
+  invertSelection() {
+    const doc = get().doc;
+    if (!doc) return;
+    const base = get().selection ?? createSelection(doc.width, doc.height);
+    get().setSelection(invertSelectionMask(base));
   },
 
   setColor(hex) {
@@ -710,6 +951,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       color: hexRgba(state.color),
       mode,
       symmetry: state.symmetry,
+      ...paintOptionsFor(state),
     });
     if (!rect) return;
     applyStrokeRect(doc, layer, rect);
@@ -728,6 +970,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       color: hexRgba(state.color),
       mode,
       symmetry: state.symmetry,
+      ...paintOptionsFor(state),
     });
     if (!rect) return;
     applyStrokeRect(doc, layer, rect);
@@ -757,6 +1000,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       mode: 'paint',
       symmetry: state.symmetry,
       filled,
+      ...paintOptionsFor(state),
     });
     applyStrokeRect(doc, layer, rect);
     endStrokeInternal(filled ? '填充矩形' : '矩形');
@@ -777,6 +1021,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       mode: 'paint',
       symmetry: state.symmetry,
       filled,
+      ...paintOptionsFor(state),
     });
     applyStrokeRect(doc, layer, rect);
     endStrokeInternal(filled ? '填充圆形' : '圆形');
@@ -797,6 +1042,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       hexRgba(state.color),
       activeFrameBounds(doc),
       state.symmetry,
+      state.selection,
     );
     applyStrokeRect(doc, layer, rect);
     endStrokeInternal('填充');
@@ -1243,6 +1489,8 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       replaceLayerImage(layer, nearestResample(layer.image, size, nextHeight));
     }
     setDocumentSize(doc, size, nextHeight, nextFrameHeight);
+    // The mask is document-sized; a resize invalidates it.
+    get().clearSelection();
     if (doc.animation) {
       const count = frameCountOf(doc.height, doc.frameHeight);
       const sequence = normalizeSequence(
@@ -1284,6 +1532,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     invalidateComposite(doc);
     const after = captureDoc(doc);
     pushStructural('新增动画帧', before, after);
+    get().clearSelection();
   },
 
   deleteFrame() {
@@ -1314,6 +1563,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     invalidateComposite(doc);
     const after = captureDoc(doc);
     pushStructural('删除动画帧', before, after);
+    get().clearSelection();
   },
 
   selectFrame(index) {
@@ -1325,6 +1575,9 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     doc.frameIndex = next;
     if (doc.animation.playing) doc.animation = { ...doc.animation, playing: false };
     set((prev) => ({ revision: prev.revision + 1, canvasTick: prev.canvasTick + 1 }));
+    // The selection mask lives in sheet coordinates; switching frames would
+    // leave it over a different band, so start clean.
+    get().clearSelection();
   },
 
   stepFrame(delta) {
@@ -1420,6 +1673,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     invalidateComposite(doc);
     const after = captureDoc(doc);
     pushStructural('创建动画', before, after);
+    get().clearSelection();
     useUiStore
       .getState()
       .notify('success', '已创建动画', `${count} 帧；保存贴图时会同步写入 .mcmeta`);
@@ -1446,6 +1700,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
     }));
+    get().clearSelection();
     return { ok: true };
   },
 

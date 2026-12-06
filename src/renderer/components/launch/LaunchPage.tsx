@@ -14,6 +14,7 @@ const DEFAULT_PREFERENCES: HomePreferences = {
   defaultJavaVersion: '1.21.4',
   defaultBedrockVersion: '1.21.0',
   recentView: 'table',
+  vanillaSource: 'auto',
 };
 
 /**

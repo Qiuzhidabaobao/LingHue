@@ -16,6 +16,7 @@ export const DEFAULT_HOME_PREFERENCES: HomePreferences = {
   defaultJavaVersion: '1.21.4',
   defaultBedrockVersion: '1.21.0',
   recentView: 'table',
+  vanillaSource: 'auto',
 };
 
 /** Accepted by `record`; versions/format/size/thumbnail default when omitted. */
@@ -51,10 +52,15 @@ function normalizePreferences(raw: unknown): HomePreferences {
     source.recentView === 'table' || source.recentView === 'thumbnails'
       ? source.recentView
       : DEFAULT_HOME_PREFERENCES.recentView;
+  const vanillaSource =
+    source.vanillaSource === 'local' || source.vanillaSource === 'online' || source.vanillaSource === 'auto'
+      ? source.vanillaSource
+      : DEFAULT_HOME_PREFERENCES.vanillaSource;
   return {
     defaultJavaVersion: asVersion(source.defaultJavaVersion, DEFAULT_HOME_PREFERENCES.defaultJavaVersion),
     defaultBedrockVersion: asVersion(source.defaultBedrockVersion, DEFAULT_HOME_PREFERENCES.defaultBedrockVersion),
     recentView,
+    vanillaSource,
   };
 }
 
@@ -271,6 +277,9 @@ export class HomeService {
       }
       if (source.recentView === 'table' || source.recentView === 'thumbnails') {
         next.recentView = source.recentView;
+      }
+      if (source.vanillaSource === 'auto' || source.vanillaSource === 'local' || source.vanillaSource === 'online') {
+        next.vanillaSource = source.vanillaSource;
       }
       this.preferences = next;
       await this.persist();

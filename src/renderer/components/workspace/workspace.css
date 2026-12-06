@@ -327,8 +327,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 270px;
-  flex: 0 0 270px;
+  width: var(--lh-tree-width, 270px);
+  flex: 0 0 var(--lh-tree-width, 270px);
   padding: 0 12px;
   border-right: 1px solid var(--lh-ws-frame);
 }
@@ -525,10 +525,13 @@
 -------------------------------------------------------------- */
 
 .lh-workspace-main {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr) 340px;
+  /* Column widths are set inline by WorkspaceShell from layoutStore; the
+     fallbacks keep the design-mock 270 / 340 proportions before hydration. */
+  grid-template-columns: var(--lh-tree-width, 270px) minmax(0, 1fr) var(--lh-sidebar-width, 340px);
   grid-template-rows: 46px minmax(0, 1fr);
   overflow: hidden;
   background: var(--lh-ws-bg);

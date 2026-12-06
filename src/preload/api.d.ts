@@ -3,6 +3,8 @@ import type {
   AppInfo,
   BatchExportRequest,
   BatchExportResult,
+  BrushExportRequest,
+  BrushImportResult,
   CreateProjectOptions,
   DataDirChangeResult,
   DiffResult,
@@ -60,6 +62,12 @@ export interface LingHueApi {
     openLegacy(): Promise<string | null>;
     openAsset(kind: ReferenceSourceKind): Promise<string | null>;
     saveFile(options: SaveFileOptions): Promise<string | null>;
+  };
+  brushes: {
+    /** 弹出另存为对话框并写入画笔库 JSON；取消返回 null。 */
+    exportFile(request: BrushExportRequest): Promise<string | null>;
+    /** 弹出打开文件对话框并读取画笔库 JSON；取消返回 null。 */
+    importFile(): Promise<BrushImportResult | null>;
   };
   project: {
     create(dirPath: string, name: string, options?: CreateProjectOptions): Promise<ProjectSessionInfo>;

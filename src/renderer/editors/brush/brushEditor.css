@@ -1,0 +1,272 @@
+/* 画笔 workspace area: square, black-only brush bitmap editor. */
+
+.lh-brush-editor {
+  --be-bg: var(--lh-app-bg, #07131d);
+  --be-panel: var(--lh-panel-2, #08161f);
+  --be-border: var(--lh-border, #243239);
+  --be-text: var(--lh-text, #e5e9e8);
+  --be-dim: var(--lh-text-dim, #bdc0c3);
+  --be-faint: var(--lh-text-weak, #7b8186);
+  --be-accent: var(--lh-sage, #7b8f8c);
+
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--be-bg);
+  color: var(--be-text);
+}
+
+.lh-brush-editor-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--be-border);
+  background: var(--be-panel);
+}
+
+.lh-brush-editor-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--be-text);
+}
+
+.lh-brush-editor-subtitle {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--be-faint);
+}
+
+.lh-brush-editor-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-brush-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  overflow: auto;
+}
+
+.lh-brush-editor-side {
+  flex: 0 0 250px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-right: 1px solid var(--be-border);
+  background: var(--be-panel);
+  overflow-y: auto;
+}
+
+.lh-brush-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--be-dim);
+}
+
+.lh-brush-editor-input {
+  height: 26px;
+  padding: 2px 7px;
+  font-size: 12px;
+  color: var(--be-text);
+  background: var(--be-bg);
+  border: 1px solid var(--be-border);
+  border-radius: 4px;
+  outline: none;
+}
+
+.lh-brush-editor-input:focus {
+  border-color: var(--be-accent);
+}
+
+.lh-brush-editor-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-brush-editor-size .lh-ws-range {
+  flex: 1;
+  min-width: 0;
+}
+
+.lh-brush-editor-number {
+  width: 54px;
+  height: 24px;
+  padding: 1px 4px;
+  font-size: 11.5px;
+  color: var(--be-text);
+  background: var(--be-bg);
+  border: 1px solid var(--be-border);
+  border-radius: 4px;
+}
+
+.lh-brush-editor-unit {
+  font-size: 10.5px;
+  color: var(--be-faint);
+}
+
+.lh-brush-editor-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.lh-brush-editor .lh-ws-select {
+  width: 100%;
+}
+
+.lh-brush-editor-note {
+  padding: 8px 9px;
+  border: 1px solid var(--be-border);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 10.8px;
+  line-height: 1.6;
+  color: var(--be-faint);
+}
+
+.lh-brush-editor-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+}
+
+.lh-brush-editor-canvas {
+  position: relative;
+  flex: 0 0 auto;
+  border: 1px solid var(--be-border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  background: #171b22;
+}
+
+.lh-brush-editor-canvas-el {
+  display: block;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+.lh-brush-editor-meta {
+  font-size: 11px;
+  color: var(--be-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- brush picker (right-click on the brush tool) ---------- */
+
+.lh-brush-picker {
+  position: fixed;
+  z-index: 160;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--lh-input-border, #3d494f);
+  border-radius: 8px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  box-shadow: var(--shadow, 0 12px 32px rgba(0, 0, 0, 0.45));
+}
+
+.lh-brush-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lh-brush-picker-title {
+  font-size: 11.5px;
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-brush-picker-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.lh-brush-picker-group {
+  margin-bottom: 8px;
+}
+
+.lh-brush-picker-cap {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.4px;
+  color: var(--lh-text-weak, #7b8186);
+}
+
+.lh-brush-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.lh-brush-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lh-text-dim, #bdc0c3);
+  cursor: pointer;
+}
+
+.lh-brush-picker-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.lh-brush-picker-item.active {
+  border-color: rgba(123, 143, 140, 0.6);
+  background: rgba(123, 143, 140, 0.16);
+  color: #ffffff;
+}
+
+.lh-brush-picker-item canvas {
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lh-brush-picker-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.lh-brush-picker-hint {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--lh-border, #243239);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--lh-text-weak, #7b8186);
+}

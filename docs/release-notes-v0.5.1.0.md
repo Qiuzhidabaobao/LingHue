@@ -39,12 +39,12 @@
 
 - 按最新基岩版资源包规范重写图集/翻页动画：合法短名键、`item_texture.json`、顶层 flipbook 数组、
   Java 现代名 → Bedrock 旧版名、手写图集/flipbook 合并与旧格式迁移。
-- 动态读取 Mojang 官方基岩客户端原版索引（`data/resource_packs/vanilla`）：
+- 动态读取 Mojang 官方基岩客户端原版索引（`data/resource_packs/vanilla`），本机没有时回退官方 GitHub 模板：
   - 自动修正 `granite → stone_granite`、`diorite → stone_diorite`、`andesite → stone_andesite` 等路径；
   - 不重写 `stone` 这类原版多路径变体键，只按路径覆盖 PNG；
   - flipbook 使用原版 `atlas_tile` / `replicate`，逐帧时长用重复帧近似；
   - 客户端更新后导出报告列出索引变化；
-  - 客户端不可用时回退本地缓存/内置兜底索引，只对已知原版贴图跳过图集键，自定义新贴图仍可生成。
+  - 离线回退本地缓存/内置兜底索引，只对已知原版贴图跳过图集键，自定义新贴图仍可生成。
 - **导出对话框默认全量导出**（包含项目内全部可导出文件）；「增量导出」改为小字入口，需要时仍可切换。
 
 ## 兼容性与已知限制

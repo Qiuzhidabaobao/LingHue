@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { LogFileInfo, LogReadResult } from '@shared/types';
+import type { LogFileInfo, LogReadResult, VanillaSourcePreference } from '@shared/types';
 import {
   APP_DISPLAY_NAME,
   APP_LICENSE,
@@ -22,6 +22,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useUpdateStore } from '../../store/updateStore';
 import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
+import { useLayoutStore } from '../../store/layoutStore';
 import { ShortcutsSettings } from '../../shortcuts/ShortcutsSettings';
 
 type Tab = 'general' | 'appearance' | 'shortcuts' | 'updates' | 'logs' | 'about';
@@ -76,6 +77,30 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
   const [tab, setTab] = useState<Tab>(() => readUiPref(UI_PREF_KEYS.settingsTab, TAB_IDS, 'general'));
   const [busy, setBusy] = useState(false);
   const [movingData, setMovingData] = useState(false);
+  const [vanillaSource, setVanillaSource] = useState<VanillaSourcePreference>('auto');
+
+  useEffect(() => {
+    let active = true;
+    void api.home
+      .get()
+      .then((state) => {
+        if (active) setVanillaSource(state.preferences.vanillaSource ?? 'auto');
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const changeVanillaSource = async (value: VanillaSourcePreference): Promise<void> => {
+    setVanillaSource(value);
+    try {
+      await api.home.setPreferences({ vanillaSource: value });
+      notify('success', '原版资源来源已保存', value === 'auto' ? '本机优先，缺失时使用官方模板' : value === 'local' ? '仅使用本机游戏文件' : '仅使用官方在线模板');
+    } catch (error) {
+      notify('error', '保存原版资源来源失败', errorMessage(error));
+    }
+  };
 
   const changeTab = (next: Tab): void => {
     writeUiPref(UI_PREF_KEYS.settingsTab, next);
@@ -186,6 +211,28 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
+            原版资源来源
+          </div>
+          <div className="lh-hint">
+            用于 Java 版原版参考包与基岩版原版索引：本机已安装游戏时优先读取本机客户端；本机没有时再使用 Mojang 官方模板。
+          </div>
+          <div className="lh-row">
+            <select
+              className="lh-select"
+              value={vanillaSource}
+              onChange={(event) => void changeVanillaSource(event.target.value as VanillaSourcePreference)}
+              title="原版资源来源"
+            >
+              <option value="auto">自动：本机优先，缺失时官方模板</option>
+              <option value="local">仅本机游戏文件</option>
+              <option value="online">仅官方在线模板</option>
+            </select>
+            <span className="lh-hint">
+              Java 在线回退 Mojang 官方客户端；基岩版在线回退 Mojang GitHub 模板。
+            </span>
+          </div>
+
+          <div className="lh-section-title" style={{ padding: 0 }}>
             软件数据位置
           </div>
           <div className="lh-hint">
@@ -284,6 +331,9 @@ function AppearanceSection({
   setBackground(value: string): void;
 }): React.ReactElement {
   const light = isLightColor(background);
+  const toolbarMode = useUiStore((s) => s.toolbarMode);
+  const setToolbarMode = useUiStore((s) => s.setToolbarMode);
+  const resetLayout = useLayoutStore((s) => s.resetLayout);
   return (
     <>
       <div className="lh-section-title" style={{ padding: 0 }}>
@@ -356,6 +406,44 @@ function AppearanceSection({
       </div>
       <div style={{ marginTop: 10 }}>
         <ColorPicker value={background} onChange={(hex) => setBackground(hex)} />
+      </div>
+
+      <div className="lh-section-title" style={{ padding: 0 }}>
+        贴图工具条
+      </div>
+      <div className="lh-hint">
+        「工具折叠」把矩形/圆形绘制、矩形/弧形选择、填充/渐变填充分别折叠为一个按钮，按钮显示当前模式，
+        鼠标悬停 1 秒或点击后展开组内工具；「全部展开」始终显示所有工具按钮。
+        工具条会根据当前工具数量与窗口高度自动选择单列或双列（双排）布局。
+      </div>
+      <div className="lh-chip-row">
+        <span
+          className={`lh-chip ${toolbarMode === 'folded' ? 'active' : ''}`}
+          onClick={() => setToolbarMode('folded')}
+          title="折叠同类工具，悬停 1 秒展开"
+        >
+          工具折叠
+        </span>
+        <span
+          className={`lh-chip ${toolbarMode === 'expanded' ? 'active' : ''}`}
+          onClick={() => setToolbarMode('expanded')}
+          title="显示全部工具按钮"
+        >
+          全部展开
+        </span>
+      </div>
+
+      <div className="lh-section-title" style={{ padding: 0 }}>
+        界面分区
+      </div>
+      <div className="lh-hint">
+        文件树与右侧栏之间的分界线可以拖动调整宽度：鼠标悬停 0.5 秒后显示拖动图标，拖动后的尺寸会长期保存；
+        双击分界线或点击下方按钮恢复默认宽度。
+      </div>
+      <div className="lh-row">
+        <button type="button" className="lh-btn ghost sm" onClick={() => resetLayout()}>
+          恢复默认分区宽度
+        </button>
       </div>
     </>
   );

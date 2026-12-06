@@ -200,6 +200,7 @@ describe('HomeService — 删除与偏好', () => {
       defaultJavaVersion: '1.21.1',
       defaultBedrockVersion: '1.21.40',
       recentView: 'thumbnails',
+      vanillaSource: 'auto',
     });
 
     const ignored = await service.setPreferences({
@@ -212,11 +213,24 @@ describe('HomeService — 删除与偏好', () => {
       defaultJavaVersion: '1.21.1',
       defaultBedrockVersion: '1.21.40',
       recentView: 'thumbnails',
+      vanillaSource: 'auto',
     });
     expect('somethingUnknown' in ignored.preferences).toBe(false);
 
     const reloaded = await freshService();
     expect(reloaded.state().preferences).toEqual(ignored.preferences);
+  });
+
+  it('setPreferences 接受 auto/local/online 并忽略非法原版来源', async () => {
+    await service.load();
+    const online = await service.setPreferences({ vanillaSource: 'online' });
+    expect(online.preferences.vanillaSource).toBe('online');
+    const local = await service.setPreferences({ vanillaSource: 'local' });
+    expect(local.preferences.vanillaSource).toBe('local');
+    const invalid = await service.setPreferences({
+      vanillaSource: 'bogus',
+    } as unknown as Partial<HomePreferences>);
+    expect(invalid.preferences.vanillaSource).toBe('local');
   });
 });
 

@@ -10,11 +10,17 @@ const TOOL_ACTIONS: Array<{ id: string; tool: EditorTool }> = [
   { id: 'tool.pencil', tool: 'pencil' },
   { id: 'tool.eraser', tool: 'eraser' },
   { id: 'tool.fill', tool: 'fill' },
+  { id: 'tool.gradient', tool: 'gradient' },
   { id: 'tool.picker', tool: 'picker' },
   { id: 'tool.line', tool: 'line' },
   { id: 'tool.rect', tool: 'rect' },
   { id: 'tool.ellipse', tool: 'ellipse' },
+  { id: 'tool.selectRect', tool: 'selectRect' },
+  { id: 'tool.selectEllipse', tool: 'selectEllipse' },
+  { id: 'tool.selectLasso', tool: 'selectLasso' },
   { id: 'tool.move', tool: 'move' },
+  { id: 'tool.rotate', tool: 'rotate' },
+  { id: 'tool.scale', tool: 'scale' },
 ];
 
 function isTyping(target: EventTarget | null): boolean {
@@ -84,6 +90,16 @@ export function useTextureShortcuts(): void {
       if (matchesShortcut(event, 'texture.deleteLayer')) {
         event.preventDefault();
         state.deleteLayer();
+        return;
+      }
+      if (matchesShortcut(event, 'selection.all')) {
+        event.preventDefault();
+        state.selectAll();
+        return;
+      }
+      if (matchesShortcut(event, 'selection.clear')) {
+        event.preventDefault();
+        state.clearSelection();
         return;
       }
 
