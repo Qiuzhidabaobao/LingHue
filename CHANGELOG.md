@@ -11,7 +11,11 @@
 
 ## [Unreleased]
 
-（下一个版本的改动记录在这里。）
+### 修复
+
+- 基岩版原版索引来源改为 **本机官方基岩客户端自带的 `data/resource_packs/vanilla`**（Microsoft Store 安装目录/用户资源包目录，自动通过 `Get-AppxPackage` 定位），不再访问 GitHub，也不下载 Bedrock Dedicated Server：官方 BDS 压缩包的 `resource_packs/` 只有 chemistry，不含 vanilla 贴图。
+- 基岩版导出不再生成 `textures/textures_list.json`：原版包没有该文件，部分手写清单会让未列出的原版贴图被当作缺失；同时丢弃 `assets/` Java 专有目录和 `textures/` 下的非图片文件（如误放的 `.rar`），避免整张图集被无效文件拖垮。
+- 旧版（≤0.5.0.5）导出的基岩包会出现 `terrain_texture.json` 键含 `/`、`flipbook_textures.json` 为对象包装的问题；请用当前版本重新全量导出并重新导入，旧包不会自动修复。
 
 ## [0.5.2.0] — 2026-12-06
 
@@ -34,18 +38,16 @@
 
 - **模型 3×3 方块空间**：模型元素的 `from` / `to` 与旋转原点允许 `-16–32`（3×3 个方块），
   中心 `0–16` 为方块本体；只有真正超出 3×3 范围才告警，原 0–16 的误报已移除。
-- **基岩版动态原版索引**：导出基岩版包时自动读取/刷新 Mojang 官方
-  [`bedrock-samples`](https://github.com/Mojang/bedrock-samples) 原版资源包索引
-  （`terrain_texture.json` / `item_texture.json` / `flipbook_textures.json` / 可选的
-  `textures_list.json` / `blocks.json`），按原版真实路径与图集键转码贴图：
+- **基岩版动态原版索引**：导出基岩版包时自动读取/刷新 Mojang 官方基岩版原版资源包索引
+  （`terrain_texture.json` / `item_texture.json` / `flipbook_textures.json` / `blocks.json`），
+  按原版真实路径与图集键转码贴图：
   - 自动修正内置命名表覆盖不到的路径，例如 `granite → stone_granite`、
     `diorite → stone_diorite`、`andesite → stone_andesite`；
   - 原版同一个图集键可能是多路径变体数组（如 `stone` 同时覆盖花岗岩/闪长岩/安山岩），
     已改为“只按路径覆盖 PNG、不重写原版键”，避免把变体一起抹掉；
   - 翻页动画的 `atlas_tile`、`replicate` 采用原版数据（如 `water_still → still_water`、
     `lava_flow → flowing_lava`）；`frames` 改为整数索引，逐帧时长用重复帧近似；
-  - 新增 `textures/textures_list.json`（Mojang 官方贴图清单），减少内容日志警告与图集错配；
-  - 联网核对 `version.json` 与索引内容（键、贴图文件、翻页条目），Mojang 更新后导出报告会列出变化；
+  - 读取本机官方基岩客户端原版索引并核对版本/键/贴图文件/翻页条目，客户端更新后导出报告会列出变化；
   - 离线时回退本地缓存或内置兜底索引；只对已知原版贴图跳过图集键，自定义新贴图仍会生成键；
   - 物品贴图动画会明确提示“不会生效，整张帧图作为图标显示，需手工裁剪首帧”。
 

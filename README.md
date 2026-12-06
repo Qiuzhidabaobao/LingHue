@@ -188,10 +188,11 @@ npm test
 
 - 项目直接在工作目录内修改（实时生效），大项目的快照首次保存会占用较多磁盘；快照只保留最新一份，
   旧内容块会在下次更新快照时自动回收。
-- 基岩版导出支持贴图、语言与翻页动画；导出时会读取/刷新 Mojang 官方
-  [`bedrock-samples`](https://github.com/Mojang/bedrock-samples) 原版索引，按原版真实路径与图集键转码
-  （例如 `granite → stone_granite`、`water_still → atlas_tile: still_water`），并生成 `textures_list.json`。
-  索引只包含键与路径的 JSON，不缓存或分发任何原版 PNG；网络不可用时回退本地缓存与内置命名表，
+- 基岩版导出支持贴图、语言与翻页动画；导出时读取本机官方基岩客户端自带的
+  `data/resource_packs/vanilla`（Microsoft Store 安装目录或用户资源包目录），按原版真实路径与图集键转码
+  （例如 `granite → stone_granite`、`water_still → atlas_tile: still_water`）。
+  不访问 GitHub；官方 Bedrock Dedicated Server 压缩包只带 chemistry、不含 vanilla 贴图，因此不作为索引来源。
+  索引只包含键与路径的 JSON，不缓存或分发任何原版 PNG；客户端不可用时回退本地缓存与内置命名表，
   离线且无完整索引时只对已知原版贴图跳过图集键（避免覆盖原版多路径变体），自定义新贴图仍会生成键。
   声音/实体映射仍为二期（D7），Java 模型/blockstate 仍丢弃（D9）。
 - 首版模型编辑只支持方块模型，物品模型后置。
