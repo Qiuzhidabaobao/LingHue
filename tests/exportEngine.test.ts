@@ -1179,18 +1179,32 @@ describe('exportEngine — 基岩版动态原版索引', () => {
       frames: [0],
     });
 
-    // Mojang 官方 textures_list.json：列出本次打包的全部贴图。
-    const list = readJson(zip, 'textures/textures_list.json') as string[];
-    expect(list).toContain('textures/blocks/stone');
-    expect(list).toContain('textures/blocks/stone_granite');
-    expect(list).toContain('textures/blocks/water_still');
-    expect(list).toContain('textures/items/door_wood');
-    expect(list).toContain('textures/blocks/custom_thing');
+    // 不再生成 textures_list.json：原版包本身没有该文件，部分列表在部分
+    // Bedrock 版本上会让未列出的原版贴图被当作缺失。
+    expect(zip.has('textures/textures_list.json')).toBe(false);
 
     expect(result.issues.some((issue) => issue.code === 'bedrock.vanilla-index')).toBe(true);
     const remapped = result.issues.find((issue) => issue.code === 'bedrock.texture-remapped');
     expect(remapped?.message).toContain('granite');
     expect(remapped?.message).toContain('stone_granite');
+  });
+
+  it('基岩版导出丢弃 Java 专有目录与 textures 下的非图片文件', async () => {
+    const { store } = await newProject();
+    await put(store, 'assets/minecraft/textures/block/stone.png', PNG_1X1);
+    await put(store, 'assets/minecraft/textures/block/block.rar', new Uint8Array([1, 2, 3]));
+    await put(store, 'assets/minecraft/font/default.json', JSON.stringify({ providers: [] }));
+
+    const out = outputPath(store, 'bedrock-java-only.zip');
+    await runExport(
+      store,
+      { target: { edition: 'bedrock', version: '1.21.0' }, mode: 'full', outputPath: out },
+      BUILTIN_VERSION_DATA,
+    );
+    const zip = await readZip(out);
+    expect(zip.has('textures/blocks/stone.png')).toBe(true);
+    expect(zip.has('textures/blocks/block.rar')).toBe(false);
+    expect([...zip.keys()].some((entry) => entry.startsWith('assets/'))).toBe(false);
   });
 
   it('Mojang 更新索引时在导出报告中提示新增内容', async () => {

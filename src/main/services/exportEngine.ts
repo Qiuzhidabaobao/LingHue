@@ -935,7 +935,6 @@ function buildBedrockManifest(store: ProjectStore, versions: VersionData, target
 const BEDROCK_TERRAIN_ATLAS_PATH = 'textures/terrain_texture.json';
 const BEDROCK_ITEM_ATLAS_PATH = 'textures/item_texture.json';
 const BEDROCK_FLIPBOOK_PATH = 'textures/flipbook_textures.json';
-const BEDROCK_TEXTURES_LIST_PATH = 'textures/textures_list.json';
 
 /**
  * Atlas keys are short names, not file paths. The schema pattern is
@@ -1000,33 +999,6 @@ interface BedrockAtlasPlan {
   entry: GeneratedEntry | null;
   /** Pack texture path without `.png` → atlas short name. */
   keys: Map<string, string>;
-}
-
-/**
- * `textures/textures_list.json` 是 Mojang 官方推荐的贴图清单（纯字符串数组，
- * 不带 `.png`）。原版包用它加速图集预载；缺少时内容日志会警告，贴图很多时
- * 还可能错配。这里按“本次实际打包的贴图”生成，增量导出也不会指向缺失文件。
- */
-function buildBedrockTexturesList(
-  selected: PlannedFile[],
-  resolutions: ReadonlyMap<string, BedrockTextureResolution>,
-  context: PathMapContext,
-): GeneratedEntry | null {
-  const paths = new Set<string>();
-  for (const entry of selected) {
-    if (!/\.png$/i.test(entry.file.path)) continue;
-    const resolution = resolutions.get(entry.file.path);
-    let texturePath = resolution?.texturePath ?? null;
-    if (!texturePath) {
-      const mapped = mapExportPath(entry.file.path, context);
-      if (mapped.dropped || !/^textures\//i.test(mapped.path)) continue;
-      texturePath = mapped.path.replace(/\.png$/i, '');
-    }
-    if (!/^textures\//i.test(texturePath) || texturePath.includes('..')) continue;
-    paths.add(texturePath);
-  }
-  if (paths.size === 0) return null;
-  return { path: BEDROCK_TEXTURES_LIST_PATH, data: jsonToBytes([...paths].sort()) };
 }
 
 /**
@@ -1448,8 +1420,7 @@ async function buildBedrockFlipbook(
 // ---------------------------------------------------------------------------
 
 const BEDROCK_INDEX_SOURCE_LABELS: Record<string, string> = {
-  github: 'Mojang 官方 bedrock-samples',
-  'local-client': '本地基岩原版包',
+  'local-client': '本地官方基岩客户端原版包',
   cache: '本地缓存',
 };
 
@@ -1645,6 +1616,27 @@ async function buildPlan(
         message: `导出路径非法（${mapped.path}）：${errorMessage(error)}`,
       });
       continue;
+    }
+
+    if (edition === 'bedrock') {
+      // A Bedrock pack must not carry Java-only folders (`assets/...`,
+      // OptiFine) or non-image files inside `textures/` (e.g. a stray .rar).
+      // Such files are ignored at best and can make the whole texture atlas
+      // fail at worst, so only Bedrock-consumable paths are packed.
+      const output = mapped.path.replace(/\\/g, '/');
+      const supported =
+        output === 'manifest.json' ||
+        output === 'pack_icon.png' ||
+        output.startsWith('textures/') ||
+        output.startsWith('texts/');
+      const imageLike =
+        !output.startsWith('textures/') ||
+        /\.(?:png|tga|json)$/i.test(output) ||
+        output === 'textures/flipbook_textures.json';
+      if (!supported || !imageLike) {
+        skipped.push(file.path);
+        continue;
+      }
     }
 
     let outputPath = mapped.path;
@@ -1912,8 +1904,6 @@ async function buildPlan(
       strictVanillaKeys,
     );
     if (flipbook) generated.push(flipbook);
-    const texturesList = buildBedrockTexturesList(selected, textureResolutions, context);
-    if (texturesList) generated.push(texturesList);
     reportBedrockVanilla(
       addIssue,
       bedrockVanilla,
@@ -1933,7 +1923,7 @@ async function buildPlan(
     addIssue({
       severity: 'info',
       code: 'export.skipped',
-      message: `首版跳过 ${skipped.length} 个声音/实体资源（D7）：${skipped.slice(0, 12).join('、')}${skipped.length > 12 ? ' …' : ''}`,
+      message: `跳过 ${skipped.length} 个不进入基岩版包的 Java 资源（声音/实体/字体/Java 专有目录或非图片文件等）：${skipped.slice(0, 12).join('、')}${skipped.length > 12 ? ' …' : ''}`,
     });
   }
   if (mode === 'incremental' && autoIncluded.length > 0) {
