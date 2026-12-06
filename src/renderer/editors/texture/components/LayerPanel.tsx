@@ -40,8 +40,10 @@ function LayerThumb({
 export function LayerPanel(): React.ReactElement | null {
   const doc = useTextureEditorStore((s) => s.doc);
   const revision = useTextureEditorStore((s) => s.revision);
+  const selectedLayerIds = useTextureEditorStore((s) => s.selectedLayerIds);
   const state = useTextureEditorStore.getState;
   const active = doc?.layers.find((layer) => layer.id === doc.activeLayerId) ?? null;
+  const selected = new Set(selectedLayerIds);
   const [nameDraft, setNameDraft] = useState('');
   const opacityBefore = useRef<number | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -119,8 +121,14 @@ export function LayerPanel(): React.ReactElement | null {
         {ordered.map((layer) => (
           <div
             key={layer.id}
-            className={`lh-layer-row ${layer.id === doc.activeLayerId ? 'selected' : ''}`}
-            onClick={() => state().selectLayer(layer.id)}
+            className={`lh-layer-row ${selected.has(layer.id) ? 'selected' : ''} ${
+              layer.id === doc.activeLayerId ? 'primary' : ''
+            }`}
+            onClick={(event) => {
+              if (event.shiftKey) state().selectLayer(layer.id, { shift: true });
+              else if (event.ctrlKey || event.metaKey) state().selectLayer(layer.id, { ctrl: true });
+              else state().selectLayer(layer.id);
+            }}
             title={layer.name}
           >
             <button
@@ -203,7 +211,8 @@ export function LayerPanel(): React.ReactElement | null {
       ) : null}
 
       <div className="lh-hint">
-        编辑只作用于当前图层；画布按可见图层合成显示。写回项目时合并为一张 PNG。
+        普通点击单选；Shift 连选、Ctrl 多选。绘制与单层设置作用于主选中图层，
+        移动 / 旋转 / 缩放作用于全部选中图层。画布按可见图层合成显示，写回项目时合并为一张 PNG。
         撤销覆盖像素与图层操作，最多 80 步。
       </div>
     </div>

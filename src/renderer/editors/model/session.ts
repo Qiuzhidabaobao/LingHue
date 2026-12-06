@@ -40,6 +40,7 @@ import type { FileEntry } from '@shared/types';
 import { api, toBytes } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { useModelWorkspaceStore } from './state/workspaceStore';
 
 export type ModelDocKind = 'model' | 'blockstate';
 
@@ -525,6 +526,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     clearHistory();
     parentCache.clear();
     parentPending.clear();
+    useModelWorkspaceStore.getState().clearElementSelection();
     set({ ...EMPTY_STATE });
     useUiStore.getState().setStatus({ validation: '就绪' });
   },
@@ -673,8 +675,15 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   },
 
   selectElement(index) {
-    if (get().selectedElement === index) return;
-    set({ selectedElement: index });
+    if (get().selectedElement !== index) set({ selectedElement: index });
+    // `selectedElement` is the primary selection. Any call — including an
+    // external one from the 3D viewport / issue list for the already active
+    // element — collapses the element multi-selection to just this element.
+    // The sidebar sets a Shift/Ctrl range *after* this call, so it still wins.
+    const count = get().model?.elements?.length ?? 0;
+    useModelWorkspaceStore
+      .getState()
+      .setSelectedElements(index >= 0 && index < count ? [index] : []);
   },
 
   selectFace(face) {
@@ -715,12 +724,18 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
 
   focusIssue(issue) {
     const face = issue.face ?? get().selectedFace;
+    const index = issue.elementIndex ?? get().selectedElement;
     set({
-      selectedElement: issue.elementIndex ?? get().selectedElement,
+      selectedElement: index,
       selectedFace: face,
       selectedFaces: [face],
       focusNonce: get().focusNonce + 1,
     });
+    // 问题定位 is an external single-element selection: drop any multi-selection.
+    const count = get().model?.elements?.length ?? 0;
+    useModelWorkspaceStore
+      .getState()
+      .setSelectedElements(index >= 0 && index < count ? [index] : []);
   },
 
   mutateModel(mutator, historyKey) {

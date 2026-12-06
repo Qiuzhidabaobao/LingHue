@@ -866,7 +866,9 @@ function EyeIcon({ off }: { off?: boolean }): React.ReactElement {
 
 function LayersSection({ doc }: { doc: TextureDoc | null }): React.ReactElement {
   const revision = useTextureEditorStore((s) => s.revision);
+  const selectedLayerIds = useTextureEditorStore((s) => s.selectedLayerIds);
   const state = useTextureEditorStore.getState;
+  const selected = new Set(selectedLayerIds);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
@@ -971,8 +973,14 @@ function LayersSection({ doc }: { doc: TextureDoc | null }): React.ReactElement 
           ordered.map((layer) => (
             <div
               key={layer.id}
-              className={`lh-ws-layer-row ${layer.id === doc.activeLayerId ? 'active' : ''}`}
-              onClick={() => state().selectLayer(layer.id)}
+              className={`lh-ws-layer-row ${selected.has(layer.id) ? 'active' : ''} ${
+                layer.id === doc.activeLayerId ? 'primary' : ''
+              }`}
+              onClick={(event) => {
+                if (event.shiftKey) state().selectLayer(layer.id, { shift: true });
+                else if (event.ctrlKey || event.metaKey) state().selectLayer(layer.id, { ctrl: true });
+                else state().selectLayer(layer.id);
+              }}
               title={layer.name}
             >
               <span className="lh-ws-layer-thumb-wrap">

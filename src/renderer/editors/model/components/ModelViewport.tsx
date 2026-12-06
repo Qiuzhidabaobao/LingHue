@@ -4,10 +4,14 @@
 // rebuilt from React state without recreating the renderer. Dragging mutates the
 // element group + a gizmo proxy only, so React does not re-render the scene until
 // the drag is committed (one undo entry). The gizmo mode follows `tool`:
-//   move   → translate (1/16 snap when vertex snap is on)
+//   move   → translate (1 model unit = 1/16 block steps when vertex snap is on)
 //   rotate → rotate    (22.5° steps, committed as Minecraft's axis + angle)
-//   resize → scale     (ALT = centre-symmetric, SHIFT = 0.1 block quantisation)
-//   pivot  → click raycast writes the element's rotation origin (1/16 snap)
+//   resize → scale     (element *size* steps; ALT = centre-symmetric)
+//   pivot  → click raycast writes the element's rotation origin
+//
+// Step size (move / resize / pivot) is shared: with vertex snap on the default
+// step is one model unit and holding SHIFT switches to a 0.1-unit fine step;
+// with vertex snap off the transform is completely free (advanced option).
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -28,9 +32,12 @@ export type ModelTool = 'move' | 'rotate' | 'resize' | 'pivot';
 
 type AxisName = 'x' | 'y' | 'z';
 
-/** One block = 16 model units; SHIFT quantises sizes to 0.1 block. */
+/** One block = 16 model units. */
 const MODEL_UNITS = 16;
-const QUANTUM = MODEL_UNITS * 0.1;
+/** Default step with vertex snap on: one model unit (1/16 block). */
+const SNAP_STEP = 1;
+/** SHIFT fine step: 0.1 model unit (1/160 block). */
+const FINE_STEP = 0.1;
 
 export interface ModelViewportHandle {
   resetView(): void;
@@ -45,7 +52,10 @@ export interface ModelViewportProps {
   textures: Record<string, string>;
   selectedElement: number;
   tool: ModelTool;
-  /** When on, translate + pivot snap to the 1/16 block grid. */
+  /**
+   * When on, move/resize/pivot use whole model units (1/16 block) by default
+   * and 0.1-unit fine steps while SHIFT is held; when off they are free.
+   */
   vertexSnap: boolean;
   /** Element indices hidden by the right sidebar's eye toggles. */
   hiddenElements: number[];
@@ -90,6 +100,16 @@ function roundModel(value: number): number {
 
 function roundVec(value: Vec3): Vec3 {
   return [roundModel(value[0]), roundModel(value[1]), roundModel(value[2])];
+}
+
+/** Nudge step in model units: SHIFT gives the 0.1 fine step, otherwise 1. */
+function stepUnits(fine: boolean): number {
+  return fine ? FINE_STEP : SNAP_STEP;
+}
+
+/** Snaps a model-unit value onto a `step`-spaced grid, cleaned of float noise. */
+function quantizeToStep(value: number, step: number): number {
+  return roundModel(Math.round(value / step) * step);
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -414,10 +434,13 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       // Element geometry is rotated around its origin, so convert the world
       // drag delta into the element's local (model) axes before writing from/to.
       const modelDelta = worldDelta.clone().applyQuaternion(tempQuaternion.copy(state.baseQuaternion).invert());
+      // Moving snaps to whole model units by default; SHIFT switches to the
+      // 0.1-unit fine grid. The vertex-snap toggle disables snapping entirely.
       const snap = propsRef.current.vertexSnap;
-      const dx = snap ? Math.round(modelDelta.x * MODEL_UNITS) : modelDelta.x * MODEL_UNITS;
-      const dy = snap ? Math.round(modelDelta.y * MODEL_UNITS) : modelDelta.y * MODEL_UNITS;
-      const dz = snap ? Math.round(modelDelta.z * MODEL_UNITS) : modelDelta.z * MODEL_UNITS;
+      const step = stepUnits(shiftRef.current);
+      const dx = snap ? quantizeToStep(modelDelta.x * MODEL_UNITS, step) : modelDelta.x * MODEL_UNITS;
+      const dy = snap ? quantizeToStep(modelDelta.y * MODEL_UNITS, step) : modelDelta.y * MODEL_UNITS;
+      const dz = snap ? quantizeToStep(modelDelta.z * MODEL_UNITS, step) : modelDelta.z * MODEL_UNITS;
       const from: Vec3 = [
         roundModel(state.from[0] + dx),
         roundModel(state.from[1] + dy),
@@ -447,13 +470,17 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         Math.max(0.02, object.scale.y / state.proxyStartScale.y),
         Math.max(0.02, object.scale.z / state.proxyStartScale.z),
       );
-      if (shiftRef.current) {
+      // Quantise the resulting element *size* (not the raw factor) so the
+      // written from/to bounds land on the grid: 1 unit by default, 0.1 with
+      // SHIFT, and no quantisation at all when vertex snap is off.
+      if (propsRef.current.vertexSnap) {
         const values = [factors.x, factors.y, factors.z] as const;
         const sizes = [state.baseSize.x, state.baseSize.y, state.baseSize.z] as const;
+        const step = stepUnits(shiftRef.current);
         for (let axis = 0; axis < 3; axis += 1) {
           const base = sizes[axis];
           if (Math.abs(values[axis] - 1) < 1e-4 || base < 1e-6) continue;
-          const quantised = Math.max(QUANTUM, Math.round((base * values[axis]) / QUANTUM) * QUANTUM);
+          const quantised = Math.max(step, quantizeToStep(base * values[axis], step));
           if (axis === 0) factors.x = quantised / base;
           else if (axis === 1) factors.y = quantised / base;
           else factors.z = quantised / base;
@@ -550,11 +577,14 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     };
 
     const updateModifiers = (event: KeyboardEvent): void => {
+      // KeyboardEvent.shiftKey/altKey is authoritative, so pressing or
+      // releasing either modifier mid-drag re-applies the new step at once.
       altRef.current = event.altKey;
       shiftRef.current = event.shiftKey;
       const state = dragStateRef.current;
       if (!draggingRef.current || !state) return;
       if (state.tool === 'resize') emitScale(state);
+      else if (state.tool === 'move') emitTranslate(state, true);
     };
     const onKeyDown = (event: KeyboardEvent): void => updateModifiers(event);
     const onKeyUp = (event: KeyboardEvent): void => updateModifiers(event);
@@ -697,11 +727,18 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         }
         if (hit.face) propsRef.current.onSelectFace(hit.face);
         const point = hit.point.clone().multiplyScalar(MODEL_UNITS);
-        const origin: Vec3 = [
-          clamp(Math.round(point.x), -MODEL_UNITS, MODEL_UNITS * 2),
-          clamp(Math.round(point.y), -MODEL_UNITS, MODEL_UNITS * 2),
-          clamp(Math.round(point.z), -MODEL_UNITS, MODEL_UNITS * 2),
-        ];
+        // Pivot uses the same grid as move/resize: whole model units by
+        // default, 0.1-unit fine steps with SHIFT, and the raw hit point when
+        // vertex snap is switched off.
+        const step = stepUnits(event.shiftKey);
+        const snap = propsRef.current.vertexSnap;
+        const snapAxis = (value: number): number =>
+          clamp(
+            snap ? quantizeToStep(value, step) : roundModel(value),
+            -MODEL_UNITS,
+            MODEL_UNITS * 2,
+          );
+        const origin: Vec3 = [snapAxis(point.x), snapAxis(point.y), snapAxis(point.z)];
         propsRef.current.onPivotSet(hit.index, origin);
         return;
       }

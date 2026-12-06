@@ -12,6 +12,7 @@ import { assetDragPayload, setAssetDragData, type AssetDragPayload } from '../ut
 import { QueueProgressRow } from './queue/QueueProgressRow';
 import {
   collectTextureEntries,
+  collectVisibleFilePaths,
   fileNameOf,
   findOverlayForPath,
   formatTreeFileSize,
@@ -19,6 +20,7 @@ import {
   overlayBadgeText,
   overlayTooltip,
 } from './projectTreeUtils';
+import { applyRangeSelection, pruneRangeSelection, type RangeSelectionState } from '../utils/rangeSelection';
 import './projectTree.css';
 
 interface TreeNode {
@@ -244,6 +246,12 @@ const FILTER_LABEL: Record<FilterState, string> = {
 
 const VIEW_STORAGE_KEY = 'lh.projectTree.view';
 
+/** Shared empty multi-selection; reusing it lets React bail out of no-op clears. */
+const EMPTY_SELECTION: RangeSelectionState = { selected: [], anchor: null };
+
+/** Modifiers for keyboard activation, which behaves like a plain click. */
+const NO_MODIFIERS = { shiftKey: false, ctrlKey: false, metaKey: false } as const;
+
 function readStoredView(): TreeView {
   try {
     if (typeof localStorage === 'undefined') return 'list';
@@ -300,6 +308,12 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
 
   const [view, setView] = useState<TreeView>(readStoredView);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+
+  // Multi-selection is component-local: `activePath` (project store) stays the
+  // primary selection that drives editors, `selected` only adds highlights.
+  const [selection, setSelection] = useState<RangeSelectionState>(EMPTY_SELECTION);
+  const selectedPaths = selection.selected;
+  const selectedPathSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
 
   // Embedded mode keeps the (design-image-1) top of the pane clean; search and
   // filter stays reachable through a hover toolbar so no capability is lost.
@@ -391,6 +405,36 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   );
 
   const galleryGroups = useMemo(() => groupTextureEntries(galleryEntries, overlays), [galleryEntries, overlays]);
+
+  /**
+   * Multi-selection order = the exact order rows are rendered in the current
+   * view: the expanded-tree DFS for the list, or the directory-grouped tile
+   * order for the gallery (collapsed groups are skipped). Hidden rows are never
+   * part of a Shift range.
+   */
+  const visibleTreePaths = useMemo(
+    () => collectVisibleFilePaths(tree, expanded),
+    [tree, expanded],
+  );
+  const galleryVisiblePaths = useMemo(
+    () =>
+      galleryGroups.flatMap((group) =>
+        collapsedDirs.has(group.dir) ? [] : group.items.map((item) => item.path),
+      ),
+    [galleryGroups, collapsedDirs],
+  );
+  const visibleOrder = view === 'gallery' ? galleryVisiblePaths : visibleTreePaths;
+
+  // Filter / search / fold / view changes: keep only rows that are still visible.
+  useEffect(() => {
+    setSelection((previous) => pruneRangeSelection(visibleOrder, previous));
+  }, [visibleOrder]);
+
+  // Switching project ↔ reference, list ↔ gallery (or opening another pack)
+  // drops the multi-selection: the two views have different row orders.
+  useEffect(() => {
+    setSelection(EMPTY_SELECTION);
+  }, [fileView, view, info?.filePath]);
 
   // Expand the first directory levels once files arrive. Embedded mode goes one
   // level deeper because every overlay folder adds a level before `assets`;
@@ -542,6 +586,30 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     setBedrockView(next);
   };
 
+  const clearSelection = (): void => setSelection(EMPTY_SELECTION);
+
+  /** Clicking empty space (not a row / tile / group heading) clears multi-select. */
+  const handleBodyClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.lh-tree-row, .lh-gallery-tile, .lh-gallery-group-head, .lh-tree-multi-note')) {
+      return;
+    }
+    clearSelection();
+  };
+
+  const selectPath = (
+    path: string,
+    modifiers: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  ): void => {
+    // Copy the modifier flags: the state updater may run after the event handler.
+    const keys = {
+      shiftKey: modifiers.shiftKey,
+      ctrlKey: modifiers.ctrlKey,
+      metaKey: modifiers.metaKey,
+    };
+    setSelection((previous) => applyRangeSelection(visibleOrder, previous, path, keys));
+  };
+
   const openPath = (path: string): void => {
     setActivePath(path);
     if (/\.png$/i.test(path)) requestPanel('texture');
@@ -653,6 +721,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
         const file = child.file;
         const state = progress[file.path]?.state ?? 'todo';
         const isActive = activePath === file.path;
+        const isSelected = isActive || selectedPathSet.has(file.path);
         const isTexture = /\.png$/i.test(file.path);
         // Only project assets are draggable: reference paths do not exist inside
         // the project, so dropping them into the canvas/model panel would fail.
@@ -660,16 +729,20 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
         rows.push(
           <div
             key={`f:${file.path}`}
-            className={`lh-tree-row lh-tree-file ${isActive ? 'selected' : ''} ${
+            className={`lh-tree-row lh-tree-file ${isSelected ? 'selected' : ''} ${
+              isActive ? 'is-primary' : ''
+            } ${isSelected && selectedPaths.length > 1 ? 'is-multi' : ''} ${
               state === 'vanilla' && isProject ? 'muted' : ''
             }`}
+            aria-selected={isSelected}
             style={{ paddingLeft: fileRowPadding(depth) }}
             title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
             draggable={dragPayload !== null}
             onDragStart={(event) => beginAssetDrag(event, dragPayload)}
             onDragEnd={endAssetDrag}
-            onClick={() => {
+            onClick={(event) => {
               if (consumeDragClick()) return;
+              selectPath(file.path, event);
               if (isProject) openFile(file);
               else openReferencePath(file.path);
             }}
@@ -753,27 +826,32 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                   {group.items.map((item) => {
                     const state = progress[item.path]?.state ?? 'todo';
                     const isActive = activePath === item.path;
+                    const isSelected = isActive || selectedPathSet.has(item.path);
                     const showProgress = isProject && state !== 'todo';
                     const dragPayload = isProject ? assetDragPayload(item.path) : null;
-                    const activate = (): void => {
+                    const activate = (modifiers: typeof NO_MODIFIERS | React.MouseEvent = NO_MODIFIERS): void => {
+                      selectPath(item.path, modifiers);
                       if (isProject) openPath(item.path);
                       else openReferencePath(item.path);
                     };
                     return (
                       <div
                         key={item.path}
-                        className={`lh-gallery-tile${isActive ? ' selected' : ''}${
+                        className={`lh-gallery-tile${isSelected ? ' selected' : ''}${
+                          isActive ? ' is-primary' : ''
+                        }${isSelected && selectedPaths.length > 1 ? ' is-multi' : ''}${
                           isProject && state === 'vanilla' ? ' muted' : ''
                         }`}
+                        aria-selected={isSelected}
                         role="button"
                         tabIndex={0}
                         title={`${item.displayPath}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
                         draggable={dragPayload !== null}
                         onDragStart={(event) => beginAssetDrag(event, dragPayload)}
                         onDragEnd={endAssetDrag}
-                        onClick={() => {
+                        onClick={(event) => {
                           if (consumeDragClick()) return;
-                          activate();
+                          activate(event);
                         }}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
@@ -1009,7 +1087,15 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
 
       {isProject && <QueueProgressRow />}
 
-      <div className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}>
+      <div
+        className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}
+        onClick={handleBodyClick}
+      >
+        {selectedPaths.length > 1 ? (
+          <div className="lh-tree-multi-note" role="status">
+            已选 {selectedPaths.length} 项 · Shift 连选 / Ctrl 多选
+          </div>
+        ) : null}
         {view === 'gallery' ? (
           renderGallery()
         ) : visibleFiles.length === 0 && projectDirectories.length === 0 ? (

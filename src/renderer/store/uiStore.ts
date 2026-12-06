@@ -34,6 +34,8 @@ export const ACTIVE_TOOLS = [
   'rect',
   'ellipse',
   'move',
+  'rotate',
+  'scale',
 ] as const;
 export type ActiveTool = (typeof ACTIVE_TOOLS)[number];
 

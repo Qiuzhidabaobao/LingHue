@@ -41,6 +41,7 @@ import {
   deleteGroup,
   groupsForModel,
   nextGroupName,
+  orderedElementIndexes,
   removeElementsFromGroup,
   renameGroup,
   setGroupCollapsed,
@@ -48,6 +49,7 @@ import {
   useElementGroupSelectionStore,
   writeModelGroups,
 } from '../../editors/model/elementGroups';
+import { applyRangeSelection } from '../../utils/rangeSelection';
 import {
   TextureSlotThumb,
 } from '../../editors/model/components/FaceTexturePreview';
@@ -63,6 +65,13 @@ import './modelWorkspaceSidebar.css';
 
 export type ModelSidebarTab = 'elements' | 'props';
 type FaceTab = 'texture' | 'face';
+
+/**
+ * Model path that currently owns `useModelWorkspaceStore.selectedElements`.
+ * Module-level on purpose: it survives sidebar unmounts (e.g. switching to a
+ * texture file and back), so a selection can never leak into another model.
+ */
+let elementSelectionOwnerPath: string | null = null;
 
 /** 贴图 / 面属性 sub-tabs shared by the 元素 and 属性 pages. */
 function FaceSubtabs({
@@ -133,6 +142,7 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
   const focusNonce = useModelSession((s) => s.focusNonce);
   const loadNonce = useModelSession((s) => s.loadNonce);
   const clearHiddenElements = useModelWorkspaceStore((s) => s.clearHiddenElements);
+  const clearElementSelection = useModelWorkspaceStore((s) => s.clearElementSelection);
   // Drag & drop / Ctrl+V are shared with the model panel itself, so dropping on
   // the right 贴图 area behaves exactly like dropping on the 3D canvas.
   const assetDrop = useModelAssetDrop();
@@ -151,7 +161,8 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
     void load(path);
   }, [path, sessionPath, supported, load]);
 
-  // Visibility and the 元素/属性 tab reset when another file is selected.
+  // Visibility and the 元素/属性 tab reset when another file is selected. The
+  // element multi-selection is reset by the path-tracking effect below.
   const lastPathRef = useRef(path);
   useEffect(() => {
     if (lastPathRef.current === path) return;
@@ -160,14 +171,24 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
     setTab('elements');
   }, [path, clearHiddenElements]);
 
-  // A fresh document load also drops stale hidden-element indices (the sidebar
-  // may be the component that triggered the load).
+  // Element multi-selection belongs to one model path. This also runs on a
+  // fresh mount, so a selection made before the sidebar was unmounted cannot
+  // leak into another model's rows.
+  useEffect(() => {
+    if (elementSelectionOwnerPath === path) return;
+    elementSelectionOwnerPath = path;
+    clearElementSelection();
+  }, [path, clearElementSelection]);
+
+  // A fresh document load also drops stale hidden-element indices and any
+  // multi-selection (element indices belong to the previous document).
   const lastLoadNonceRef = useRef(loadNonce);
   useEffect(() => {
     if (loadNonce === lastLoadNonceRef.current) return;
     lastLoadNonceRef.current = loadNonce;
     clearHiddenElements();
-  }, [loadNonce, clearHiddenElements]);
+    clearElementSelection();
+  }, [loadNonce, clearHiddenElements, clearElementSelection]);
 
   // Clicking a validation issue (canvas or issue list) focuses the properties.
   const lastFocusRef = useRef(focusNonce);
@@ -360,12 +381,17 @@ function ElementsPage({
   const mutateModel = useModelSession((s) => s.mutateModel);
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
   const toggleElementVisibility = useModelWorkspaceStore((s) => s.toggleElementVisibility);
+  const selectedElements = useModelWorkspaceStore((s) => s.selectedElements);
+  const setSelectedElements = useModelWorkspaceStore((s) => s.setSelectedElements);
+  const clearElementSelection = useModelWorkspaceStore((s) => s.clearElementSelection);
   const copiedItem = useElementClipboardStore((s) => s.copied);
   const settings = useProjectStore((s) => s.info?.config.settings);
   const selectedGroupId = useElementGroupSelectionStore((s) => s.selectedGroupId);
   const selectGroup = useElementGroupSelectionStore((s) => s.select);
   const clearGroupSelection = useElementGroupSelectionStore((s) => s.clear);
   const listRef = useRef<HTMLDivElement>(null);
+  /** Start point of a Shift range: the last plain click in this list. */
+  const anchorRef = useRef<string | null>(null);
 
   const elements = model?.elements ?? NO_ELEMENTS;
   // Groups live in the project settings (`settings.modelGroups[path]`); reading
@@ -377,6 +403,16 @@ function ElementsPage({
   const ungrouped = useMemo(
     () => ungroupedElementIndexes(groups, elements.length),
     [groups, elements.length],
+  );
+  // Exact row order of the list: visible groups (collapsed ones are skipped),
+  // their members, then ungrouped elements. Group headings are not elements.
+  const elementOrder = useMemo(
+    () => orderedElementIndexes(groups, elements.length),
+    [groups, elements.length],
+  );
+  const elementOrderIds = useMemo(
+    () => elementOrder.map((index) => String(index)),
+    [elementOrder],
   );
 
   const canPasteElement = Boolean(copiedItem) && canPasteElementInto(model);
@@ -392,14 +428,26 @@ function ElementsPage({
         : `粘贴元素（支持跨模型文件）${copiedItem.label ? `：来自 ${copiedItem.label}` : ''} · Ctrl+V`;
 
   // Group selection belongs to the document being edited: drop it (and any
-  // inline rename) when the sidebar switches files.
+  // inline rename / Shift anchor) when the sidebar switches files.
   const lastPathRef = useRef(path);
   useEffect(() => {
     if (lastPathRef.current === path) return;
     lastPathRef.current = path;
     clearGroupSelection();
+    anchorRef.current = null;
     setRename(null);
   }, [path, clearGroupSelection]);
+
+  // Collapsing a group / a document change can hide selected elements; keep the
+  // highlight limited to rows that are actually rendered.
+  useEffect(() => {
+    const visible = new Set(elementOrder);
+    const current = useModelWorkspaceStore.getState().selectedElements;
+    const next = current.filter((index) => visible.has(index));
+    if (next.length !== current.length) {
+      useModelWorkspaceStore.getState().setSelectedElements(next);
+    }
+  }, [elementOrder]);
 
   // Keep the selected element visible when selection comes from the canvas or
   // from the 「＋」 button (the list scrolls independently from the page).
@@ -459,11 +507,14 @@ function ElementsPage({
   /**
    * Selecting a group row highlights the group *and* its first element: the
    * element selection change clears the group highlight synchronously, so the
-   * group must be selected afterwards.
+   * group must be selected afterwards. The element multi-selection is dropped:
+   * a group row only selects the group.
    */
   const selectGroupRow = (group: ModelElementGroup): void => {
     const first = group.elements.find((index) => index >= 0 && index < elements.length);
     if (first !== undefined) selectElement(first);
+    anchorRef.current = first !== undefined ? String(first) : null;
+    clearElementSelection();
     selectGroup(group.id);
   };
 
@@ -497,18 +548,36 @@ function ElementsPage({
     if (!item) return <></>;
     const hidden = hiddenElements.includes(index);
     const renaming = rename?.target.kind === 'element' && rename.target.index === index;
+    const isSelected = selectedElements.includes(index);
+    const isPrimary = index === selectedElement;
     const label = elementLabel(item, index);
     return (
       <div
         key={`el-${index}`}
-        className={`lh-mws-el-row${index === selectedElement ? ' active' : ''}${
-          hidden ? ' is-hidden' : ''
-        }${group ? ' is-grouped' : ''}`}
-        onClick={() => {
+        className={`lh-mws-el-row${isPrimary ? ' active' : ''}${isSelected ? ' selected' : ''}${
+          isSelected && selectedElements.length > 1 ? ' is-multi' : ''
+        }${hidden ? ' is-hidden' : ''}${group ? ' is-grouped' : ''}`}
+        aria-selected={isSelected || isPrimary}
+        onClick={(event) => {
           // Clicking an element leaves group mode — also when it already is the
           // selected element (then `selectElement` is a no-op).
           clearGroupSelection();
+          const next = applyRangeSelection(
+            elementOrderIds,
+            { selected: selectedElements.map((item) => String(item)), anchor: anchorRef.current },
+            String(index),
+            {
+              shiftKey: event.shiftKey,
+              ctrlKey: event.ctrlKey,
+              metaKey: event.metaKey,
+            },
+          );
+          anchorRef.current = next.anchor;
+          const indices = next.selected.map((value) => Number(value));
+          // The last clicked element stays the primary selection for 属性 / 3D,
+          // also when Ctrl just removed it from the highlighted set.
           selectElement(index);
+          setSelectedElements(indices);
         }}
         title={hidden ? `${label}（已隐藏）` : label}
       >
@@ -584,6 +653,11 @@ function ElementsPage({
     <div className="lh-mws-body lh-mws-page lh-mws-elements-page">
       <div className="lh-mws-upper">
         <div className="lh-mws-el-list" ref={listRef}>
+          {selectedElements.length > 1 ? (
+            <div className="lh-mws-el-multi-note" role="status">
+              已选 {selectedElements.length} 项 · Shift 连选 / Ctrl 多选
+            </div>
+          ) : null}
           {elements.length === 0 ? (
             <div className="lh-mws-note lh-mws-el-empty">
               该模型没有自有 elements（可能继承父模型，仅供预览）。点下方「＋」新增一个 16×16×16 的方块元素。

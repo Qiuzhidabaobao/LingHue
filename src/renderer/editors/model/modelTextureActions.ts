@@ -7,9 +7,14 @@
 // clipboard without duplicating binding rules.
 
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
-import { type FaceName, type ModelElement, modelNameFromPath } from '@shared/model/modelFormat';
+import {
+  type FaceName,
+  type ModelElement,
+  modelNameFromPath,
+  parseModelJson,
+} from '@shared/model/modelFormat';
 import { bindTextureToModel, textureRefFromPath } from '@shared/model/textureBinding';
-import { api, errorMessage } from '../../api';
+import { api, errorMessage, readTextFile } from '../../api';
 import {
   useAssetClipboardStore,
   type CopiedAsset,
@@ -40,6 +45,11 @@ import {
   writeModelGroups,
 } from './elementGroups';
 import { useModelSession } from './session';
+import { cloneElementsWithTextureSlots, mergeTextureSlots } from './textureSlotMerge';
+
+/** Unique per drop, so two merges of the same source are separate undo steps. */
+let modelMergeSequence = 0;
+let modelImplantSequence = 0;
 
 export interface TextureBindingOutcome {
   slot: string;
@@ -133,6 +143,124 @@ export async function addTextureToOpenModel(
   if (!outcome) return null;
   notify('success', `已加入贴图库${textureBindingNote(outcome)}`, target);
   return outcome;
+}
+
+/**
+ * Drag a model onto the model workspace while another model is open: append all
+ * of its elements to the current model and merge its texture slots (slot names
+ * that collide with a different texture are renamed and the cloned elements'
+ * `#slot` references rewritten).
+ *
+ * This is one in-memory edit (`mutateModel` exactly once) → exactly one undo
+ * entry: Ctrl+Z restores both the previous elements and the previous textures.
+ * Nothing is written to disk here; the document is only marked dirty, so the
+ * user decides when to save.
+ */
+export async function mergeModelAssetIntoCurrent(sourcePath: string): Promise<boolean> {
+  const normalized = sourcePath.replace(/\\/g, '/');
+  const notify = useUiStore.getState().notify;
+  const activePath = useProjectStore.getState().activePath;
+  const initial = useModelSession.getState();
+  // Empty model operation area (workspace is showing another file) or no current
+  // model → open only. Opening a file is not an edit: no history, no write.
+  if (!initial.path || !initial.model || activePath !== initial.path) return openModelAsset(normalized);
+  if (initial.path === normalized) {
+    notify('info', '该模型已经在编辑器中打开', normalized);
+    return true;
+  }
+  if (!/\/models\/.+\.json$/i.test(normalized) || !/\/(?:models|blockstates)\//.test(normalized)) {
+    notify('warning', '只能把模型 JSON 合并到当前模型', normalized);
+    return false;
+  }
+  let source;
+  try {
+    source = parseModelJson(JSON.parse(await readTextFile(normalized)));
+  } catch (error) {
+    notify('error', '读取源模型失败', `${normalized}：${errorMessage(error)}`);
+    return false;
+  }
+  const sourceElements = source.elements ?? [];
+  if (sourceElements.length === 0) {
+    notify('warning', '源模型没有自己的 elements', '它可能只继承父模型，无法复制元素');
+    return false;
+  }
+  // Re-read after the async file read: a model switch must not receive the merge.
+  const session = useModelSession.getState();
+  if (!session.model || session.path !== initial.path) {
+    notify('info', '当前模型已切换，已取消合并', normalized);
+    return false;
+  }
+  const { textures, slotMap } = mergeTextureSlots(session.model.textures, source.textures);
+  const clone = cloneElementsWithTextureSlots(sourceElements, slotMap);
+  const firstNew = session.model.elements?.length ?? 0;
+  // One mutateModel call → one undo entry. The sequence keeps the history key
+  // unique, so pushHistory's 800ms coalescing cannot fold this merge into the
+  // previous edit.
+  session.mutateModel((draft) => {
+    draft.textures = textures;
+    draft.elements = [...(draft.elements ?? []), ...clone];
+  }, `model-merge-${normalized}#${++modelMergeSequence}`);
+  // Selection only — it must not add another history entry.
+  session.selectElement(firstNew);
+  notify(
+    'success',
+    `已从 ${normalized} 合并 ${clone.length} 个元素`,
+    '可 Ctrl+Z 撤销，保存后写入磁盘',
+  );
+  return true;
+}
+
+/**
+ * Drop a model onto the texture canvas: bring its texture slots into the model
+ * that is currently open (textures only, no elements) and switch to the model
+ * editor. With no open model the dragged model is simply opened.
+ *
+ * Like the element merge, this only edits the in-memory document: one undo
+ * entry, no save. Ctrl+Z restores the previous texture map.
+ */
+export async function implantModelTexturesIntoCurrent(sourcePath: string): Promise<boolean> {
+  const normalized = sourcePath.replace(/\\/g, '/');
+  const notify = useUiStore.getState().notify;
+  const initial = useModelSession.getState();
+  if (!initial.path || !initial.model) return openModelAsset(normalized);
+  if (initial.path === normalized) {
+    useUiStore.getState().openEditor('model');
+    notify('info', '该模型已经在编辑器中打开', normalized);
+    return true;
+  }
+  let source;
+  try {
+    source = parseModelJson(JSON.parse(await readTextFile(normalized)));
+  } catch (error) {
+    notify('error', '读取源模型失败', `${normalized}：${errorMessage(error)}`);
+    return false;
+  }
+  // Re-read after the async file read: a model switch must not receive the slots.
+  const session = useModelSession.getState();
+  if (!session.model || session.path !== initial.path) {
+    notify('info', '当前模型已切换，已取消植入贴图', normalized);
+    return false;
+  }
+  const { textures, added } = mergeTextureSlots(session.model.textures, source.textures);
+  if (added.length > 0) {
+    // Memory only + one undo entry. `modelImplantSequence` keeps the history key
+    // unique so consecutive drops never coalesce into one 800ms undo step.
+    session.mutateModel((draft) => {
+      draft.textures = textures;
+    }, `model-implant-textures-${normalized}#${++modelImplantSequence}`);
+  }
+  // The texture tab may be active: switch the workspace back to the model file
+  // that received the slots, otherwise ModelEditor mounts against the PNG path.
+  useProjectStore.getState().setActivePath(session.path);
+  useUiStore.getState().openEditor('model');
+  notify(
+    added.length > 0 ? 'success' : 'info',
+    added.length > 0 ? `已把 ${normalized} 的贴图植入当前模型` : '没有新的贴图槽位可植入',
+    added.length > 0
+      ? `新增 ${added.length} 个贴图槽位 · 可 Ctrl+Z 撤销，保存后写入磁盘`
+      : `当前模型已包含 ${normalized} 的全部贴图槽位`,
+  );
+  return true;
 }
 
 /** Opens an internal project model / blockstate in the workspace. */
@@ -403,7 +531,9 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
 
 async function handleClipboardAsset(asset: CopiedAsset): Promise<void> {
   if (asset.kind === 'model') {
-    openModelAsset(asset.path);
+    // Same semantics as a model drop: merge into the open model, or just open
+    // the file when the workspace has no current model. Never saves.
+    await mergeModelAssetIntoCurrent(asset.path);
     return;
   }
   await addTextureToOpenModel(asset.path);
@@ -413,7 +543,8 @@ async function handleDrop(dataTransfer: DataTransfer | null): Promise<void> {
   const asset = readAssetDrag(dataTransfer);
   if (asset) {
     if (asset.kind === 'model') {
-      openModelAsset(asset.path);
+      // Project model asset → merge into the current model (open when empty).
+      await mergeModelAssetIntoCurrent(asset.path);
       return;
     }
     await addTextureToOpenModel(asset.path);
@@ -466,14 +597,17 @@ export interface ModelAssetDrop {
  * right model sidebar.
  *
  * - internal texture: add to the texture library + bind the selected faces;
- * - internal model: open it in the model editor;
+ * - internal model: merge its elements + texture slots into the current model
+ *   (open it when the workspace has no current model). One undoable in-memory
+ *   edit — never saved here;
  * - OS PNG: import under the model namespace, then bind;
  * - OS JSON: import as `assets/<ns>/models/block/<name>.json`, then open;
  * - Ctrl+C: copy the selected group (when the element list highlights one), else
  *   the selected element into the element clipboard;
  * - Ctrl+V: paste the newest clipboard — element / group (incl. across model
  *   files, a group recreates its grouping in the target) when the element
- *   clipboard was filled last, otherwise the in-app asset clipboard.
+ *   clipboard was filled last, otherwise the in-app asset clipboard (a model
+ *   asset follows the same merge / open rules as a model drop).
  */
 export function useModelAssetDrop(): ModelAssetDrop {
   const [dragging, setDragging] = useState(false);
@@ -565,7 +699,7 @@ export function useModelAssetDrop(): ModelAssetDrop {
           createElement(
             'span',
             { className: 'lh-mmodel-drop-overlay-text' },
-            '松开：贴图加入贴图库 / 模型直接打开',
+            '松开：贴图加入贴图库 / 模型合并到当前模型（空编辑器则打开；合并可 Ctrl+Z 撤销）',
           ),
         )
       : null,

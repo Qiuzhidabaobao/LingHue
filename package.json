@@ -2,9 +2,9 @@
   "name": "linghue",
   "productName": "LingHue",
   "version": "0.5.1",
-  "linghueVersion": "0.5.1.0",
+  "linghueVersion": "0.5.1.1",
   "private": true,
-  "description": "LingHue / 灵织绘梦-材质工坊 — Minecraft texture pack authoring tool",
+  "description": "LingHue / 鐏电粐缁樻ⅵ-鏉愯川宸ュ潑 鈥?Minecraft texture pack authoring tool",
   "license": "GPL-3.0",
   "author": "LingHue contributors",
   "main": "dist/main/index.js",
@@ -24,8 +24,8 @@
     "release:win": "npm run typecheck && npm test && npm run build && npm run dist:win",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:dir": "npm run build && electron-builder --win --x64 --dir --publish never",
-    "dist:test:nsis": "electron-builder --win nsis --x64 --publish never --config.directories.output=release-test --config.artifactName=LingHue-${version}-test.6-win-${arch}.${ext}",
-    "dist:test:portable": "electron-builder --win portable --x64 --publish never --config.directories.output=release-test --config.artifactName=LingHue-${version}-test.6-portable-win-${arch}.${ext}",
+    "dist:test:nsis": "electron-builder --win nsis --x64 --publish never --config.directories.output=release-test --config.artifactName=LingHue-${version}-test.1-win-${arch}.${ext}",
+    "dist:test:portable": "electron-builder --win portable --x64 --publish never --config.directories.output=release-test --config.artifactName=LingHue-${version}-test.1-portable-win-${arch}.${ext}",
     "dist:test": "npm run build && npm run dist:test:nsis && npm run dist:test:portable"
   },
   "dependencies": {

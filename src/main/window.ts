@@ -17,7 +17,10 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
     show: false,
     backgroundColor: '#12141a',
     title: '灵织绘梦 · 材质工坊 — LingHue',
-    autoHideMenuBar: true,
+    // Windows/Linux draw their own menu UI and no application menu is
+    // registered (see buildMenu in index.ts). Keeping this false means Alt can
+    // never toggle a native menu bar into view; macOS uses its global menu.
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,

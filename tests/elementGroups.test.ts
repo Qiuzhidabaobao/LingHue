@@ -18,6 +18,7 @@ const {
   groupForElement,
   groupById,
   ungroupedElementIndexes,
+  orderedElementIndexes,
   nextGroupName,
   createGroup,
   renameGroup,
@@ -144,6 +145,33 @@ describe('groupForElement / groupById / ungroupedElementIndexes', () => {
     expect(ungroupedElementIndexes([], 3)).toEqual([0, 1, 2]);
     // 越界索引不会把不存在的元素算进未分组列表。
     expect(ungroupedElementIndexes([group('g', 'G', [0, 9])], 2)).toEqual([1]);
+  });
+});
+
+describe('orderedElementIndexes — 元素多选的可见顺序', () => {
+  it('按分组顺序 + 组内顺序 + 未分组顺序排列，跳过分组行本身', () => {
+    const groups = [
+      group('g1', '顶面', [3, 1]),
+      group('g2', '侧面', [0]),
+      group('g3', '底面', [2]),
+    ];
+    // 组顺序 g1 → g2 → g3，之后才是未分组元素 4。
+    expect(orderedElementIndexes(groups, 5)).toEqual([3, 1, 0, 2, 4]);
+  });
+
+  it('折叠的组不渲染成员，因此不进入可见顺序，也不算未分组', () => {
+    const groups = [
+      group('g1', '顶面', [3, 1]),
+      group('g2', '侧面', [0], true),
+      group('g3', '底面', [2]),
+    ];
+    expect(orderedElementIndexes(groups, 5)).toEqual([3, 1, 2, 4]);
+  });
+
+  it('没有分组时按索引顺序返回，并忽略越界 / 重复索引', () => {
+    expect(orderedElementIndexes([], 4)).toEqual([0, 1, 2, 3]);
+    expect(orderedElementIndexes(null, 3)).toEqual([0, 1, 2]);
+    expect(orderedElementIndexes([group('g', 'G', [2, 2, 9, -1])], 3)).toEqual([2, 0, 1]);
   });
 });
 

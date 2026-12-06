@@ -6,6 +6,7 @@ import {
   blitImageOver,
   brushOffset,
   createImage,
+  diffBounds,
   ellipseFillPoints,
   ellipseOutlinePoints,
   ellipsePreviewPoints,
@@ -13,8 +14,12 @@ import {
   normalizeBrushSize,
   paintEllipse,
   paintPoint,
+  readPixel,
   rectPreviewPoints,
+  rotateFrameRegion,
+  scaleFrameRegion,
   stampBrush,
+  writePixel,
 } from '../src/renderer/editors/texture/core/pixels';
 import type { PaintOptions, Point, Rgba, RgbaImage } from '../src/renderer/editors/texture/core/types';
 import {
@@ -326,6 +331,91 @@ describe('ellipse rasterisation', () => {
     const fill = ellipseFillPoints(4, 6, 27, 25);
     const outline = ellipseOutlinePoints(4, 6, 27, 25);
     expect(outline.length).toBeLessThan(fill.length);
+  });
+});
+
+describe('layer transforms', () => {
+  const band = { x: 0, y: 0, w: 4, h: 4 };
+  const BLUE: Rgba = [0, 0, 255, 255];
+  const GREEN: Rgba = [0, 255, 0, 255];
+  const YELLOW: Rgba = [255, 255, 0, 255];
+
+  it('rotates a frame 90° clockwise by exact pixel mapping', () => {
+    const image = createImage(4, 4);
+    writePixel(image, 0, 0, RED);
+    writePixel(image, 3, 0, BLUE);
+    writePixel(image, 3, 3, GREEN);
+    writePixel(image, 0, 3, YELLOW);
+
+    const rotated = rotateFrameRegion(image, band, 90);
+    expect(painted(rotated)).toBe(4);
+    expect(readPixel(rotated, 3, 0)).toEqual(RED);
+    expect(readPixel(rotated, 3, 3)).toEqual(BLUE);
+    expect(readPixel(rotated, 0, 3)).toEqual(GREEN);
+    expect(readPixel(rotated, 0, 0)).toEqual(YELLOW);
+
+    let roundTrip: RgbaImage = image;
+    for (let i = 0; i < 4; i++) roundTrip = rotateFrameRegion(roundTrip, band, 90);
+    expect(diffBounds(image, roundTrip)).toBeNull();
+  });
+
+  it('rotates 45° with nearest-neighbour sampling and clips the corners', () => {
+    const image = createImage(8, 8, RED);
+    const area = { x: 0, y: 0, w: 8, h: 8 };
+    const rotated = rotateFrameRegion(image, area, 45);
+    const count = painted(rotated);
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThan(64);
+    // The rotated square no longer covers the original corners.
+    expect(readPixel(rotated, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(diffBounds(image, rotateFrameRegion(image, area, 360))).toBeNull();
+  });
+
+  it('scales around the frame centre with nearest-neighbour sampling', () => {
+    const image = createImage(4, 4);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) writePixel(image, x, y, [x * 50, y * 50, (x + y) * 10, 255]);
+    }
+
+    const half = scaleFrameRegion(image, band, 0.5);
+    expect(painted(half)).toBe(4);
+    expect(readPixel(half, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(readPixel(half, 1, 1)).toEqual(readPixel(image, 1, 1));
+    expect(readPixel(half, 2, 2)).toEqual(readPixel(image, 3, 3));
+
+    const doubled = scaleFrameRegion(image, band, 2);
+    expect(painted(doubled)).toBe(16);
+    expect(readPixel(doubled, 0, 0)).toEqual(readPixel(image, 1, 1));
+    expect(readPixel(doubled, 3, 3)).toEqual(readPixel(image, 2, 2));
+    expect(diffBounds(image, scaleFrameRegion(image, band, 1))).toBeNull();
+  });
+
+  it('never transforms rows outside the animation band', () => {
+    const sheet = createImage(4, 8);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) writePixel(sheet, x, y, RED);
+    for (let y = 4; y < 8; y++) for (let x = 0; x < 4; x++) writePixel(sheet, x, y, BLUE);
+    const upper = { x: 0, y: 0, w: 4, h: 4 };
+    const lower = { x: 0, y: 4, w: 4, h: 4 };
+
+    const rotated = rotateFrameRegion(sheet, upper, 45);
+    for (let y = 4; y < 8; y++) {
+      for (let x = 0; x < 4; x++) expect(readPixel(rotated, x, y)).toEqual(BLUE);
+    }
+    const rotatedUpper = paintedPoints(rotated).filter((point) => point.y < 4);
+    expect(rotatedUpper.length).toBeGreaterThan(0);
+    // The upper band only ever samples upper-band pixels (red), never the blue
+    // frame below it.
+    for (const point of rotatedUpper) expect(readPixel(rotated, point.x, point.y)).toEqual(RED);
+
+    const scaled = scaleFrameRegion(sheet, lower, 0.5);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) expect(readPixel(scaled, x, y)).toEqual(RED);
+    }
+    const scaledLower = paintedPoints(scaled).filter((point) => point.y >= 4);
+    expect(scaledLower.length).toBeGreaterThan(0);
+    expect(scaledLower.every((point) => point.x >= 1 && point.x <= 2 && point.y >= 5 && point.y <= 6)).toBe(
+      true,
+    );
   });
 });
 

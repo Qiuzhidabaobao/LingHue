@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectOverlayInfo } from '@shared/types';
 import {
   collectTextureEntries,
+  collectVisibleFilePaths,
   fileNameOf,
   findOverlayForPath,
   galleryPageCount,
@@ -123,5 +124,53 @@ describe('gallery pagination', () => {
     expect(hasMoreGalleryItems(items, 3)).toBe(false);
     expect(galleryPageCount(500)).toBe(3);
     expect(galleryPageCount(0)).toBe(1);
+  });
+});
+
+describe('collectVisibleFilePaths — Shift 连选的可见顺序', () => {
+  const tree = {
+    dir: true,
+    path: '',
+    children: [
+      {
+        dir: true,
+        path: 'assets',
+        children: [
+          {
+            dir: true,
+            path: 'assets/minecraft',
+            children: [
+              { dir: false, path: 'assets/minecraft/a.png', children: [] },
+              { dir: false, path: 'assets/minecraft/b.png', children: [] },
+            ],
+          },
+        ],
+      },
+      { dir: false, path: 'root.json', children: [] },
+      {
+        dir: true,
+        path: 'empty',
+        children: [{ dir: false, path: 'empty/c.json', children: [] }],
+      },
+    ],
+  };
+
+  it('walks expanded folders depth-first and skips collapsed ones', () => {
+    expect(
+      collectVisibleFilePaths(tree, new Set(['assets', 'assets/minecraft'])),
+    ).toEqual(['assets/minecraft/a.png', 'assets/minecraft/b.png', 'root.json']);
+    expect(collectVisibleFilePaths(tree, new Set(['assets']))).toEqual(['root.json']);
+    expect(collectVisibleFilePaths(tree, new Set())).toEqual(['root.json']);
+  });
+
+  it('includes expanded empty folders and their files in render order', () => {
+    expect(
+      collectVisibleFilePaths(tree, new Set(['assets', 'assets/minecraft', 'empty'])),
+    ).toEqual([
+      'assets/minecraft/a.png',
+      'assets/minecraft/b.png',
+      'root.json',
+      'empty/c.json',
+    ]);
   });
 });
