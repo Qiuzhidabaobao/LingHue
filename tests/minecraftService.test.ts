@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import {
   chooseManifestEntry,
   ensureOfficialClientJar,
+  findLocalJavaClientJar,
   parseClientDownload,
   parseVersionManifest,
 } from '../src/main/services/minecraftService';
@@ -21,6 +22,49 @@ const MANIFEST = {
 };
 
 describe('minecraftService — official metadata', () => {
+  it('finds a locally installed Java client jar before downloading', async () => {
+    const gameDir = await fs.mkdtemp(path.join(os.tmpdir(), 'linghue-java-game-'));
+    const versionDir = path.join(gameDir, 'versions', '1.21.4');
+    await fs.mkdir(versionDir, { recursive: true });
+    await fs.writeFile(path.join(versionDir, '1.21.4.jar'), Buffer.alloc(1024 * 1024 + 1));
+    const local = await findLocalJavaClientJar('1.21.4', { LINGHUE_JAVA_GAME_DIR: gameDir });
+    expect(local?.version).toBe('1.21.4');
+    expect(local?.local).toBe(true);
+
+    let fetched = 0;
+    const result = await ensureOfficialClientJar(
+      '1.21.4',
+      path.join(gameDir, 'cache'),
+      async () => {
+        fetched += 1;
+        throw new Error('network must not be used');
+      },
+      undefined,
+      undefined,
+      undefined,
+      { source: 'auto', env: { LINGHUE_JAVA_GAME_DIR: gameDir } },
+    );
+    expect(result.local).toBe(true);
+    expect(fetched).toBe(0);
+  });
+
+  it('local-only mode fails clearly when no local Java jar exists', async () => {
+    const gameDir = await fs.mkdtemp(path.join(os.tmpdir(), 'linghue-java-game-'));
+    await expect(
+      ensureOfficialClientJar(
+        '1.21.4',
+        path.join(gameDir, 'cache'),
+        async () => {
+          throw new Error('network must not be used');
+        },
+        undefined,
+        undefined,
+        undefined,
+        { source: 'local', env: { LINGHUE_JAVA_GAME_DIR: gameDir } },
+      ),
+    ).rejects.toThrow('本机没有找到');
+  });
+
   it('parses the official manifest and prefers the target version', () => {
     const manifest = parseVersionManifest(MANIFEST);
     expect(manifest.latestRelease).toBe('1.21.4');

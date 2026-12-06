@@ -7,6 +7,8 @@ import { APP_VERSION } from '@shared/appVersion';
 import type {
   AppEvent,
   BatchExportRequest,
+  BrushExportRequest,
+  BrushImportResult,
   CreateProjectOptions,
   ExportMode,
   ExportRequest,
@@ -39,7 +41,7 @@ import { UpdateService } from './services/updateService';
 import { ensureOfficialClientJar } from './services/minecraftService';
 import { DEFAULT_USER_DATA_DIR, changeDataDirectory, consumeDataDirWarning, isSameDataPath } from './services/dataDir';
 import { flushWindowState } from './services/windowState';
-import { pathExists } from './utils/fsx';
+import { pathExists, writeFileAtomic } from './utils/fsx';
 import { packThumbnail } from './utils/thumbnail';
 
 /**
@@ -164,10 +166,12 @@ async function getBedrockExportContext(targets: ExportTarget[]): Promise<ExportC
     .filter((target) => target.edition === 'bedrock')
     .map((target) => target.version)
     .sort(compareBedrockVersions);
+  const preference = getHomeService().state().preferences.vanillaSource;
   const result = await loadBedrockVanillaIndex({
     cacheDir: path.join(app.getPath('userData'), 'bedrock-vanilla'),
     fetchImpl: allowNetwork ? (input, init) => net.fetch(input, init) : undefined,
     allowNetwork,
+    source: preference,
     minVersion: bedrockVersions[bedrockVersions.length - 1],
   });
   return {
@@ -386,6 +390,7 @@ function scheduleMinecraftReference(target: ProjectStore): void {
         const preferred =
           target.config.settings.exportTargets.find((entry) => entry.edition === 'java')?.version ?? '';
         const cacheDir = path.join(app.getPath('userData'), 'minecraft');
+        const source = getHomeService().state().preferences.vanillaSource;
         const jar = await ensureOfficialClientJar(
           preferred,
           cacheDir,
@@ -399,12 +404,22 @@ function scheduleMinecraftReference(target: ProjectStore): void {
               message: progress.message,
             });
           },
-          (version) => {
+          (version, origin) => {
             if (started || token !== autoReferenceToken || store !== target) return;
             started = true;
-            getLogService().info('reference', `从 Mojang 官方源获取 Minecraft ${version} 原版资源`, cacheDir);
-            emit({ type: 'reference:auto-start', version, sourcePath: 'Mojang 官方下载源' });
+            getLogService().info(
+              'reference',
+              `${origin === 'local' ? '从本机 Java 客户端' : '从 Mojang 官方源'}获取 Minecraft ${version} 原版资源`,
+              cacheDir,
+            );
+            emit({
+              type: 'reference:auto-start',
+              version,
+              sourcePath: origin === 'local' ? '本机 Java 客户端' : 'Mojang 官方下载源',
+            });
           },
+          undefined,
+          { source, env: process.env },
         );
         if (token !== autoReferenceToken || store !== target) return;
         const summary = await reference.importReference(target, 'jar', jar.jarPath);
@@ -580,6 +595,42 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         filters: options.filters,
       });
       return result.canceled || !result.filePath ? null : result.filePath;
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.brushExport,
+    wrap(async (request: BrushExportRequest) => {
+      const win = getWindow();
+      const result = await dialog.showSaveDialog(win!, {
+        title: '导出画笔',
+        defaultPath: request.defaultName,
+        filters: [
+          { name: 'LingHue 画笔库', extensions: ['lhbrush'] },
+          { name: 'JSON', extensions: ['json'] },
+        ],
+      });
+      if (result.canceled || !result.filePath) return null;
+      // The brush library is plain JSON text; write it straight to the path the
+      // user picked (outside the project root, so project.writeFile cannot help).
+      await writeFileAtomic(result.filePath, request.data);
+      return result.filePath;
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.brushImport,
+    wrap(async (): Promise<BrushImportResult | null> => {
+      const win = getWindow();
+      const result = await dialog.showOpenDialog(win!, {
+        title: '导入画笔',
+        properties: ['openFile'],
+        filters: [{ name: 'LingHue 画笔库', extensions: ['lhbrush', 'json'] }],
+      });
+      if (result.canceled || !result.filePaths[0]) return null;
+      const filePath = result.filePaths[0];
+      const data = await fs.promises.readFile(filePath, 'utf8');
+      return { path: filePath, data };
     }),
   );
 

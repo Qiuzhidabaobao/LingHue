@@ -8,6 +8,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { JsonFormView } from './JsonFormView';
 import { TextView } from './TextView';
 import { ReferenceView } from './ReferenceView';
+import { BrushEditor } from '../../editors/brush/BrushEditor';
 
 /**
  * Switches the workspace centre column between editors.
@@ -36,6 +37,11 @@ export function EditorHost(): React.ReactElement {
         <div className="lh-editor-host-layer">
           <ReferenceView />
         </div>
+        {activeEditor === 'brush' && (
+          <div className="lh-editor-host-layer">
+            <BrushEditor />
+          </div>
+        )}
       </section>
     );
   }
@@ -85,6 +91,12 @@ export function EditorHost(): React.ReactElement {
       {activeEditor === 'reference' && (
         <div className="lh-editor-host-layer">
           <ReferenceView />
+        </div>
+      )}
+
+      {activeEditor === 'brush' && (
+        <div className="lh-editor-host-layer">
+          <BrushEditor />
         </div>
       )}
     </section>

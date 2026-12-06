@@ -1,13 +1,15 @@
+import { useLayoutStore } from '../../store/layoutStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useUpdateStore } from '../../store/updateStore';
 import { ProjectTree } from '../ProjectTree';
 import { EditorHost } from './EditorHost';
+import { ResizeSplitter } from './ResizeSplitter';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import './workspace.css';
 
-/** Header 68 → tabs 46 → body(tree 270 / editor / sidebar 340) → footer 30. */
+/** Header 68 → tabs 46 → body(tree / editor / sidebar, widths customisable) → footer 30. */
 export function WorkspaceShell(): React.ReactElement | null {
   const info = useProjectStore((s) => s.info);
   const appInfo = useProjectStore((s) => s.appInfo);
@@ -15,6 +17,8 @@ export function WorkspaceShell(): React.ReactElement | null {
   const openUpdateDialog = useUpdateStore((s) => s.openDialog);
   const referenceAuto = useProjectStore((s) => s.referenceAuto);
   const referenceAutoMessage = useProjectStore((s) => s.referenceAutoMessage);
+  const treeWidth = useLayoutStore((s) => s.treeWidth);
+  const sidebarWidth = useLayoutStore((s) => s.sidebarWidth);
 
   if (!info) return null;
 
@@ -23,11 +27,21 @@ export function WorkspaceShell(): React.ReactElement | null {
   return (
     <div className="lh-workspace">
       <WorkspaceHeader />
-      <div className="lh-workspace-main">
+      <div
+        className="lh-workspace-main"
+        style={
+          {
+            '--lh-tree-width': `${treeWidth}px`,
+            '--lh-sidebar-width': `${sidebarWidth}px`,
+          } as React.CSSProperties
+        }
+      >
         <WorkspaceTabs />
         <ProjectTree embedded />
         <EditorHost />
         <WorkspaceSidebar />
+        <ResizeSplitter side="left" label="调整文件树宽度" />
+        <ResizeSplitter side="right" label="调整右侧栏宽度" />
       </div>
       <footer className="lh-workspace-footer">
         <span className="lh-workspace-footer-spacer" />

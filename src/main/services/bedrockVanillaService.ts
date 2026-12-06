@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import type { BedrockVanillaIndex, BedrockVanillaIndexDiff } from '@shared/bedrock/vanillaIndex';
+import type { VanillaSourcePreference } from '@shared/types';
 import { buildVanillaIndex, diffVanillaIndex, fingerprintVanillaIndex } from '@shared/bedrock/vanillaIndex';
 import { parseJsonText } from '@shared/jsonText';
 import { ensureDir, writeFileAtomic } from '../utils/fsx';
@@ -10,23 +11,30 @@ import { ensureDir, writeFileAtomic } from '../utils/fsx';
 /**
  * Mojang 官方基岩版原版资源包索引服务。
  *
- * 数据来源：
- *   1. 本机官方基岩客户端/用户指定的 `resource_packs/vanilla`（Microsoft Store
- *      安装目录或 `LINGHUE_BEDROCK_VANILLA_PACK`）；
- *   2. 上一次从官方客户端构建的本地索引缓存。
+ * 数据来源（可在设置中切换）：
+ *   1. auto：本机官方基岩客户端/用户指定的 `resource_packs/vanilla` 优先，
+ *      本机没有时回退 Mojang 官方 `bedrock-samples` GitHub 模板；
+ *   2. local：只读本机客户端；
+ *   3. online：只读官方 GitHub 模板；
+ *   4. 缓存兜底。
  *
- * 不访问 GitHub，也不下载官方服务器包：Bedrock Dedicated Server 的
- * `resource_packs/` 只带 chemistry，不包含 vanilla 贴图，无法作为原版索引来源。
- * 客户端原版包由 Mojang 随游戏官方分发，读取后只缓存键/路径索引，不复制 PNG。
+ * 官方 Bedrock Dedicated Server 压缩包只带 chemistry，不含 vanilla 贴图，
+ * 因此不作为来源。客户端原版包由 Mojang 随游戏官方分发，读取后只缓存键/路径
+ * 索引，不复制 PNG。
  */
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 const CACHE_FILE_NAME = 'vanilla-index.json';
+const FETCH_TIMEOUT_MS = 12000;
 const execFileAsync = promisify(execFile);
 let appxRootsPromise: Promise<string[]> | null = null;
 
-export type BedrockVanillaIndexSource = 'local-client' | 'cache' | 'none';
+/** Mojang 官方 bedrock-samples 模板（GitHub 兜底）。 */
+export const BEDROCK_SAMPLES_RAW = 'https://raw.githubusercontent.com/Mojang/bedrock-samples';
+export const BEDROCK_SAMPLES_VERSION_URL = `${BEDROCK_SAMPLES_RAW}/main/version.json`;
+
+export type BedrockVanillaIndexSource = 'local-client' | 'github' | 'cache' | 'none';
 
 export interface BedrockVanillaIndexResult {
   index: BedrockVanillaIndex | null;
@@ -42,11 +50,13 @@ export interface BedrockVanillaIndexResult {
 export interface LoadBedrockVanillaIndexOptions {
   /** 索引缓存目录，通常是 `<userData>/bedrock-vanilla`。 */
   cacheDir: string;
-  /** 保留参数以兼容调用方；当前只读本地官方客户端，不联网。 */
+  /** 保留参数以兼容调用方；auto/online 时用于 GitHub 兜底。 */
   fetchImpl?: FetchLike;
   forceRefresh?: boolean;
   minVersion?: string;
   allowNetwork?: boolean;
+  /** 原版来源偏好；默认 auto（本机优先，缺失时官方模板）。 */
+  source?: VanillaSourcePreference;
   checkIntervalMs?: number;
   now?: () => number;
   /** 额外的本地原版包目录；缺省自动探测官方客户端路径。 */
@@ -336,8 +346,94 @@ async function writeCache(cachePath: string, index: BedrockVanillaIndex, checked
   await writeFileAtomic(cachePath, JSON.stringify(payload));
 }
 
+export interface BedrockSamplesPackUrls {
+  ref: string;
+  terrain: string;
+  item: string;
+  flipbook: string;
+  texturesList: string;
+  blocks: string;
+}
+
+/** 解析官方 bedrock-samples `version.json` 的 latest；缺失时选最大版本键。 */
+export function parseBedrockSamplesVersion(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const latest = record.latest;
+  if (latest && typeof latest === 'object') {
+    const version = (latest as Record<string, unknown>).version;
+    if (typeof version === 'string' && version.trim()) return version.trim();
+  }
+  const candidates = Object.keys(record).filter((key) => /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(key));
+  if (candidates.length === 0) return null;
+  candidates.sort(compareBedrockVersions);
+  return candidates[candidates.length - 1] ?? null;
+}
+
+/** 官方 bedrock-samples 中某一版本的原版资源包 JSON 地址。 */
+export function bedrockSamplesPackUrls(version: string, ref = `v${version}`): BedrockSamplesPackUrls {
+  const base = `${BEDROCK_SAMPLES_RAW}/${encodeURIComponent(ref)}/resource_pack`;
+  return {
+    ref,
+    terrain: `${base}/textures/terrain_texture.json`,
+    item: `${base}/textures/item_texture.json`,
+    flipbook: `${base}/textures/flipbook_textures.json`,
+    texturesList: `${base}/textures/textures_list.json`,
+    blocks: `${base}/blocks.json`,
+  };
+}
+
+async function fetchJson(fetchImpl: FetchLike, url: string): Promise<unknown> {
+  if (!/^https:\/\//i.test(url)) throw new Error(`下载地址不合法：${url}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(url, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'LingHue-Texture-Maker' },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseJsonText(await response.text());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchOptionalJson(fetchImpl: FetchLike, url: string): Promise<unknown | null> {
+  try {
+    return await fetchJson(fetchImpl, url);
+  } catch {
+    return null;
+  }
+}
+
+/** 本机没有官方客户端时，从 Mojang 官方 GitHub 模板读取键/路径索引。 */
+async function loadGithubVanillaIndex(fetchImpl: FetchLike): Promise<BedrockVanillaIndex> {
+  const version = parseBedrockSamplesVersion(await fetchJson(fetchImpl, BEDROCK_SAMPLES_VERSION_URL));
+  if (!version) throw new Error('Mojang 官方模板版本信息无效');
+  const urls = bedrockSamplesPackUrls(version);
+  const [terrain, item, flipbook, texturesList, blocks] = await Promise.all([
+    fetchOptionalJson(fetchImpl, urls.terrain),
+    fetchOptionalJson(fetchImpl, urls.item),
+    fetchOptionalJson(fetchImpl, urls.flipbook),
+    fetchOptionalJson(fetchImpl, urls.texturesList),
+    fetchOptionalJson(fetchImpl, urls.blocks),
+  ]);
+  if (!terrain && !item) throw new Error('Mojang 官方模板没有可用的贴图索引');
+  return buildVanillaIndex({
+    version,
+    source: 'github',
+    terrain,
+    item,
+    flipbook,
+    texturesList,
+    blocks,
+    textureFiles: [],
+  });
+}
+
 /**
- * 读取/刷新基岩原版索引。永不抛出：本地客户端不可用时回退缓存。
+ * 读取/刷新基岩原版索引。永不抛出：本地客户端不可用时回退 GitHub/缓存。
  */
 export async function loadBedrockVanillaIndex(
   options: LoadBedrockVanillaIndexOptions,
@@ -346,38 +442,57 @@ export async function loadBedrockVanillaIndex(
   const cachePath = path.join(cacheDir, CACHE_FILE_NAME);
   const now = (options.now ?? Date.now)();
   const cache = await readCache(cachePath);
-
-  let index = cache?.index ?? null;
-  let source: BedrockVanillaIndexSource = index ? 'cache' : 'none';
-  const localRoots = options.localRoots ?? [
-    ...defaultLocalBedrockPackRoots(options.env),
-    ...(await resolveWindowsAppsBedrockRoots()),
-  ];
-  const local = await readBestLocalIndex(localRoots);
-  if (local && (!index || compareBedrockVersions(local.version, index.version) >= 0)) {
-    index = local;
-    source = 'local-client';
-  }
-
   const previous = cache?.index ?? null;
-  const previousFingerprint = cache?.fingerprint ?? '';
-  const updated =
-    Boolean(previous) &&
-    (previous!.version !== index?.version || fingerprintVanillaIndex(index!) !== previousFingerprint);
-  const diff = previous && index ? diffVanillaIndex(previous, index) : null;
+  const preference = options.source ?? 'auto';
 
-  if (index && (source === 'local-client' || !cache)) {
-    await writeCache(cachePath, index, now).catch(() => undefined);
+  const finish = (
+    index: BedrockVanillaIndex | null,
+    source: BedrockVanillaIndexSource,
+    error?: string,
+  ): BedrockVanillaIndexResult => {
+    const previousFingerprint = cache?.fingerprint ?? '';
+    const updated =
+      Boolean(previous) &&
+      (previous!.version !== index?.version || fingerprintVanillaIndex(index!) !== previousFingerprint);
+    return {
+      index,
+      source,
+      updated,
+      previousVersion: previous?.version ?? null,
+      checkedAt: index ? now : cache?.checkedAt ?? null,
+      diff: previous && index ? diffVanillaIndex(previous, index) : null,
+      ...(error ? { error } : {}),
+    };
+  };
+
+  // 1. 本机官方客户端优先（online 模式除外）。
+  if (preference !== 'online') {
+    const localRoots = options.localRoots ?? [
+      ...defaultLocalBedrockPackRoots(options.env),
+      ...(await resolveWindowsAppsBedrockRoots()),
+    ];
+    const local = await readBestLocalIndex(localRoots);
+    if (local) {
+      await writeCache(cachePath, local, now).catch(() => undefined);
+      return finish(local, 'local-client');
+    }
   }
 
-  return {
-    index,
-    source,
-    updated,
-    previousVersion: previous?.version ?? null,
-    checkedAt: source === 'local-client' ? now : cache?.checkedAt ?? null,
-    diff,
-  };
+  // 2. 本机没有（或用户选择 online）时，使用 Mojang 官方 GitHub 模板。
+  const allowNetwork = options.allowNetwork !== false && Boolean(options.fetchImpl);
+  if (preference !== 'local' && allowNetwork) {
+    try {
+      const online = await loadGithubVanillaIndex(options.fetchImpl!);
+      await writeCache(cachePath, online, now).catch(() => undefined);
+      return finish(online, 'github');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return finish(previous, previous ? 'cache' : 'none', message);
+    }
+  }
+
+  // 3. 离线/仅本机：只回退缓存。
+  return finish(previous, previous ? 'cache' : 'none');
 }
 
 // 保留导出：旧调用方/测试可能仍在使用容错 JSON 解析。

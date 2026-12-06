@@ -24,6 +24,7 @@ const EXTRA_LABELS: Record<string, string> = {
   queue: '绘制队列',
   diff: '文件对比',
   reference: '原版预览',
+  brush: '画笔',
 };
 
 /** Height 46px tab strip between the workspace header and the body. */
@@ -183,7 +184,7 @@ export function WorkspaceTabs(): React.ReactElement {
           ))}
         </nav>
 
-        {!referenceMode && (
+        {!referenceMode && activeEditor !== 'brush' && (
           <div className="lh-workspace-zoom" role="group" aria-label="缩放">
             <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
               −

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { VanillaSourcePreference } from '@shared/types';
 import { ensureDir, pathExists } from '../utils/fsx';
 
 /** Official Mojang endpoints. `launchermeta` is the documented fallback. */
@@ -147,6 +148,43 @@ async function sha1File(target: string): Promise<string> {
 }
 
 /**
+ * 官方 Java 客户端可能已安装在本机 `.minecraft/versions/<id>/<id>.jar`。
+ * 只接受版本目录下与版本同名的客户端 jar；不存在时再走 Mojang 官方下载。
+ */
+export function defaultJavaGameDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const dirs: string[] = [];
+  const explicit = env.LINGHUE_JAVA_GAME_DIR?.trim();
+  if (explicit) dirs.push(explicit);
+  const appData = env.APPDATA?.trim();
+  if (appData) dirs.push(path.join(appData, '.minecraft'));
+  return dirs;
+}
+
+export async function findLocalJavaClientJar(
+  version: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ jarPath: string; version: string; local: true } | null> {
+  const id = version.trim();
+  if (!id) return null;
+  for (const gameDir of defaultJavaGameDirs(env)) {
+    const jarPath = path.join(gameDir, 'versions', id, `${id}.jar`);
+    try {
+      const stat = await fs.stat(jarPath);
+      if (stat.isFile() && stat.size > 1024 * 1024) return { jarPath, version: id, local: true };
+    } catch {
+      /* try next launcher directory */
+    }
+  }
+  return null;
+}
+
+export interface EnsureClientJarOptions {
+  /** auto：本机优先，缺失时 Mojang 官方下载；local：仅本机；online：仅官方下载。 */
+  source?: VanillaSourcePreference;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
  * Downloads (or reuses) the official vanilla client jar from Mojang's download
  * hosts. The jar contains the textures/models/lang used by the reference index.
  *
@@ -158,14 +196,33 @@ export async function ensureOfficialClientJar(
   cacheDir: string,
   fetchImpl: FetchLike,
   onProgress?: (progress: MinecraftDownloadProgress) => void,
-  onResolved?: (version: string) => void,
+  onResolved?: (version: string, origin: 'local' | 'online') => void,
   manifestUrls: string[] = VERSION_MANIFEST_URLS,
-): Promise<{ jarPath: string; version: string; cached: boolean }> {
+  options: EnsureClientJarOptions = {},
+): Promise<{ jarPath: string; version: string; cached: boolean; local?: boolean }> {
+  const source = options.source ?? 'auto';
+  if (source !== 'online') {
+    const local = await findLocalJavaClientJar(preferredVersion, options.env);
+    if (local) {
+      onResolved?.(local.version, 'local');
+      onProgress?.({
+        version: local.version,
+        received: 0,
+        total: 0,
+        message: `使用本机 Minecraft ${local.version} 客户端`,
+      });
+      return { ...local, cached: true };
+    }
+    if (source === 'local') {
+      throw new Error(`本机没有找到 Minecraft ${preferredVersion || '（未指定版本）'} 的客户端 jar`);
+    }
+  }
+
   const manifest = await fetchManifest(fetchImpl, manifestUrls);
   const entry = chooseManifestEntry(manifest, preferredVersion);
   const versionJson = await fetchJson(fetchImpl, entry.url);
   const client = parseClientDownload(versionJson, entry.id);
-  onResolved?.(entry.id);
+  onResolved?.(entry.id, 'online');
 
   await ensureDir(cacheDir);
   const target = path.join(cacheDir, `vanilla-${entry.id}.jar`);

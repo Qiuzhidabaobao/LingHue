@@ -4,6 +4,7 @@ import type { LingHueApi } from './api';
 import type {
   AppEvent,
   BatchExportRequest,
+  BrushExportRequest,
   CreateProjectOptions,
   ExportMode,
   ExportRequest,
@@ -37,6 +38,10 @@ const api: LingHueApi = {
     openLegacy: () => invoke(IPC.dialogOpenLegacy),
     openAsset: (kind) => invoke(IPC.dialogOpenAsset, kind),
     saveFile: (options: SaveFileOptions) => invoke(IPC.dialogSaveFile, options),
+  },
+  brushes: {
+    exportFile: (request: BrushExportRequest) => invoke(IPC.brushExport, request),
+    importFile: () => invoke(IPC.brushImport),
   },
   project: {
     create: (dirPath, name, options: CreateProjectOptions = {}) => invoke(IPC.projectCreate, dirPath, name, options),

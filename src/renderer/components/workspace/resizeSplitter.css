@@ -1,0 +1,78 @@
+/* ---------------------------------------------------------------------------
+   Draggable workspace column dividers.
+
+   The splitter is an 8 px transparent strip centred on the grid boundary
+   (translateX ±4px), so the actual 1 px column border stays exactly where the
+   grid puts it. Grip visuals are decorative only: `pointer-events: none` keeps
+   every pointer event on the strip itself.
+--------------------------------------------------------------------------- */
+
+.lh-resize-splitter {
+  position: absolute;
+  width: 8px;
+  z-index: 20;
+  cursor: default;
+  touch-action: none;
+}
+
+/* Tree ↔ editor: starts below the 46px tab strip. */
+.lh-resize-splitter.is-left {
+  top: 46px;
+  bottom: 0;
+  left: var(--lh-tree-width, 270px);
+  transform: translateX(-4px);
+}
+
+/* Editor ↔ sidebar: full height, matching the sidebar's `grid-row: 1 / 3`. */
+.lh-resize-splitter.is-right {
+  top: 0;
+  bottom: 0;
+  right: var(--lh-sidebar-width, 340px);
+  transform: translateX(4px);
+}
+
+.lh-resize-splitter.is-armed,
+.lh-resize-splitter.is-dragging {
+  cursor: col-resize;
+}
+
+.lh-resize-splitter:focus-visible {
+  outline: 1px solid var(--lh-ws-sage, #7b8f8c);
+  outline-offset: -1px;
+}
+
+.lh-resize-splitter-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 36px;
+  border: 1px solid rgba(123, 143, 140, 0.55);
+  border-radius: 7px;
+  background: rgba(7, 19, 29, 0.92);
+  color: var(--lh-ws-text, #e5e9e8);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.86);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.lh-resize-splitter-grip svg {
+  display: block;
+}
+
+.lh-resize-splitter.is-armed .lh-resize-splitter-grip,
+.lh-resize-splitter.is-dragging .lh-resize-splitter-grip {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* While dragging, the whole document switches to the resize affordance. */
+body.is-resizing-columns {
+  user-select: none;
+  cursor: col-resize !important;
+}

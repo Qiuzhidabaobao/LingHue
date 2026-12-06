@@ -20,7 +20,7 @@ import type {
 } from '@shared/types';
 import type { PackMeta } from '@shared/packmeta';
 import { api, errorMessage } from '../api';
-import { notify, useUiStore } from './uiStore';
+import { currentBaseEditor, notify, useUiStore } from './uiStore';
 
 const PREFERRED_FIRST = /textures\/block\//;
 
@@ -392,9 +392,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const state = pendingUiState ?? info.config.uiState;
     pendingUiState = null;
     if (!state) return;
+    const activeEditor = useUiStore.getState().activeEditor;
     try {
       await api.project.updateConfig({
-        uiState: { ...state, activeEditor: useUiStore.getState().activeEditor },
+        uiState: {
+          ...state,
+          // The brush workspace is app-level; persist the base editor instead.
+          activeEditor: activeEditor === 'brush' ? currentBaseEditor() : activeEditor,
+        },
       });
     } catch (err) {
       console.warn('[projectStore] 保存界面状态失败', err);

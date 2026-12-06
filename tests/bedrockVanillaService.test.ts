@@ -3,11 +3,14 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  BEDROCK_SAMPLES_VERSION_URL,
+  bedrockSamplesPackUrls,
   compareBedrockVersions,
   defaultLocalBedrockPackRoots,
   loadBedrockVanillaIndex,
   parseJsonText,
   readLocalBedrockPack,
+  type FetchLike,
 } from '../src/main/services/bedrockVanillaService';
 
 const tempDirs: string[] = [];
@@ -70,6 +73,29 @@ async function writeLocalPack(root: string, version: string, pack = fixture()): 
   await fs.writeFile(path.join(root, 'textures', 'flipbook_textures.json'), JSON.stringify(pack.flipbook));
   await fs.writeFile(path.join(root, 'textures', 'textures_list.json'), JSON.stringify(pack.texturesList));
   await fs.writeFile(path.join(root, 'blocks.json'), JSON.stringify(pack.blocks));
+}
+
+function githubFetch(version: string, pack = fixture()): { fetch: FetchLike; calls: string[] } {
+  const urls = bedrockSamplesPackUrls(version);
+  const calls: string[] = [];
+  const fetch: FetchLike = async (input) => {
+    calls.push(input);
+    if (input === BEDROCK_SAMPLES_VERSION_URL) {
+      return new Response(JSON.stringify({ latest: { version } }), { status: 200 });
+    }
+    const values: Record<string, unknown> = {
+      [urls.terrain]: pack.terrain,
+      [urls.item]: pack.item,
+      [urls.flipbook]: pack.flipbook,
+      [urls.texturesList]: pack.texturesList,
+      [urls.blocks]: pack.blocks,
+    };
+    if (Object.hasOwn(values, input)) {
+      return new Response(JSON.stringify(values[input]), { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  return { fetch, calls };
 }
 
 describe('bedrockVanillaService — 官方本地原版包', () => {
@@ -173,6 +199,66 @@ describe('bedrockVanillaService — 官方本地原版包', () => {
     });
     expect(result.index).toBeNull();
     expect(result.source).toBe('none');
+  });
+
+  it('本机客户端优先时不访问 GitHub', async () => {
+    const root = await tempDir();
+    await writeLocalPack(root, '1.26.66.1');
+    const cacheDir = await tempDir();
+    let called = 0;
+    const result = await loadBedrockVanillaIndex({
+      cacheDir,
+      localRoots: [root],
+      source: 'auto',
+      fetchImpl: async () => {
+        called += 1;
+        throw new Error('must not fetch');
+      },
+      now: () => 1000,
+    });
+    expect(result.source).toBe('local-client');
+    expect(called).toBe(0);
+  });
+
+  it('本机没有时自动回退 Mojang 官方 GitHub 模板', async () => {
+    const cacheDir = await tempDir();
+    const { fetch, calls } = githubFetch('1.26.66.1');
+    const result = await loadBedrockVanillaIndex({
+      cacheDir,
+      localRoots: [],
+      source: 'auto',
+      fetchImpl: fetch,
+      now: () => 1000,
+    });
+    expect(result.source).toBe('github');
+    expect(result.index?.version).toBe('1.26.66.1');
+    expect(result.index?.terrainKeys.granite).toEqual(['textures/blocks/stone_granite']);
+    expect(calls).toContain(BEDROCK_SAMPLES_VERSION_URL);
+  });
+
+  it('仅本机模式不会联网；仅在线模式跳过本机', async () => {
+    const root = await tempDir();
+    await writeLocalPack(root, '1.26.66.1');
+    const cacheDir = await tempDir();
+    const offline = await loadBedrockVanillaIndex({
+      cacheDir,
+      localRoots: [root],
+      source: 'local',
+      fetchImpl: async () => {
+        throw new Error('must not fetch');
+      },
+      now: () => 1000,
+    });
+    expect(offline.source).toBe('local-client');
+
+    const online = await loadBedrockVanillaIndex({
+      cacheDir: await tempDir(),
+      localRoots: [root],
+      source: 'online',
+      fetchImpl: githubFetch('1.26.66.1').fetch,
+      now: () => 1000,
+    });
+    expect(online.source).toBe('github');
   });
 
   it('缺少 manifest / 索引文件时返回 null', async () => {

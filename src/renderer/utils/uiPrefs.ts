@@ -16,6 +16,8 @@ export const UI_PREF_KEYS = {
   fileView: 'fileView',
   /** Last settings-dialog tab (general / appearance / shortcuts / updates / logs / about). */
   settingsTab: 'settingsTab',
+  /** Texture tool rail presentation: folded groups or every tool expanded. */
+  toolbarMode: 'toolbarMode',
   /** Workspace sidebar tab (`board` | `props`); reserved for WorkspaceSidebar. */
   workspaceSidebarTab: 'workspaceSidebarTab',
 } as const;

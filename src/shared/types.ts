@@ -110,6 +110,16 @@ export interface ModelElementGroup {
   collapsed?: boolean;
 }
 
+/**
+ * Linear gradient fill settings (texture editor 渐变填充). Colours are HEX
+ * (`#rrggbb`); angle 0 = left→right, 90 = top→bottom (Y down, clockwise).
+ */
+export interface GradientFillSettings {
+  from: string;
+  to: string;
+  angle: number;
+}
+
 export interface ProjectSettings {
   autoSnapshotBeforeExport: boolean;
   autosaveIntervalSeconds: number;
@@ -131,6 +141,11 @@ export interface ProjectSettings {
   compareByPath: Record<string, TextureCompareSettings>;
   palette: string[];
   recentColors: string[];
+  /**
+   * Linear gradient fill settings (texture editor 渐变填充). Optional so older
+   * project files keep loading with the editor defaults.
+   */
+  gradientFill?: GradientFillSettings;
   /**
    * Element groups per model file, keyed by the project-relative model path
    * (`assets/<ns>/models/block/foo.json`). Editor metadata only: kept out of the
@@ -564,12 +579,21 @@ export interface RecentProjectEntry {
   available: boolean;
 }
 
+export type VanillaSourcePreference = 'auto' | 'local' | 'online';
+
 export interface HomePreferences {
   /** Target versions preselected on the launch page and applied to new projects. */
   defaultJavaVersion: string;
   defaultBedrockVersion: string;
   /** Remembered presentation of the recent-project list. */
   recentView: RecentView;
+  /**
+   * Where the vanilla template comes from:
+   * - auto: local game first, official template online if absent;
+   * - local: local game/cache only;
+   * - online: official template only.
+   */
+  vanillaSource: VanillaSourcePreference;
 }
 
 export interface HomeState {
@@ -664,6 +688,18 @@ export interface SaveFileOptions {
   title?: string;
   defaultPath?: string;
   filters?: DialogFileFilter[];
+}
+
+/** 画笔库导出请求：data 为 JSON 文本，defaultName 不含路径。 */
+export interface BrushExportRequest {
+  defaultName: string;
+  data: string;
+}
+
+/** 画笔库导入结果。 */
+export interface BrushImportResult {
+  path: string;
+  data: string;
 }
 
 export interface ReportResult {

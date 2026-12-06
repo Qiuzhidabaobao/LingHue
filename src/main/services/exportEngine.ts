@@ -1420,7 +1420,8 @@ async function buildBedrockFlipbook(
 // ---------------------------------------------------------------------------
 
 const BEDROCK_INDEX_SOURCE_LABELS: Record<string, string> = {
-  'local-client': '本地官方基岩客户端原版包',
+  'local-client': '本机官方基岩客户端原版包',
+  github: 'Mojang 官方 GitHub 模板',
   cache: '本地缓存',
 };
 

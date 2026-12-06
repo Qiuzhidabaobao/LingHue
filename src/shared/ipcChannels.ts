@@ -14,6 +14,8 @@ export const IPC = {
   dialogOpenLegacy: 'dialog:open-legacy',
   dialogOpenAsset: 'dialog:open-asset',
   dialogSaveFile: 'dialog:save-file',
+  brushExport: 'brush:export',
+  brushImport: 'brush:import',
 
   projectCreate: 'project:create',
   projectOpen: 'project:open',
