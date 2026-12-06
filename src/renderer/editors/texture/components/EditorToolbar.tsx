@@ -6,7 +6,14 @@ import { useQueueStore } from '../../../store/queueStore';
 import { navigateQueue } from '../../../queue/queueNavigation';
 import { BrushCustomButton, BrushPresetButtons } from './BrushSizeControl';
 
-const TOOLS: Array<{ id: EditorTool; label: string; key: string; hint?: string }> = [
+interface ToolEntry {
+  id: EditorTool;
+  label: string;
+  key?: string;
+  hint?: string;
+}
+
+const TOOLS: ToolEntry[] = [
   { id: 'pencil', label: '铅笔', key: 'B' },
   { id: 'eraser', label: '橡皮', key: 'E' },
   { id: 'fill', label: '填充', key: 'G' },
@@ -14,8 +21,32 @@ const TOOLS: Array<{ id: EditorTool; label: string; key: string; hint?: string }
   { id: 'line', label: '直线', key: 'L' },
   { id: 'rect', label: '矩形', key: 'R', hint: '矩形：左键描边，右键填充' },
   { id: 'ellipse', label: '圆形', key: 'O', hint: '圆形：左键描边，右键填充' },
-  { id: 'move', label: '移动', key: 'V' },
 ];
+
+/**
+ * Layer-transform commands (separate rail group). Move keeps its historical
+ * V shortcut; rotate / scale are drag tools without a keyboard shortcut.
+ * Every command applies to all selected layers, or the primary layer when the
+ * selection is a single row.
+ */
+const TRANSFORM_TOOLS: ToolEntry[] = [
+  { id: 'move', label: '移动', key: 'V', hint: '移动选中图层：拖动整幅像素（多选时同时移动）' },
+  {
+    id: 'rotate',
+    label: '旋转',
+    hint: '旋转选中图层：拖动水平距离，默认 15° 步进；按住 Shift 为 1°',
+  },
+  {
+    id: 'scale',
+    label: '缩放',
+    hint: '缩放选中图层：拖动水平/垂直距离，默认 0.1 步进；按住 Shift 为 0.01',
+  },
+];
+
+function toolTitle(tool: ToolEntry): string {
+  const base = tool.hint ?? tool.label;
+  return tool.key ? `${base} (${tool.key})` : base;
+}
 
 function RailIcon({ children }: { children: React.ReactNode }): React.ReactElement {
   return (
@@ -76,6 +107,20 @@ const TOOL_ICONS: Record<EditorTool, React.ReactNode> = {
       <path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
     </>
   ),
+  rotate: (
+    <>
+      <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+      <path d="M20 4v5h-5" />
+      <rect x="9" y="9" width="6" height="6" rx="0.5" />
+    </>
+  ),
+  scale: (
+    <>
+      <rect x="3" y="13" width="6" height="6" rx="0.5" />
+      <rect x="13" y="5" width="8" height="8" rx="0.5" />
+      <path d="M10.5 14.5 18 7M14 7h4v4" />
+    </>
+  ),
 };
 
 /**
@@ -123,7 +168,28 @@ export function EditorToolbar(): React.ReactElement {
             key={tool.id}
             type="button"
             className={`lh-tex-rail-btn ${activeTool === tool.id ? 'active' : ''}`}
-            title={tool.hint ? `${tool.hint} (${tool.key})` : `${tool.label} (${tool.key})`}
+            title={toolTitle(tool)}
+            aria-label={tool.label}
+            aria-pressed={activeTool === tool.id}
+            onClick={() => setActiveTool(tool.id)}
+          >
+            <RailIcon>{TOOL_ICONS[tool.id]}</RailIcon>
+          </button>
+        ))}
+      </div>
+
+      <span className="lh-tex-rail-sep" aria-hidden="true" />
+
+      <div className="lh-tex-rail-group" role="group" aria-label="图层变换">
+        <span className="lh-tex-rail-group-cap" aria-hidden="true">
+          变换
+        </span>
+        {TRANSFORM_TOOLS.map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            className={`lh-tex-rail-btn ${activeTool === tool.id ? 'active' : ''}`}
+            title={toolTitle(tool)}
             aria-label={tool.label}
             aria-pressed={activeTool === tool.id}
             onClick={() => setActiveTool(tool.id)}

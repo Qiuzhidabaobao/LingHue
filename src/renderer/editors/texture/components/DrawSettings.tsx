@@ -9,7 +9,6 @@ import { CompareScaleControl } from './CompareScaleControl';
  */
 export function DrawSettings(): React.ReactElement {
   const symmetry = useTextureEditorStore((s) => s.symmetry);
-  const moveTarget = useTextureEditorStore((s) => s.moveTarget);
   const grid = useTextureEditorStore((s) => s.grid);
   const compareEnabled = useTextureEditorStore((s) => s.compareEnabled);
   const compareMode = useTextureEditorStore((s) => s.compareMode);
@@ -34,19 +33,6 @@ export function DrawSettings(): React.ReactElement {
           <option value="horizontal">水平（左右）</option>
           <option value="vertical">垂直（上下）</option>
           <option value="quad">四向</option>
-        </select>
-      </div>
-
-      <div className="lh-ws-draw-row">
-        <span className="lh-ws-draw-label">移动范围</span>
-        <select
-          className="lh-ws-select sm"
-          value={moveTarget}
-          onChange={(event) => state().setMoveTarget(event.target.value as 'all' | 'active')}
-          title="拖拽移动的像素范围"
-        >
-          <option value="all">整幅（所有图层）</option>
-          <option value="active">仅当前图层</option>
         </select>
       </div>
 

@@ -27,6 +27,7 @@ import {
 import { redrawComposite, type TextureDoc } from '../model/document';
 import { useTextureEditorStore } from '../state/editorStore';
 import { pasteTextureFromFile, pasteTextureFromPath } from '../state/paste';
+import { implantModelTexturesIntoCurrent } from '../../model/modelTextureActions';
 import {
   ASSET_DRAG_MIME,
   acceptDrop,
@@ -37,6 +38,33 @@ import {
 import { useUiStore } from '../../../store/uiStore';
 
 const FRAME_GAP = 18;
+/** Screen pixels per rotate / scale drag step (independent of canvas zoom). */
+const TRANSFORM_DRAG_STEP_PX = 10;
+const ROTATE_STEP_DEG = 15;
+const ROTATE_FINE_STEP_DEG = 1;
+const SCALE_STEP = 0.1;
+const SCALE_FINE_STEP = 0.01;
+const SCALE_MIN = 0.1;
+const SCALE_MAX = 16;
+
+/** Horizontal drag → quantised angle (default 15°, Shift 1°). */
+function rotateAngleForDrag(dx: number, fine: boolean): number {
+  const step = fine ? ROTATE_FINE_STEP_DEG : ROTATE_STEP_DEG;
+  const angle = Math.round(dx / TRANSFORM_DRAG_STEP_PX) * step;
+  return Math.max(-360, Math.min(360, angle));
+}
+
+/**
+ * Dominant drag axis → quantised scale factor (default 0.1, Shift 0.01).
+ * Dragging right / up enlarges, left / down shrinks.
+ */
+function scaleFactorForDrag(dx: number, dy: number, fine: boolean): number {
+  const step = fine ? SCALE_FINE_STEP : SCALE_STEP;
+  const distance = Math.abs(dx) >= Math.abs(dy) ? dx : -dy;
+  const factor = 1 + Math.round(distance / TRANSFORM_DRAG_STEP_PX) * step;
+  return Math.max(SCALE_MIN, Math.min(SCALE_MAX, Math.round(factor * 1000) / 1000));
+}
+
 /** Tools whose stamp is the square N×N brush and therefore get the cursor box. */
 const BRUSH_CURSOR_TOOLS: ReadonlySet<string> = new Set([
   'pencil',
@@ -91,6 +119,8 @@ type Interaction =
   | { type: 'line'; from: Point; to: Point; mode: 'paint' | 'erase' }
   | ShapeInteraction
   | { type: 'move'; from: Point }
+  | { type: 'rotate'; startClient: Point; last: number }
+  | { type: 'scale'; startClient: Point; last: number }
   | { type: 'pan'; startClient: Point; origin: Point };
 
 interface Preview {
@@ -415,6 +445,8 @@ export function CanvasStage(): React.ReactElement {
       const state = useTextureEditorStore.getState();
       if (interaction.type === 'paint') state.endStroke(interaction.mode === 'erase' ? '橡皮' : '铅笔');
       if (interaction.type === 'move') state.moveEnd();
+      if (interaction.type === 'rotate') state.transformEnd('旋转图层');
+      if (interaction.type === 'scale') state.transformEnd('缩放图层');
     }
     requestDraw();
   }, [requestDraw]);
@@ -491,6 +523,22 @@ export function CanvasStage(): React.ReactElement {
         state.moveBegin();
         interactionRef.current = { type: 'move', from: point };
         break;
+      case 'rotate':
+        state.transformBegin();
+        interactionRef.current = {
+          type: 'rotate',
+          startClient: { x: event.clientX, y: event.clientY },
+          last: 0,
+        };
+        break;
+      case 'scale':
+        state.transformBegin();
+        interactionRef.current = {
+          type: 'scale',
+          startClient: { x: event.clientX, y: event.clientY },
+          last: 1,
+        };
+        break;
       default:
         break;
     }
@@ -505,6 +553,26 @@ export function CanvasStage(): React.ReactElement {
         x: interaction.origin.x + (event.clientX - interaction.startClient.x),
         y: interaction.origin.y + (event.clientY - interaction.startClient.y),
       });
+      return;
+    }
+    // Transforms are mapped from the raw drag delta, so the pointer may leave
+    // the frame while the button is held.
+    if (interaction.type === 'rotate') {
+      const angle = rotateAngleForDrag(event.clientX - interaction.startClient.x, event.shiftKey);
+      if (angle === interaction.last) return;
+      interaction.last = angle;
+      useTextureEditorStore.getState().transformRotateTo(angle);
+      return;
+    }
+    if (interaction.type === 'scale') {
+      const factor = scaleFactorForDrag(
+        event.clientX - interaction.startClient.x,
+        event.clientY - interaction.startClient.y,
+        event.shiftKey,
+      );
+      if (factor === interaction.last) return;
+      interaction.last = factor;
+      useTextureEditorStore.getState().transformScaleTo(factor);
       return;
     }
     if (!point) return;
@@ -568,6 +636,22 @@ export function CanvasStage(): React.ReactElement {
         }
         case 'move':
           state.moveEnd();
+          break;
+        case 'rotate':
+          state.transformRotateTo(
+            rotateAngleForDrag(event.clientX - interaction.startClient.x, event.shiftKey),
+          );
+          state.transformEnd('旋转图层');
+          break;
+        case 'scale':
+          state.transformScaleTo(
+            scaleFactorForDrag(
+              event.clientX - interaction.startClient.x,
+              event.clientY - interaction.startClient.y,
+              event.shiftKey,
+            ),
+          );
+          state.transformEnd('缩放图层');
           break;
         default:
           break;
@@ -1015,9 +1099,13 @@ export function CanvasStage(): React.ReactElement {
     ? 'grab'
     : tool === 'move'
       ? 'move'
-      : tool === 'picker'
-        ? 'copy'
-        : 'crosshair';
+      : tool === 'rotate'
+        ? 'ew-resize'
+        : tool === 'scale'
+          ? 'nwse-resize'
+          : tool === 'picker'
+            ? 'copy'
+            : 'crosshair';
 
   const handleDragOver = (event: ReactDragEvent<HTMLDivElement>): void => {
     if (!acceptsTextureDrop(event.dataTransfer)) return;
@@ -1044,8 +1132,11 @@ export function CanvasStage(): React.ReactElement {
     const notify = useUiStore.getState().notify;
     const asset = readAssetDrag(transfer);
     if (asset) {
-      // Model drags are not texture sources; ignore them without side effects.
-      if (asset.kind !== 'texture') return;
+      if (asset.kind === 'model') {
+        // 模型拖到贴图区：把模型自带贴图植入当前模型，并切到模型编辑器。
+        void implantModelTexturesIntoCurrent(asset.path);
+        return;
+      }
       void (async () => {
         const result = await pasteTextureFromPath(asset.path);
         if (!result.ok) {

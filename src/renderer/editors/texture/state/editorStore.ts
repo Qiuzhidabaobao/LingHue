@@ -18,6 +18,8 @@ import {
   paintRect,
   removeBand,
   rgbaToHex,
+  rotateFrameRegion,
+  scaleFrameRegion,
   shiftBandInto,
   shiftPixelsInto,
   writeRegion,
@@ -71,7 +73,23 @@ import { useUiStore } from '../../../store/uiStore';
 export type CompareMode = 'side-by-side' | 'overlay' | 'blink';
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type ReferenceState = 'idle' | 'loading' | 'ready' | 'unavailable';
-export type EditorTool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'ellipse' | 'move';
+export type EditorTool =
+  | 'pencil'
+  | 'eraser'
+  | 'fill'
+  | 'picker'
+  | 'line'
+  | 'rect'
+  | 'ellipse'
+  | 'move'
+  | 'rotate'
+  | 'scale';
+
+/** Layer-row click modifiers: Shift extends a range, Ctrl/Meta toggles one row. */
+export interface LayerSelectModifiers {
+  shift?: boolean;
+  ctrl?: boolean;
+}
 
 export interface TextureEditorState {
   doc: TextureDoc | null;
@@ -80,6 +98,11 @@ export interface TextureEditorState {
   revision: number;
   canvasTick: number;
   historyInfo: HistoryStateSnapshot;
+  /**
+   * Multi-layer selection. `doc.activeLayerId` is always the primary (last
+   * clicked) layer and single-layer operations keep targeting it.
+   */
+  selectedLayerIds: string[];
 
   brushSize: BrushSize;
   color: string;
@@ -87,7 +110,6 @@ export interface TextureEditorState {
   grid: boolean;
   /** 3×3 tiled preview; the centre tile is the editable canvas. */
   tilePreview: boolean;
-  moveTarget: 'all' | 'active';
   zoom: number;
   pan: { x: number; y: number };
   fitRequest: number;
@@ -121,7 +143,6 @@ export interface TextureEditorState {
   setSymmetry(mode: SymmetryMode): void;
   setGrid(value: boolean): void;
   setTilePreview(value: boolean): void;
-  setMoveTarget(target: 'all' | 'active'): void;
   setZoom(zoom: number): void;
   setPan(pan: { x: number; y: number }): void;
   requestFit(): void;
@@ -136,6 +157,14 @@ export interface TextureEditorState {
   moveBegin(): void;
   moveTo(dx: number, dy: number): void;
   moveEnd(): void;
+  /** Snapshots the selected layers for a rotate / scale drag (one undo step). */
+  transformBegin(): void;
+  /** Rotates every selected layer's current frame band around the frame centre. */
+  transformRotateTo(angleDegrees: number): void;
+  /** Scales every selected layer's current frame band around the frame centre. */
+  transformScaleTo(factor: number): void;
+  /** Commits the drag as a single history entry. */
+  transformEnd(label: string): void;
   pickAt(x: number, y: number): void;
   endStroke(label: string): void;
 
@@ -157,7 +186,12 @@ export interface TextureEditorState {
   commitLayerOpacity(id: string, before: number): void;
   setLayerOpacity(id: string, opacity: number): void;
   setLayerBlend(id: string, blend: BlendMode): void;
-  selectLayer(id: string): void;
+  /**
+   * Selects one layer. Without modifiers it replaces the selection; Shift
+   * extends from the primary layer; Ctrl/Meta toggles the clicked layer.
+   * `doc.activeLayerId` follows the last clicked layer.
+   */
+  selectLayer(id: string, modifiers?: LayerSelectModifiers): void;
 
   resizeCanvas(targetSize: number): void;
 
@@ -291,6 +325,58 @@ function ensureActiveLayer(doc: TextureDoc): void {
   }
 }
 
+/**
+ * Drops selection entries for deleted layers and keeps the primary layer in
+ * the selection. The result is never empty while the document has layers.
+ */
+function reconcileSelection(doc: TextureDoc, selected: readonly string[]): string[] {
+  const valid = new Set(doc.layers.map((layer) => layer.id));
+  const ids: string[] = [];
+  for (const id of selected) {
+    if (valid.has(id) && !ids.includes(id)) ids.push(id);
+  }
+  ensureActiveLayer(doc);
+  // A structural undo / redo may restore a layer that was not selected before
+  // the command; in that case the restored primary becomes the sole selection.
+  if (ids.length === 0 || !ids.includes(doc.activeLayerId)) {
+    return doc.activeLayerId ? [doc.activeLayerId] : [];
+  }
+  return ids;
+}
+
+/** Selected layers for a transform command (falls back to the primary layer). */
+function commandLayerIds(doc: TextureDoc, selected: readonly string[]): string[] {
+  return reconcileSelection(doc, selected);
+}
+
+/**
+ * Re-rasterises the current frame band of every captured layer from its
+ * pre-drag snapshot, so rotate / scale previews never accumulate rounding and
+ * frames outside the band stay untouched.
+ */
+function applyBandTransform(
+  doc: TextureDoc,
+  capture: Map<string, Uint8ClampedArray>,
+  transform: (source: RgbaImage, band: Rect) => RgbaImage,
+): void {
+  const band = activeFrameBounds(doc);
+  for (const [id, data] of capture) {
+    const layer = doc.layers.find((item) => item.id === id);
+    if (!layer) continue;
+    const source: RgbaImage = {
+      width: layer.image.width,
+      height: layer.image.height,
+      data,
+    };
+    const next = transform(source, band);
+    layer.image.data.set(next.data);
+    markLayerPixels(layer, band);
+  }
+  markCompositeRect(doc, band);
+  doc.dirty = true;
+  bumpCanvas();
+}
+
 /** Free name for a pasted layer: 粘贴贴图, then 粘贴贴图 2, 粘贴贴图 3, … */
 function uniquePasteLayerName(doc: TextureDoc): string {
   const base = '粘贴贴图';
@@ -400,13 +486,13 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   revision: 0,
   canvasTick: 0,
   historyInfo: historyInfo(),
+  selectedLayerIds: [],
 
   brushSize: 1,
   color: '#6cc07d',
   symmetry: 'off',
   grid: false,
   tilePreview: false,
-  moveTarget: 'all',
   zoom: 1,
   pan: { x: 0, y: 0 },
   fitRequest: 0,
@@ -435,6 +521,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds: [doc.activeLayerId],
       grid: settings?.grid ?? prev.grid,
       brushSize: normalizeBrushSize(settings?.brushSize ?? prev.brushSize),
       compareEnabled: compareEntry?.enabled ?? settings?.compareEnabled ?? false,
@@ -471,6 +558,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds: [],
     }));
   },
 
@@ -484,6 +572,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds: [],
     }));
   },
 
@@ -500,6 +589,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds: [],
     }));
   },
 
@@ -516,11 +606,12 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const command = history.undo();
     if (!command) return;
     doc.dirty = true;
-    ensureActiveLayer(doc);
+    const selectedLayerIds = reconcileSelection(doc, get().selectedLayerIds);
     set((prev) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds,
     }));
   },
 
@@ -530,11 +621,12 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const command = history.redo();
     if (!command) return;
     doc.dirty = true;
-    ensureActiveLayer(doc);
+    const selectedLayerIds = reconcileSelection(doc, get().selectedLayerIds);
     set((prev) => ({
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
+      selectedLayerIds,
     }));
   },
 
@@ -579,10 +671,6 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
 
   setTilePreview(value) {
     set({ tilePreview: value, fitRequest: useTextureEditorStore.getState().fitRequest + 1 });
-  },
-
-  setMoveTarget(target) {
-    set({ moveTarget: target });
   },
 
   setZoom(zoom) {
@@ -716,11 +804,12 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   moveBegin() {
-    const doc = get().doc;
+    const state = get();
+    const doc = state.doc;
     if (!doc) return;
-    const ids =
-      get().moveTarget === 'all' ? doc.layers.map((layer) => layer.id) : [doc.activeLayerId];
-    get().beginStroke(ids);
+    const ids = commandLayerIds(doc, state.selectedLayerIds);
+    set({ selectedLayerIds: ids });
+    state.beginStroke(ids);
   },
 
   moveTo(dx, dy) {
@@ -754,6 +843,35 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     endStrokeInternal('移动图层');
   },
 
+  transformBegin() {
+    const state = get();
+    const doc = state.doc;
+    if (!doc) return;
+    const ids = commandLayerIds(doc, state.selectedLayerIds);
+    set({ selectedLayerIds: ids });
+    state.beginStroke(ids);
+  },
+
+  transformRotateTo(angleDegrees) {
+    const doc = get().doc;
+    const capture = strokeCapture;
+    if (!doc || !capture) return;
+    applyBandTransform(doc, capture, (source, band) =>
+      rotateFrameRegion(source, band, angleDegrees),
+    );
+  },
+
+  transformScaleTo(factor) {
+    const doc = get().doc;
+    const capture = strokeCapture;
+    if (!doc || !capture) return;
+    applyBandTransform(doc, capture, (source, band) => scaleFrameRegion(source, band, factor));
+  },
+
+  transformEnd(label) {
+    endStrokeInternal(label.trim() ? label.trim() : '变换图层');
+  },
+
   pickAt(x, y) {
     const doc = get().doc;
     if (!doc) return;
@@ -783,6 +901,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const previousActive = doc.activeLayerId;
     doc.layers.splice(insertAt, 0, layer);
     doc.activeLayerId = layer.id;
+    set({ selectedLayerIds: [layer.id] });
     invalidateComposite(doc);
     // The new layer and its pixels are a single history entry (same pattern
     // as duplicateLayer / deleteLayer), so one undo removes both.
@@ -817,6 +936,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const previousActive = doc.activeLayerId;
     doc.layers.splice(insertAt, 0, layer);
     doc.activeLayerId = layer.id;
+    set({ selectedLayerIds: [layer.id] });
     invalidateComposite(doc);
     pushCommand(
       '新建图层',
@@ -856,6 +976,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const previousActive = doc.activeLayerId;
     doc.layers.splice(insertAt, 0, layer);
     doc.activeLayerId = layer.id;
+    set({ selectedLayerIds: [layer.id] });
     invalidateComposite(doc);
     pushCommand(
       '复制图层',
@@ -891,6 +1012,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     doc.layers.splice(index, 1);
     doc.activeLayerId = nextActive;
     ensureActiveLayer(doc);
+    set({ selectedLayerIds: [doc.activeLayerId] });
     invalidateComposite(doc);
     pushCommand(
       '删除图层',
@@ -1064,11 +1186,48 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     );
   },
 
-  selectLayer(id) {
+  selectLayer(id, modifiers) {
     const doc = get().doc;
     if (!doc || !doc.layers.some((layer) => layer.id === id)) return;
+    if (modifiers?.shift) {
+      const from = doc.layers.findIndex((layer) => layer.id === doc.activeLayerId);
+      const to = doc.layers.findIndex((layer) => layer.id === id);
+      if (from >= 0 && to >= 0) {
+        const start = Math.min(from, to);
+        const end = Math.max(from, to);
+        const selectedLayerIds = doc.layers.slice(start, end + 1).map((layer) => layer.id);
+        doc.activeLayerId = id;
+        set((prev) => ({
+          revision: prev.revision + 1,
+          selectedLayerIds,
+        }));
+        return;
+      }
+    }
+    if (modifiers?.ctrl) {
+      const current = reconcileSelection(doc, get().selectedLayerIds);
+      if (current.includes(id)) {
+        // The primary layer stays selected so single-layer controls keep a target.
+        if (current.length <= 1) return;
+        const selectedLayerIds = current.filter((item) => item !== id);
+        if (doc.activeLayerId === id) {
+          doc.activeLayerId = selectedLayerIds[selectedLayerIds.length - 1];
+        }
+        set((prev) => ({ revision: prev.revision + 1, selectedLayerIds }));
+        return;
+      }
+      doc.activeLayerId = id;
+      set((prev) => ({
+        revision: prev.revision + 1,
+        selectedLayerIds: [...current, id],
+      }));
+      return;
+    }
     doc.activeLayerId = id;
-    set((prev) => ({ revision: prev.revision + 1 }));
+    set((prev) => ({
+      revision: prev.revision + 1,
+      selectedLayerIds: [id],
+    }));
   },
 
   resizeCanvas(targetSize) {

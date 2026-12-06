@@ -37,7 +37,7 @@ const TOOLS: Array<{ id: ModelTool; label: string; title: string }> = [
   {
     id: 'move',
     label: '移动元素',
-    title: '移动元素：拖动坐标轴平移选中元素（顶点捕捉开启时按 1/16 吸附）',
+    title: '移动元素：拖动坐标轴平移选中元素（默认 1 格 = 1/16 方块，按住 SHIFT 为 0.1 精细）',
   },
   {
     id: 'rotate',
@@ -48,12 +48,12 @@ const TOOLS: Array<{ id: ModelTool; label: string; title: string }> = [
     id: 'resize',
     label: '修改元素尺寸',
     title:
-      '修改元素尺寸：默认非等比缩放（锚定最小角）· 按住 ALT 以元素中心对称缩放 · 按住 SHIFT 量化到 0.1 格',
+      '修改元素尺寸：默认按 1 格步进（锚定最小角）· 按住 ALT 以元素中心对称缩放 · 按住 SHIFT 为 0.1 精细',
   },
   {
     id: 'pivot',
     label: '枢轴',
-    title: '枢轴：点击模型，把选中元素的 rotation.origin 设为命中点（1/16 吸附）',
+    title: '枢轴：点击模型，把选中元素的 rotation.origin 设为命中点（默认 1 格吸附，按住 SHIFT 为 0.1 精细）',
   },
 ];
 
@@ -212,8 +212,8 @@ export function ModelToolRail(props: ModelToolRailProps): React.ReactElement {
         icon="snap"
         title={
           props.vertexSnap
-            ? '顶点捕捉：已开启（移动时按 1/16 吸附，点击关闭）'
-            : '顶点捕捉：已关闭（点击开启后移动按 1/16 吸附）'
+            ? '顶点捕捉：已开启（默认 1 格 = 1/16 方块，按住 SHIFT 为 0.1 精细，点击关闭）'
+            : '顶点捕捉：已关闭（完全自由拖动；开启后默认 1 格，按住 SHIFT 为 0.1 精细）'
         }
         active={props.vertexSnap}
         className="lh-mtool-toggle"

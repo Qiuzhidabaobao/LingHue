@@ -621,6 +621,21 @@
 .lh-tex-layer-list .lh-layer-row {
   padding: 3px 5px;
   gap: 5px;
+  user-select: none;
+}
+
+/* Workspace-sidebar texture layer rows: primary row gets an accent edge. */
+.lh-ws-layer-row.primary {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Secondary rows in a multi-selection; the primary row gets an accent edge. */
+.lh-tex-layer-list .lh-layer-row.selected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.lh-tex-layer-list .lh-layer-row.primary {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .lh-tex-eye {

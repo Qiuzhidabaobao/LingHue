@@ -219,6 +219,34 @@ export function ungroupedElementIndexes(
 }
 
 /**
+ * Element indices in the order the 元素 list actually renders them:
+ * visible groups (collapsed groups are skipped) in stored order with their
+ * members, then the trailing ungrouped elements in index order.
+ *
+ * Group heading rows are not elements and are not included. The result is the
+ * authoritative "visible order" for Shift range selection, so a range never
+ * crosses a hidden element.
+ */
+export function orderedElementIndexes(
+  groups: readonly ModelElementGroup[] | null | undefined,
+  elementCount: number,
+): number[] {
+  const count = Number.isFinite(elementCount) ? Math.max(0, Math.trunc(elementCount)) : 0;
+  const result: number[] = [];
+  const seen = new Set<number>();
+  for (const group of groups ?? []) {
+    if (group.collapsed === true) continue;
+    for (const index of group.elements) {
+      if (!isElementIndex(index) || index >= count || seen.has(index)) continue;
+      seen.add(index);
+      result.push(index);
+    }
+  }
+  for (const index of ungroupedElementIndexes(groups, count)) result.push(index);
+  return result;
+}
+
+/**
  * Creates a group with a unique id + unique name.
  *
  * Members already owned by another group are moved (one element = one group).

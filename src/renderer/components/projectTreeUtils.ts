@@ -147,6 +147,38 @@ function safePage(page: number): number {
   return Math.max(1, Math.floor(page));
 }
 
+/**
+ * Minimal shape of the tree rows built by `ProjectTree`: only files that are
+ * actually rendered count, so collapsed folders and their children are skipped.
+ */
+export interface VisibleTreeFileNode {
+  dir: boolean;
+  path: string;
+  children: readonly VisibleTreeFileNode[];
+}
+
+/**
+ * File paths in the exact order the list view renders them (depth-first).
+ * Used by Shift range selection so it never crosses a collapsed folder.
+ */
+export function collectVisibleFilePaths(
+  tree: VisibleTreeFileNode,
+  expanded: ReadonlySet<string>,
+): string[] {
+  const paths: string[] = [];
+  const walk = (node: VisibleTreeFileNode): void => {
+    for (const child of node.children) {
+      if (child.dir) {
+        if (expanded.has(child.path)) walk(child);
+      } else {
+        paths.push(child.path);
+      }
+    }
+  };
+  walk(tree);
+  return paths;
+}
+
 export function sliceGalleryPage<T>(
   items: readonly T[],
   page: number,

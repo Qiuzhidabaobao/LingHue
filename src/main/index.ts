@@ -55,6 +55,13 @@ function sendMenu(command: Extract<AppEvent, { type: 'menu' }>['command']): void
 }
 
 function buildMenu(): void {
+  // Only macOS gets a native menu bar (top-of-screen). On Windows/Linux the
+  // renderer draws its own menu buttons, and a registered application menu
+  // would appear as a native bar that Alt can reveal by accident, so clear it.
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+    return;
+  }
   // Customisable shortcuts are handled entirely by the renderer registry
   // (src/renderer/shortcuts/actions.ts). Registering native accelerators here
   // would keep the baked-in key working after the user rebinds it and could
@@ -575,6 +582,8 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     await initServices();
     registerIpc(() => mainWindow);
+    // Windows/Linux use the self-drawn UI; the native menu bar would pop up
+    // when Alt is pressed (see buildMenu, which only registers on macOS).
     buildMenu();
     mainWindow = createMainWindow({ devServerUrl });
     mainWindow.on('closed', () => {

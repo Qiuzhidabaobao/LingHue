@@ -416,8 +416,8 @@ export function ModelEditor(): React.ReactElement {
           )}
 
           {!loadingDoc && model && (
-            <div className="lh-mmodel-drop-tip" title="内部贴图拖入会加入贴图库并绑定选中面；模型文件拖入会直接打开">
-              可拖入贴图加入贴图库 / 拖入模型打开，Ctrl+V 粘贴
+            <div className="lh-mmodel-drop-tip" title="内部贴图拖入会加入贴图库并绑定选中面；模型文件拖入会合并到当前模型（可 Ctrl+Z 撤销，保存后才写入磁盘；空编辑器则直接打开）">
+              可拖入贴图加入贴图库 / 拖入模型合并到当前模型（可撤销，保存后写入磁盘），Ctrl+V 粘贴
             </div>
           )}
 

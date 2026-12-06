@@ -722,6 +722,102 @@ export function removeBand(image: RgbaImage, atY: number, bandHeight: number): R
 }
 
 // ---------------------------------------------------------------------------
+// Frame-band layer transforms
+// ---------------------------------------------------------------------------
+
+/** Continuous centre of a frame band (pixel centres sit at `x + 0.5`). */
+function bandCenter(band: Rect): Point {
+  return { x: band.x + band.w / 2, y: band.y + band.h / 2 };
+}
+
+/**
+ * Nearest-neighbour resampling of one frame band. `sample` maps a destination
+ * cell centre (absolute coordinates) back to a source cell; every destination
+ * cell in the band is replaced, source cells outside the band become
+ * transparent, and rows outside the band are copied through untouched.
+ */
+function transformBand(
+  image: RgbaImage,
+  band: Rect,
+  center: Point,
+  sample: (dx: number, dy: number) => Point,
+): RgbaImage {
+  const target = cloneImage(image);
+  const area = clampRect(band, image.width, image.height);
+  if (!area) return target;
+  for (let y = area.y; y < area.y + area.h; y++) {
+    const dy = y + 0.5 - center.y;
+    const targetRow = y * target.width;
+    for (let x = area.x; x < area.x + area.w; x++) {
+      const dx = x + 0.5 - center.x;
+      const source = sample(dx, dy);
+      const sx = Math.floor(source.x);
+      const sy = Math.floor(source.y);
+      const di = (targetRow + x) * 4;
+      if (sx < area.x || sy < area.y || sx >= area.x + area.w || sy >= area.y + area.h) {
+        target.data[di] = 0;
+        target.data[di + 1] = 0;
+        target.data[di + 2] = 0;
+        target.data[di + 3] = 0;
+        continue;
+      }
+      const si = (sy * image.width + sx) * 4;
+      target.data[di] = image.data[si];
+      target.data[di + 1] = image.data[si + 1];
+      target.data[di + 2] = image.data[si + 2];
+      target.data[di + 3] = image.data[si + 3];
+    }
+  }
+  return target;
+}
+
+/**
+ * Rotates one animation-frame band around `center` (default: band centre).
+ * Positive angles rotate clockwise on screen (Y grows downwards). Sampling is
+ * nearest-neighbour and clipped to the band, so frame N never bleeds into its
+ * neighbours.
+ */
+export function rotateFrameRegion(
+  image: RgbaImage,
+  band: Rect,
+  angleDegrees: number,
+  center: Point = bandCenter(band),
+): RgbaImage {
+  if (!Number.isFinite(angleDegrees) || Math.abs(angleDegrees % 360) < 1e-9) {
+    return cloneImage(image);
+  }
+  const radians = (angleDegrees * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return transformBand(image, band, center, (dx, dy) => ({
+    // Inverse rotation for a Y-down coordinate system.
+    x: center.x + dx * cos + dy * sin,
+    y: center.y - dx * sin + dy * cos,
+  }));
+}
+
+/**
+ * Scales one animation-frame band around `center` (default: band centre).
+ * `factor > 1` enlarges, `0 < factor < 1` shrinks. Sampling is
+ * nearest-neighbour and clipped to the band, so animated sheets never leak
+ * between frames.
+ */
+export function scaleFrameRegion(
+  image: RgbaImage,
+  band: Rect,
+  factor: number,
+  center: Point = bandCenter(band),
+): RgbaImage {
+  if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 1e-9) {
+    return cloneImage(image);
+  }
+  return transformBand(image, band, center, (dx, dy) => ({
+    x: center.x + dx / factor,
+    y: center.y + dy / factor,
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // Region snapshots (undo patches)
 // ---------------------------------------------------------------------------
 

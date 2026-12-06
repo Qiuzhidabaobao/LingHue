@@ -191,6 +191,38 @@
   border-left-color: var(--mws-sage);
 }
 
+/* Additional rows in a Shift/Ctrl multi-selection (the primary keeps `.active`). */
+.lh-mws-el-row.selected {
+  background: rgba(123, 143, 140, 0.08);
+}
+
+.lh-mws-el-row.selected .lh-mws-el-name {
+  color: #dfe6e4;
+}
+
+.lh-mws-el-row.active.selected {
+  background: rgba(123, 143, 140, 0.2);
+}
+
+.lh-mws-el-row.selected.is-multi {
+  box-shadow: inset 0 0 0 1px rgba(123, 143, 140, 0.22);
+}
+
+.lh-mws-el-multi-note {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 3px 14px 4px;
+  background: var(--mws-bg, #07131d);
+  border-bottom: 1px solid var(--mws-border, #243239);
+  color: var(--mws-sage, #7b8f8c);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .lh-mws-el-row.is-hidden .lh-mws-el-name {
   color: #6b7473;
 }
