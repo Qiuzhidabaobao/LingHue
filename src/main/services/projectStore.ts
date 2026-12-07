@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { strFromU8 } from 'fflate';
 import type {
+  Edition,
   FileEntry,
   ModelElementGroup,
   ProjectConfig,
@@ -98,12 +99,21 @@ function normalizeProjectUiState(raw: unknown): ProjectUiState {
   };
 }
 
+/** 缺省工作模式是 Java（老旧项目 / 未写入 workMode 的项目都按 Java 处理）。 */
+export function normalizeWorkMode(value: unknown): Edition {
+  return value === 'bedrock' ? 'bedrock' : 'java';
+}
+
 export function defaultProjectConfig(name: string): ProjectConfig {
   const now = new Date().toISOString();
   return {
     formatVersion: PROJECT_FORMAT_VERSION,
     name,
     description: '',
+    // 工作模式：Java 项目根是材质包（pack.mcmeta + assets/），基岩项目根是
+    // 基岩资源包（manifest.json + textures/ + texts/）。镜像项目的 workMode
+    // 是目标模式，modePairPath 指回原项目。
+    workMode: 'java',
     packVersion: 'v1.0',
     createdAt: now,
     updatedAt: now,
@@ -182,6 +192,50 @@ function normalizeModelGroups(raw: unknown): Record<string, ModelElementGroup[]>
 export interface ProjectStoreOptions {
   /** Kept for API compatibility; folder projects write directly to disk. */
   workRoot?: string;
+  /** 新建项目的工作模式；缺省 java（打开项目时以磁盘内容为准）。 */
+  workMode?: Edition;
+  /** 新建项目的描述（写入 manifest / config）。 */
+  description?: string;
+  /** 新建基岩项目时选定的基岩版本（manifest 仍使用稳定的 1.0.0 / 1.20.0 模板）。 */
+  bedrockVersion?: string;
+}
+
+/** 内置 1×1 透明 PNG：找不到 build/icon.png 时保证 pack_icon.png 一定存在。 */
+const BUILTIN_PACK_ICON_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+/** Electron 打包后 `process.resourcesPath` 指向 resources 目录。 */
+function resourcesPathValue(): string | null {
+  const value = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/**
+ * 把应用自带图标复制成基岩包的 `pack_icon.png`。
+ *
+ * 开发模式读 `process.cwd()/build/icon.png`；打包后优先 `process.resourcesPath`
+ * 下的 build/icon.png。两者都找不到时写内置 1×1 PNG，保证文件始终存在。
+ */
+async function writeBedrockPackIcon(root: string): Promise<void> {
+  const candidates = [
+    path.join(process.cwd(), 'build', 'icon.png'),
+    path.join(process.cwd(), 'resources', 'icon.png'),
+  ];
+  const resources = resourcesPathValue();
+  if (resources) {
+    candidates.push(path.join(resources, 'icon.png'));
+    candidates.push(path.join(resources, 'build', 'icon.png'));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (!(await pathExists(candidate))) continue;
+      await writeFileAtomic(path.join(root, 'pack_icon.png'), await fs.readFile(candidate));
+      return;
+    } catch {
+      // 读取失败（权限 / 文件损坏）时继续尝试下一个候选路径。
+    }
+  }
+  await writeFileAtomic(path.join(root, 'pack_icon.png'), Buffer.from(BUILTIN_PACK_ICON_BASE64, 'base64'));
 }
 
 function isInternalPath(rel: string): boolean {
@@ -191,16 +245,21 @@ function isInternalPath(rel: string): boolean {
 }
 
 /**
- * A project is a plain Java resource-pack folder on disk:
+ * A project is a Java or Bedrock resource-pack folder on disk:
  *
- *   MyPack/
- *   ├── pack.mcmeta          ← real pack metadata, used by the game directly
- *   ├── pack.png             ← optional
- *   ├── assets/minecraft/…   ← textures / models / blockstates / lang
- *   └── .linghue/            ← LingHue metadata (config, snapshots, reference index)
+ *   MyPack/                          MyPack/
+ *   ├── pack.mcmeta                  ├── manifest.json
+ *   ├── pack.png                     ├── pack_icon.png
+ *   ├── assets/minecraft/…           ├── textures/
+ *   └── .linghue/                    ├── texts/
+ *                                    └── .linghue/
  *
  * Because the project root *is* the pack root, dropping it into
- * `.minecraft/resourcepacks` and pressing F3+T hot-tests without exporting.
+ * `.minecraft/resourcepacks` / the Bedrock `resource_packs` folder and pressing
+ * F3+T / reopening the world hot-tests without exporting.
+ *
+ * 工作模式切换使用「镜像项目」：`<项目根>/.linghue/work-modes/<模式>` 是另一
+ * 模式的完整项目（`workMode` = 目标模式，`modePairPath` 指回原项目）。
  */
 export class ProjectStore {
   private rootPathValue: string;
@@ -242,6 +301,10 @@ export class ProjectStore {
   }
   get config(): ProjectConfig {
     return this.configValue;
+  }
+  /** 当前项目根的工作模式；镜像项目的改值来自 config.workMode。 */
+  get workMode(): Edition {
+    return this.configValue.workMode === 'bedrock' ? 'bedrock' : 'java';
   }
   get dirty(): boolean {
     return this.dirtyFlag;
@@ -297,28 +360,80 @@ export class ProjectStore {
   /**
    * Creates a new pack folder. `packFormat` should come from the selected Java
    * target version so the generated pack.mcmeta is immediately playable.
+   *
+   * 基岩模式不写 pack.mcmeta，而是写 `manifest.json`（固定模板：1.0.0 /
+   * min_engine_version 1.20.0，UUID 来自 config.bedrock），并创建
+   * `textures/blocks`、`textures/items`、`texts` 空目录与 `pack_icon.png`。
    */
   static async create(
     dirPath: string,
     name: string,
     packFormat = DEFAULT_PACK_FORMAT,
-    _options: ProjectStoreOptions = {},
+    options: ProjectStoreOptions = {},
   ): Promise<ProjectStore> {
     const root = path.resolve(dirPath);
+    const workMode = normalizeWorkMode(options.workMode);
     if (await pathExists(root)) {
       const entries = await fs.readdir(root).catch(() => [] as string[]);
       if (entries.length > 0) throw new Error(`目标文件夹已存在且不为空：${root}`);
     }
     await ensureDir(root);
     const config = defaultProjectConfig(name || path.basename(root));
+    config.workMode = workMode;
+    if (typeof options.description === 'string') config.description = options.description;
+    if (workMode === 'bedrock') {
+      // 基岩项目没有 pack.mcmeta，描述集中保存在 config；同时写进
+      // config.java.description，切到 Java 镜像时 pack.mcmeta 能沿用同一描述。
+      config.java.description =
+        config.description.trim() || `${config.name} — made with LingHue`;
+    }
     const store = new ProjectStore(root, config);
     await ensureDir(store.internalRoot);
     store.packFormatValue = packFormat;
     await store.persistConfig();
-    await store.writePackMcmeta(packFormat);
+    if (workMode === 'bedrock') {
+      await store.writeBedrockManifest();
+      await store.prepareBedrockLayout();
+    } else {
+      await store.writePackMcmeta(packFormat);
+    }
     await store.rebuildIndex();
     store.dirtyFlag = false;
     return store;
+  }
+
+  /** 新建基岩项目时的 manifest.json（模板固定，UUID 与版本来自 config）。 */
+  private async writeBedrockManifest(): Promise<void> {
+    const description =
+      this.configValue.description?.trim() ||
+      this.configValue.java.description?.trim() ||
+      `${this.configValue.name} — made with LingHue`;
+    const manifest = {
+      format_version: 2,
+      header: {
+        name: this.configValue.name,
+        description,
+        uuid: this.configValue.bedrock.headerUuid,
+        version: [1, 0, 0],
+        min_engine_version: [1, 20, 0],
+      },
+      modules: [
+        {
+          type: 'resources',
+          uuid: this.configValue.bedrock.moduleUuid,
+          version: [1, 0, 0],
+        },
+      ],
+    };
+    await writeFileAtomic(path.join(this.rootPathValue, 'manifest.json'), jsonToBytes(manifest));
+  }
+
+  /** 基岩项目骨架：贴图/语言目录 + 包图标（不写 pack.mcmeta）。 */
+  private async prepareBedrockLayout(): Promise<void> {
+    for (const dir of ['textures/blocks', 'textures/items', 'texts']) {
+      await ensureDir(resolveWithin(this.rootPathValue, dir));
+    }
+    await writeBedrockPackIcon(this.rootPathValue);
   }
 
   /**
@@ -326,6 +441,9 @@ export class ProjectStore {
    *  - a LingHue project folder (`.linghue/project.json`),
    *  - an existing resource-pack folder (initializes metadata in place),
    *  - a legacy `.mcproj` ZIP (extracted into a sibling folder first).
+   *
+   * 工作模式优先取 config.workMode；旧项目没有该字段时按磁盘布局识别。
+   * 基岩模式不会读写 pack.mcmeta（packMeta 为空对象）。
    */
   static async open(dirPath: string, _options: ProjectStoreOptions = {}): Promise<ProjectStore> {
     const resolved = path.resolve(dirPath);
@@ -341,9 +459,16 @@ export class ProjectStore {
 
     const configPath = path.join(resolved, PROJECT_INTERNAL_DIR, 'project.json');
     let config: ProjectConfig | null = null;
+    // 旧 config 没有 workMode 时需要按磁盘内容补全并写回。
+    let configNeedsPersist = false;
     if (await pathExists(configPath)) {
       try {
-        config = normalizeConfig(JSON.parse(await fs.readFile(configPath, 'utf8')) as ProjectConfig);
+        const raw = JSON.parse(await fs.readFile(configPath, 'utf8')) as ProjectConfig;
+        config = normalizeConfig(raw);
+        if (raw.workMode !== 'java' && raw.workMode !== 'bedrock') {
+          config.workMode = await ProjectStore.detectWorkMode(resolved);
+          configNeedsPersist = true;
+        }
       } catch (err) {
         throw new Error(`项目配置解析失败（.linghue/project.json）：${(err as Error).message}`);
       }
@@ -356,15 +481,24 @@ export class ProjectStore {
       // Import an existing resource pack in place: keep files where they are so
       // the folder can stay inside `.minecraft/resourcepacks`.
       config = defaultProjectConfig(path.basename(resolved) || '导入的材质包');
+      config.workMode = await ProjectStore.detectWorkMode(resolved);
     } else {
-      throw new Error('不是有效项目：文件夹里没有 .linghue/project.json，也没有 pack.mcmeta / assets');
+      throw new Error(
+        '不是有效项目：文件夹里没有 .linghue/project.json，也没有 pack.mcmeta / assets（Java）或 manifest.json + textures / texts（基岩）',
+      );
     }
 
     const store = new ProjectStore(resolved, config);
     await ensureDir(store.internalRoot);
-    if (!(await pathExists(configPath))) await store.persistConfig();
-    await store.loadPackMeta();
-    await store.ensurePackMcmeta();
+    if (store.workMode === 'bedrock') {
+      // 基岩项目没有 pack.mcmeta；packMeta 用空对象占位，避免调用方判空出错。
+      store.packMetaValue = { pack: {} };
+      await store.persistConfig();
+    } else {
+      if (!(await pathExists(configPath)) || configNeedsPersist) await store.persistConfig();
+      await store.loadPackMeta();
+      await store.ensurePackMcmeta();
+    }
     await store.rebuildIndex();
     store.dirtyFlag = false;
     return store;
@@ -378,7 +512,27 @@ export class ProjectStore {
   static async looksLikePack(dir: string): Promise<boolean> {
     if (await pathExists(path.join(dir, 'pack.mcmeta'))) return true;
     if (await pathExists(path.join(dir, 'assets'))) return true;
+    // 基岩资源包：根 manifest.json + textures / texts / models / sounds 任一目录。
+    if (await pathExists(path.join(dir, 'manifest.json'))) {
+      for (const child of ['textures', 'texts', 'models', 'sounds']) {
+        if (await pathExists(path.join(dir, child))) return true;
+      }
+    }
     return false;
+  }
+
+  /**
+   * 按磁盘布局识别工作模式：
+   *  - `pack.mcmeta` / `assets` → Java（强信号，优先）
+   *  - 根 `manifest.json` → 基岩
+   *  - 都没有 → Java（缺省）
+   */
+  static async detectWorkMode(dir: string): Promise<Edition> {
+    // `pack.mcmeta` 是强信号，优先当作 Java 项目。
+    if (await pathExists(path.join(dir, 'pack.mcmeta'))) return 'java';
+    if (await pathExists(path.join(dir, 'assets'))) return 'java';
+    if (await pathExists(path.join(dir, 'manifest.json'))) return 'bedrock';
+    return 'java';
   }
 
   /** Extracts a legacy `.mcproj` ZIP into a sibling folder in pack layout. */
@@ -433,6 +587,8 @@ export class ProjectStore {
     }
     await ensureDir(path.dirname(target));
     await fs.cp(this.rootPathValue, target, { recursive: true, force: false, errorOnExist: false });
+    // 工作模式镜像只是派生视图，不随“另存为”复制（否则副本会多占一份完整项目）。
+    await removeDir(path.join(target, PROJECT_INTERNAL_DIR, 'work-modes'));
     this.rootPathValue = target;
     await this.rebuildIndex();
     this.emit('saved');
@@ -452,6 +608,8 @@ export class ProjectStore {
   }
 
   private async writePackMetaFile(meta: PackMeta): Promise<void> {
+    // 基岩项目根没有 pack.mcmeta：整体 no-op，避免污染基岩包。
+    if (this.workMode === 'bedrock') return;
     const next = this.withPackIdentity(meta);
     this.packMetaValue = next;
     const serialized = serializePackMeta(next);
@@ -502,6 +660,7 @@ export class ProjectStore {
       updatedAt: new Date().toISOString(),
     };
     await this.persistConfig();
+    // 基岩模式只更新 config（writePackMetaFile 自身在基岩模式下是 no-op）。
     await this.writePackMetaFile(this.packMetaValue);
     this.touch();
     return next;
@@ -515,6 +674,7 @@ export class ProjectStore {
 
   /** Writes pack.mcmeta when missing and keeps `pack_format` valid. */
   async ensurePackMcmeta(): Promise<void> {
+    if (this.workMode === 'bedrock') return;
     if (!(await pathExists(this.packMcmetaPath))) {
       await this.writePackMcmeta(this.packFormatValue);
       return;
@@ -539,6 +699,12 @@ export class ProjectStore {
 
   /** Rewrites `pack_format` for the new target version (hot reload relies on it). */
   async syncPackFormat(format: number): Promise<void> {
+    if (this.workMode === 'bedrock') {
+      // 基岩项目没有 pack_format；只把 config 落盘即可。
+      await this.persistConfig();
+      this.touch();
+      return;
+    }
     await this.loadPackMeta();
     await this.writePackMetaFile({
       ...this.packMetaValue,
@@ -551,8 +717,15 @@ export class ProjectStore {
   /**
    * Saves an edited pack.mcmeta (supported_formats / overlays / description)
    * without losing unknown fields the author added.
+   *
+   * 基岩模式没有 pack.mcmeta：只保存 config，不写文件。
    */
   async updatePackMeta(meta: PackMeta): Promise<PackMeta> {
+    if (this.workMode === 'bedrock') {
+      await this.persistConfig();
+      this.touch();
+      return this.packMetaValue;
+    }
     for (const entry of meta.overlays?.entries ?? []) {
       assertSafeRelativePath(entry.directory);
     }
@@ -642,7 +815,7 @@ export class ProjectStore {
     await writeFileAtomic(abs, data);
     const entry: FileEntry = { path: safe, size: data.byteLength, hash: hashBytes(data) };
     this.index.set(safe, entry);
-    if (safe === 'pack.mcmeta') {
+    if (safe === 'pack.mcmeta' && this.workMode === 'java') {
       await this.loadPackMeta();
       // Keep the semantic version / game version fields authoritative even
       // when pack.mcmeta is edited through the JSON or text editor.
@@ -749,9 +922,11 @@ export class ProjectStore {
     if (uiOnly) return this.configValue;
     // Keep pack.mcmeta's identity fields in sync when the pack version or the
     // Java target version changes (and fill them for migrated projects).
+    // 基岩模式只同步 config，不写 pack.mcmeta。
     if (
-      this.packMetaValue.pack?.version !== this.configValue.packVersion ||
-      this.packMetaValue.pack?.game_version !== this.javaTargetVersion()
+      this.workMode === 'java' &&
+      (this.packMetaValue.pack?.version !== this.configValue.packVersion ||
+        this.packMetaValue.pack?.game_version !== this.javaTargetVersion())
     ) {
       await this.writePackMetaFile(this.packMetaValue);
     }
@@ -861,6 +1036,8 @@ export class ProjectStore {
     const supported = packSupportedRange(this.packMetaValue);
     return {
       filePath: this.rootPathValue,
+      workMode: this.workMode,
+      workRoot: this.rootPathValue,
       packFormat: this.packFormatValue,
       structure: 'pack-folder',
       supportedFormats: supported,
@@ -948,6 +1125,10 @@ export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
     ...defaults,
     ...raw,
     formatVersion: PROJECT_FORMAT_VERSION,
+    // 缺省 Java；镜像项目的 workMode 是目标模式，modePairPath 指回原项目。
+    workMode: normalizeWorkMode(raw.workMode),
+    modePairPath:
+      typeof raw.modePairPath === 'string' && raw.modePairPath.trim().length > 0 ? raw.modePairPath : undefined,
     packVersion: resolvePackVersion(raw.packVersion),
     uiState: normalizeProjectUiState(raw.uiState),
     java: { ...defaults.java, ...(raw.java ?? {}) },

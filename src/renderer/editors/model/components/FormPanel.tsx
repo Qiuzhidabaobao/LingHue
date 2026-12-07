@@ -297,6 +297,7 @@ function ElementsSection(): React.ReactElement {
   const model = useModelSession((s) => s.model)!;
   const selected = useModelSession((s) => s.selectedElement);
   const mutate = useModelSession((s) => s.mutateModel);
+  const deleteElements = useModelSession((s) => s.deleteElements);
   const selectElement = useModelSession((s) => s.selectElement);
   const elements = model.elements ?? [];
 
@@ -320,11 +321,9 @@ function ElementsSection(): React.ReactElement {
 
   const removeElement = (): void => {
     if (selected < 0 || !elements[selected]) return;
-    mutate((draft) => {
-      draft.elements = (draft.elements ?? []).filter((_, index) => index !== selected);
-    }, 'element-remove');
-    const remaining = elements.length - 1;
-    selectElement(remaining > 0 ? Math.min(selected, remaining - 1) : -1);
+    // `deleteElements` also remaps modelGroups member indices; deleting through a
+    // raw mutateModel used to leave stale group indices behind.
+    deleteElements([selected]);
   };
 
   const moveElement = (direction: -1 | 1): void => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CreateProjectOptions } from '@shared/types';
+import type { CreateProjectOptions, Edition } from '@shared/types';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { LaunchDialog } from '../launch/LaunchDialog';
@@ -31,6 +31,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [workMode, setWorkMode] = useState<Edition>('java');
   const [javaVersion, setJavaVersion] = useState(FALLBACK_JAVA);
   const [bedrockVersion, setBedrockVersion] = useState(FALLBACK_BEDROCK);
   const [minJava, setMinJava] = useState(FALLBACK_JAVA);
@@ -135,9 +136,14 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
 
     setBusy(true);
     setError(null);
-    const options: CreateProjectOptions = { javaVersion, bedrockVersion };
+    const options: CreateProjectOptions = { workMode };
     if (description.trim()) options.description = description.trim();
-    if (supportedFormats) options.supportedFormats = supportedFormats;
+    if (workMode === 'java') {
+      options.javaVersion = javaVersion;
+      if (supportedFormats) options.supportedFormats = supportedFormats;
+    } else {
+      options.bedrockVersion = bedrockVersion;
+    }
 
     const ok = await createProject(`${baseDir}/${cleanName}`, trimmedName, options);
     setBusy(false);
@@ -201,101 +207,139 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
         </div>
       </div>
 
-      <div className="lh-launch-dialog-section">初始项目版本</div>
-      <div className="lh-launch-dialog-inline lh-launch-dialog-initial">
-        <div className="lh-launch-dialog-version-group">
-          <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-java">
-            java
-          </label>
-          <select
-            id="lh-new-project-java"
-            className="lh-launch-dialog-select"
-            value={javaVersion}
-            onChange={(event) => changeJavaVersion(event.target.value)}
-          >
-            {javaIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-          <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
-        </div>
-
-        <div className="lh-launch-dialog-version-group">
-          <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-bedrock">
-            基岩
-          </label>
-          <select
-            id="lh-new-project-bedrock"
-            className="lh-launch-dialog-select"
-            value={bedrockVersion}
-            onChange={(event) => {
-              bedrockTouched.current = true;
-              setBedrockVersion(event.target.value);
-            }}
-          >
-            {bedrockIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-          <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
-        </div>
-      </div>
-
-      <div className="lh-launch-dialog-section">内置兼容包版本</div>
-      <div className="lh-launch-dialog-inline lh-launch-dialog-compat">
-        <span className="lh-launch-dialog-vlabel">java</span>
-        <div className="lh-launch-dialog-range">
-          <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-min-java">
-            最低版本
-          </label>
-          <select
-            id="lh-new-project-min-java"
-            className="lh-launch-dialog-range-select"
-            value={minJava}
-            onChange={(event) => changeMinJava(event.target.value)}
-          >
-            {javaIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-          <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-max-java">
-            最高版本
-          </label>
-          <select
-            id="lh-new-project-max-java"
-            className="lh-launch-dialog-range-select"
-            value={maxJava}
-            onChange={(event) => changeMaxJava(event.target.value)}
-          >
-            {javaIds.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-        </div>
-        <span className="lh-launch-dialog-hint">此项会内置兼容包\创建后可新增</span>
-        <span
-          className="lh-launch-dialog-plus-wrap"
-          title="创建后可在 设置 → 版本兼容 中新增"
-        >
+      <div className="lh-launch-dialog-section">工作模式</div>
+      <div className="lh-launch-dialog-mode-row">
+        <div className="lh-launch-dialog-mode-switch" role="group" aria-label="工作模式">
           <button
             type="button"
-            className="lh-launch-dialog-plus"
-            disabled
-            title="创建后可在 设置 → 版本兼容 中新增"
-            aria-label="新增兼容包版本（创建后可用）"
+            className={`lh-launch-dialog-mode-btn${workMode === 'java' ? ' is-active' : ''}`}
+            aria-pressed={workMode === 'java'}
+            onClick={() => setWorkMode('java')}
           >
-            +
+            Java
           </button>
+          <button
+            type="button"
+            className={`lh-launch-dialog-mode-btn${workMode === 'bedrock' ? ' is-active' : ''}`}
+            aria-pressed={workMode === 'bedrock'}
+            onClick={() => setWorkMode('bedrock')}
+          >
+            基岩
+          </button>
+        </div>
+        <span className="lh-launch-dialog-mode-hint">
+          未选择时默认使用最新 Java 版本；创建后可在工作区顶部切换工作模式。
         </span>
       </div>
+
+      <div className="lh-launch-dialog-section">初始项目版本</div>
+      <div className="lh-launch-dialog-inline lh-launch-dialog-initial">
+        {workMode === 'java' && (
+          <div className="lh-launch-dialog-version-group">
+            <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-java">
+              java
+            </label>
+            <select
+              id="lh-new-project-java"
+              className="lh-launch-dialog-select"
+              value={javaVersion}
+              onChange={(event) => changeJavaVersion(event.target.value)}
+            >
+              {javaIds.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+            <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
+          </div>
+        )}
+
+        {workMode === 'bedrock' && (
+          <div className="lh-launch-dialog-version-group">
+            <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-bedrock">
+              基岩
+            </label>
+            <select
+              id="lh-new-project-bedrock"
+              className="lh-launch-dialog-select"
+              value={bedrockVersion}
+              onChange={(event) => {
+                bedrockTouched.current = true;
+                setBedrockVersion(event.target.value);
+              }}
+            >
+              {bedrockIds.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+            <span className="lh-launch-dialog-hint">此项会决定基岩版参考包与导出目标版本</span>
+          </div>
+        )}
+      </div>
+
+      {workMode === 'java' ? (
+        <>
+          <div className="lh-launch-dialog-section">内置兼容包版本</div>
+          <div className="lh-launch-dialog-inline lh-launch-dialog-compat">
+            <span className="lh-launch-dialog-vlabel">java</span>
+            <div className="lh-launch-dialog-range">
+              <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-min-java">
+                最低版本
+              </label>
+              <select
+                id="lh-new-project-min-java"
+                className="lh-launch-dialog-range-select"
+                value={minJava}
+                onChange={(event) => changeMinJava(event.target.value)}
+              >
+                {javaIds.map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </select>
+              <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-max-java">
+                最高版本
+              </label>
+              <select
+                id="lh-new-project-max-java"
+                className="lh-launch-dialog-range-select"
+                value={maxJava}
+                onChange={(event) => changeMaxJava(event.target.value)}
+              >
+                {javaIds.map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="lh-launch-dialog-hint">此项会内置兼容包\创建后可新增</span>
+            <span
+              className="lh-launch-dialog-plus-wrap"
+              title="创建后可在 设置 → 版本兼容 中新增"
+            >
+              <button
+                type="button"
+                className="lh-launch-dialog-plus"
+                disabled
+                title="创建后可在 设置 → 版本兼容 中新增"
+                aria-label="新增兼容包版本（创建后可用）"
+              >
+                +
+              </button>
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="lh-launch-dialog-compat-note">
+          基岩模式不使用 Java 兼容范围；版本兼容由 <code>manifest.json</code> 的{' '}
+          <code>min_engine_version</code> 决定。
+        </div>
+      )}
 
       <div className="lh-launch-dialog-section">项目位置</div>
       <div className="lh-launch-dialog-location">

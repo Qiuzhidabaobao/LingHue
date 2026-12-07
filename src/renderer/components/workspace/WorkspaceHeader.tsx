@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import type { ExportTarget } from '@shared/types';
+import type { Edition, ExportTarget } from '@shared/types';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { projectWorkMode } from '../../utils/workMode';
 
 type MenuId = 'file' | 'project';
 
@@ -36,18 +37,22 @@ function versionOptions(
 }
 
 /**
- * Workspace top bar (design mock 1): brand, 文件 / 项目 menus, project path and
- * the java / bedrock export-target capsule. Visual language mirrors the launch
- * page header but the layout is slightly denser (workspace mock).
+ * Workspace top bar (design mock 1): brand, 文件 / 项目 menus, project path +
+ * work-mode badge, the Java/基岩 work-mode switch with the active mode's export
+ * target, and the 热测试 / 导出 / 设置 actions. Visual language mirrors the
+ * launch page header but the layout is slightly denser (workspace mock).
  */
 export function WorkspaceHeader(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const versions = useProjectStore((s) => s.versions);
+  const scanning = useProjectStore((s) => s.scanning);
   const updateConfig = useProjectStore((s) => s.updateConfig);
   const setDialog = useUiStore((s) => s.setDialog);
   const openEditor = useUiStore((s) => s.openEditor);
   const notify = useUiStore((s) => s.notify);
 
+  const workMode = projectWorkMode(info);
+  const [switchingTo, setSwitchingTo] = useState<Edition | null>(null);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const menuRootRef = useRef<HTMLElement | null>(null);
 
@@ -72,10 +77,12 @@ export function WorkspaceHeader(): React.ReactElement {
   const bedrockTarget =
     info?.config.settings.exportTargets.find((target) => target.edition === 'bedrock')?.version ?? '1.21.0';
 
-  const javaVersions = useMemo(() => versionOptions(versions?.java, javaTarget), [versions, javaTarget]);
-  const bedrockVersions = useMemo(
-    () => versionOptions(versions?.bedrock, bedrockTarget),
-    [versions, bedrockTarget],
+  // The header only edits the active mode's version; the other edition's target
+  // is preserved by `setTarget` so switching modes never loses a choice.
+  const activeTarget = workMode === 'bedrock' ? bedrockTarget : javaTarget;
+  const modeVersions = useMemo(
+    () => versionOptions(workMode === 'bedrock' ? versions?.bedrock : versions?.java, activeTarget),
+    [versions, workMode, activeTarget],
   );
 
   const displayPath = info ? info.filePath.replace(/\\/g, '/') : '';
@@ -101,6 +108,23 @@ export function WorkspaceHeader(): React.ReactElement {
       await updateConfig({ settings: { ...project.info.config.settings, exportTargets } });
     } catch (err) {
       notify('error', '切换导出目标失败', errorMessage(err));
+    }
+  };
+
+  /**
+   * The main process closes the current project and opens the Java/Bedrock
+   * mirror, then returns the new session; the store applies it without calling
+   * `openProject` again.
+   */
+  const switchMode = async (mode: Edition): Promise<void> => {
+    const project = useProjectStore.getState();
+    if (!project.info || mode === projectWorkMode(project.info)) return;
+    if (switchingTo || project.scanning) return;
+    setSwitchingTo(mode);
+    try {
+      await project.switchWorkMode(mode);
+    } finally {
+      setSwitchingTo(null);
     }
   };
 
@@ -208,37 +232,55 @@ export function WorkspaceHeader(): React.ReactElement {
       <span className="lh-workspace-path" title={info?.filePath ?? ''}>
         {displayPath}
       </span>
+      <span
+        className={`lh-workspace-mode-badge is-${workMode}`}
+        title={`当前工作模式：${workMode === 'bedrock' ? '基岩' : 'Java'}。切换会生成/打开另一种工作模式的项目镜像。`}
+      >
+        {workMode === 'bedrock' ? '基岩' : 'Java'}
+      </span>
 
       <div className="lh-workspace-header-right">
-        <div className="lh-workspace-version-capsule">
-          <span className="lh-workspace-vlabel" id="lh-workspace-java-label">
-            java
-          </span>
-          <select
-            className="lh-workspace-select lh-workspace-select-java"
-            aria-labelledby="lh-workspace-java-label"
-            title="Java 版目标版本（导出默认值）"
-            value={javaTarget}
-            onChange={(event) => void setTarget('java', event.target.value)}
-          >
-            {javaVersions.map((version) => (
-              <option key={version.id} value={version.id}>
-                {version.label}
-              </option>
-            ))}
-          </select>
+        <div className="lh-workspace-mode-capsule">
+          <div className="lh-workspace-mode-switch" role="group" aria-label="工作模式">
+            {(['java', 'bedrock'] as const).map((mode) => {
+              const active = workMode === mode;
+              const loading = switchingTo === mode;
+              const label = mode === 'bedrock' ? '基岩' : 'Java';
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`lh-workspace-mode-btn${active ? ' is-active' : ''}${
+                    loading ? ' is-loading' : ''
+                  }`}
+                  aria-pressed={active}
+                  aria-busy={loading}
+                  disabled={!info || scanning || switchingTo !== null}
+                  title={
+                    active
+                      ? `当前为 ${label} 工作模式`
+                      : `切换到 ${label} 工作模式：会生成/打开另一种工作模式的项目镜像`
+                  }
+                  onClick={() => void switchMode(mode)}
+                >
+                  {loading && <span className="lh-workspace-mode-spinner" aria-hidden="true" />}
+                  {label}
+                </button>
+              );
+            })}
+          </div>
 
-          <span className="lh-workspace-vlabel" id="lh-workspace-bedrock-label">
-            基岩
-          </span>
+          <span className="lh-workspace-mode-divider" aria-hidden="true" />
+
           <select
-            className="lh-workspace-select lh-workspace-select-bedrock"
-            aria-labelledby="lh-workspace-bedrock-label"
-            title="基岩版目标版本（导出默认值）"
-            value={bedrockTarget}
-            onChange={(event) => void setTarget('bedrock', event.target.value)}
+            className="lh-workspace-select lh-workspace-mode-version"
+            aria-label={`${workMode === 'bedrock' ? '基岩' : 'Java'} 版目标版本`}
+            title={`${workMode === 'bedrock' ? '基岩' : 'Java'} 版目标版本（导出默认值）`}
+            value={activeTarget}
+            disabled={!info || scanning}
+            onChange={(event) => void setTarget(workMode, event.target.value)}
           >
-            {bedrockVersions.map((version) => (
+            {modeVersions.map((version) => (
               <option key={version.id} value={version.id}>
                 {version.label}
               </option>

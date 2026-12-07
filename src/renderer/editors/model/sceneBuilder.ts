@@ -17,10 +17,13 @@ import {
   textureRefToPath,
 } from '@shared/model/modelFormat';
 import { api, toBytes } from '../../api';
-import { buildFaceQuad, quadIndices } from './faceGeometry';
+import { buildFaceQuad, faceQuadArea, quadIndices } from './faceGeometry';
 
 const textureCache = new Map<string, Promise<THREE.Texture | null>>();
 let checkerTexture: THREE.Texture | null = null;
+
+/** 小于该面积（模型单位²）的面视为退化面，不创建 mesh。 */
+const MIN_FACE_AREA = 1e-9;
 
 function getCheckerTexture(): THREE.Texture {
   if (checkerTexture) return checkerTexture;
@@ -207,12 +210,17 @@ export function buildModelGroup(
     for (const faceName of FACE_NAMES) {
       const face = element.faces[faceName];
       if (!face) continue;
+      // 零厚度元素（某一轴 from == to）会生成零面积面；跳过它们，
+      // 避免 three.js 为退化三角形计算 NaN 法线并与共面面产生深度冲突。
+      if (faceQuadArea(faceName, element) <= MIN_FACE_AREA) continue;
       const geometry = buildFaceGeometry(faceName, element, face, originOffset);
       const resolved = resolveFaceTexture(face.texture, textures);
       const texture = resolved ? loaded.get(resolved) ?? null : null;
       const material = new THREE.MeshLambertMaterial({
         map: texture ?? getCheckerTexture(),
-        side: THREE.DoubleSide,
+        // 只渲染正面：quadIndices() 已按外法线决定绕序，背面交给 GPU 剔除，
+        // 避免零厚度元素的两个共面反向面同时渲染而闪烁。
+        side: THREE.FrontSide,
         alphaTest: 0.5,
       });
       if (!texture) material.color.setRGB(0.78, 0.64, 0.92);

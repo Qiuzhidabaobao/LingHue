@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { TextureEditor } from '../../editors/texture/TextureEditor';
 import { ModelEditor } from '../../editors/model/ModelEditor';
 import { PreviewPanelBody } from '../../editors/preview/PreviewPanelBody';
@@ -9,6 +10,7 @@ import { JsonFormView } from './JsonFormView';
 import { TextView } from './TextView';
 import { ReferenceView } from './ReferenceView';
 import { BrushEditor } from '../../editors/brush/BrushEditor';
+import { saveBeforeSwitch } from '../../editors/autoSave';
 
 /**
  * Switches the workspace centre column between editors.
@@ -22,6 +24,16 @@ export function EditorHost(): React.ReactElement {
   const diffSnapshotId = useUiStore((s) => s.diffSnapshotId);
   const activeSource = useProjectStore((s) => s.activeSource);
   const referenceMode = activeSource === 'reference';
+
+  // 记录上一个编辑器：切换标签后异步保存它的修改，保存失败不阻断切换。
+  const previousEditorRef = useRef(activeEditor);
+
+  useEffect(() => {
+    const previous = previousEditorRef.current;
+    previousEditorRef.current = activeEditor;
+    if (previous === activeEditor) return;
+    void saveBeforeSwitch(previous);
+  }, [activeEditor]);
 
   const textureVisible = activeEditor === 'texture' || activeEditor === 'animation';
 

@@ -6,6 +6,7 @@ import type {
   BatchExportRequest,
   BrushExportRequest,
   CreateProjectOptions,
+  Edition,
   ExportMode,
   ExportRequest,
   ExportTarget,
@@ -18,6 +19,7 @@ import type {
   SaveFileOptions,
   UpdateInfo,
   UpdatePreferences,
+  WorkModeSwitchResult,
 } from '@shared/types';
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
@@ -52,6 +54,8 @@ const api: LingHueApi = {
     save: () => invoke(IPC.projectSave),
     saveAs: (dirPath) => invoke(IPC.projectSaveAs, dirPath),
     info: () => invoke(IPC.projectInfo),
+    switchWorkMode: (mode: Edition, activePath?: string) =>
+      invoke<WorkModeSwitchResult>(IPC.projectSwitchWorkMode, mode, activePath),
     listFiles: () => invoke(IPC.projectListFiles),
     readFile: (path) => invoke(IPC.projectReadFile, path),
     writeFile: (path, data) => invoke(IPC.projectWriteFile, path, data),

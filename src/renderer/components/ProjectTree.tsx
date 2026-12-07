@@ -21,6 +21,8 @@ import {
   overlayTooltip,
 } from './projectTreeUtils';
 import { applyRangeSelection, pruneRangeSelection, type RangeSelectionState } from '../utils/rangeSelection';
+import { openEditorForPath } from '../utils/openFile';
+import { projectWorkMode } from '../utils/workMode';
 import './projectTree.css';
 
 interface TreeNode {
@@ -293,6 +295,8 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const fileView = useUiStore((s) => s.fileView);
   const setFileView = useUiStore((s) => s.setFileView);
   const isProject = fileView === 'project';
+  const workMode = projectWorkMode(info);
+  const isBedrock = workMode === 'bedrock';
 
   const [bedrockView, setBedrockView] = useState(false);
   const [filter, setFilter] = useState<FilterState>('all');
@@ -346,7 +350,9 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const bedrockTarget = info?.config.settings.exportTargets.find((t) => t.edition === 'bedrock')?.version ?? '1.21.0';
 
   const bedrockPaths = useMemo(() => {
-    if (!bedrockView || !versions) return undefined;
+    // Native Bedrock projects already use their real paths: the Java → Bedrock
+    // export-path preview only applies to Java-authored packs.
+    if (isBedrock || !bedrockView || !versions) return undefined;
     const map = new Map<string, string>();
     for (const file of info?.files ?? []) {
       const mapped = mapExportPath(file.path, { edition: 'bedrock', versionId: bedrockTarget, versions });
@@ -354,7 +360,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       map.set(file.path, mapped.path);
     }
     return map;
-  }, [bedrockView, versions, info?.files, bedrockTarget]);
+  }, [isBedrock, bedrockView, versions, info?.files, bedrockTarget]);
 
   const progress = info?.config.progress ?? {};
 
@@ -435,6 +441,12 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   useEffect(() => {
     setSelection(EMPTY_SELECTION);
   }, [fileView, view, info?.filePath]);
+
+  // The "Bedrock export path" preview maps Java pack paths; it is meaningless
+  // (and would hide every file) inside a native Bedrock project.
+  useEffect(() => {
+    if (isBedrock) setBedrockView(false);
+  }, [isBedrock]);
 
   // Expand the first directory levels once files arrive. Embedded mode goes one
   // level deeper because every overlay folder adds a level before `assets`;
@@ -612,6 +624,12 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
 
   const openPath = (path: string): void => {
     setActivePath(path);
+    if (isBedrock) {
+      // Native Bedrock: PNG → texture, .lang → text, every .json → JSON editor
+      // (never the Java 3D model editor), everything else → text.
+      openEditorForPath(path, workMode);
+      return;
+    }
     if (/\.png$/i.test(path)) requestPanel('texture');
     else if (/\/blockstates\/.+\.json$/i.test(path)) openEditor('json');
     else if (/\/models\/.+\.json$/i.test(path)) requestPanel('model');
@@ -898,10 +916,14 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     ...(isProject
       ? [
           { label: '', separator: true, onClick: () => undefined },
-          {
-            label: `${bedrockView ? '●' : '○'} 基岩导出路径`,
-            onClick: () => changeBedrockView(!bedrockView),
-          } satisfies MenuItem,
+          ...(isBedrock
+            ? []
+            : ([
+                {
+                  label: `${bedrockView ? '●' : '○'} 基岩导出路径`,
+                  onClick: () => changeBedrockView(!bedrockView),
+                },
+              ] satisfies MenuItem[])),
           { label: '新建文件…', onClick: () => fileMenu.openNew() } satisfies MenuItem,
           { label: '新建文件夹…', onClick: () => fileMenu.openNewFolder() } satisfies MenuItem,
         ]
@@ -926,7 +948,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
               原版 {referenceFiles.length > 0 ? `(${referenceFiles.length})` : ''}
             </button>
           </div>
-          {isProject && (
+          {isProject && !isBedrock && (
             <label
               className="lh-hint"
               style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}

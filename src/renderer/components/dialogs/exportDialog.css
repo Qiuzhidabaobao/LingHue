@@ -135,6 +135,34 @@
 }
 
 /* --------------------------------------------------------------------------
+   Native Bedrock work mode: direct packaging notice
+-------------------------------------------------------------------------- */
+
+.lh-export-mode-banner {
+  padding: 9px 12px;
+  border: 1px solid rgba(201, 168, 106, 0.34);
+  border-radius: 5px;
+  background: rgba(201, 168, 106, 0.08);
+  color: #d8c49a;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.lh-export-mode-banner strong {
+  color: #f0e2c4;
+  font-weight: 600;
+}
+
+.lh-export-mode-banner code {
+  color: #f0e2c4;
+}
+
+.lh-export-editions.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* --------------------------------------------------------------------------
    Single-version edition cards
 -------------------------------------------------------------------------- */
 

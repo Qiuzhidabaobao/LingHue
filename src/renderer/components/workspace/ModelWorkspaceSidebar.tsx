@@ -39,6 +39,7 @@ import {
   addElementsToGroup,
   createGroup,
   deleteGroup,
+  groupMembersFromSelection,
   groupsForModel,
   nextGroupName,
   orderedElementIndexes,
@@ -210,7 +211,9 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
 
   return (
     <aside
-      className={`lh-workspace-sidebar lh-mws lh-mws-drop-host${assetDrop.dragging ? ' is-drop-target' : ''}`}
+      className={`lh-workspace-sidebar lh-mws lh-mws-drop-host${
+        assetDrop.dragging && !assetDrop.overTexture ? ' is-drop-target' : ''
+      }${assetDrop.overTexture ? ' is-texture-drop-target' : ''}`}
       aria-label="模型元素与属性"
       {...assetDrop.dropProps}
     >
@@ -258,9 +261,13 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
       ) : kind === 'blockstate' ? (
         <BlockstatePage path={path} />
       ) : tab === 'elements' ? (
-        <ElementsPage path={path} onOpenProps={() => setTab('props')} />
+        <ElementsPage
+          path={path}
+          onOpenProps={() => setTab('props')}
+          textureDropActive={assetDrop.overTexture}
+        />
       ) : (
-        <PropertiesPage path={path} />
+        <PropertiesPage path={path} textureDropActive={assetDrop.overTexture} />
       )}
       {assetDrop.overlay}
     </aside>
@@ -366,9 +373,11 @@ function InlineRename(props: {
 function ElementsPage({
   path,
   onOpenProps,
+  textureDropActive,
 }: {
   path: string;
   onOpenProps(): void;
+  textureDropActive: boolean;
 }): React.ReactElement {
   const [sub, setSub] = useState<FaceTab>('texture');
   /** `null` = no inline editor; one target at a time (group or element). */
@@ -379,6 +388,7 @@ function ElementsPage({
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const selectElement = useModelSession((s) => s.selectElement);
   const mutateModel = useModelSession((s) => s.mutateModel);
+  const deleteElements = useModelSession((s) => s.deleteElements);
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
   const toggleElementVisibility = useModelWorkspaceStore((s) => s.toggleElementVisibility);
   const selectedElements = useModelWorkspaceStore((s) => s.selectedElements);
@@ -394,6 +404,12 @@ function ElementsPage({
   const anchorRef = useRef<string | null>(null);
 
   const elements = model?.elements ?? NO_ELEMENTS;
+  // Multi-selection wins; an empty multi-selection falls back to the primary
+  // element. Used by 新建组 / 组行「＋」 / 删除选中 so all three agree.
+  const selectionMembers = useMemo(
+    () => groupMembersFromSelection(selectedElements, selectedElement, elements.length),
+    [selectedElements, selectedElement, elements.length],
+  );
   // Groups live in the project settings (`settings.modelGroups[path]`); reading
   // through `groupsForModel` drops stale member indices after a document change.
   const groups = useMemo(
@@ -524,8 +540,8 @@ function ElementsPage({
   };
 
   const addSelectedToGroup = (group: ModelElementGroup): void => {
-    if (selectedElement < 0 || selectedElement >= elements.length) return;
-    persistGroups(addElementsToGroup(groups, group.id, [selectedElement]));
+    if (selectionMembers.length === 0) return;
+    persistGroups(addElementsToGroup(groups, group.id, selectionMembers));
   };
 
   const deleteGroupRow = (group: ModelElementGroup): void => {
@@ -537,10 +553,23 @@ function ElementsPage({
   };
 
   const createGroupFromSelection = (): void => {
-    if (selectedElement < 0 || selectedElement >= elements.length) return;
-    const created = createGroup(groups, nextGroupName(groups), [selectedElement]);
+    if (selectionMembers.length === 0) return;
+    const created = createGroup(groups, nextGroupName(groups), selectionMembers);
     persistGroups(created.groups);
+    const first = selectionMembers[0];
+    if (first !== undefined) selectElement(first);
     selectGroup(created.group.id);
+  };
+
+  const deleteSelectedElements = (): void => {
+    if (selectionMembers.length === 0) return;
+    if (selectionMembers.length > 1) {
+      const ok = window.confirm(
+        `删除选中的 ${selectionMembers.length} 个元素？\n删除后可在模型编辑器按 Ctrl+Z 撤销。`,
+      );
+      if (!ok) return;
+    }
+    deleteElements(selectionMembers);
   };
 
   const renderElementRow = (index: number, group?: ModelElementGroup): React.ReactElement => {
@@ -670,8 +699,10 @@ function ElementsPage({
                 );
                 const collapsed = group.collapsed === true;
                 const active = group.id === selectedGroupId;
-                const containsSelected =
-                  selectedElement >= 0 && members.includes(selectedElement);
+                // 组行「＋」consumes the whole multi-selection, not just the primary.
+                const pendingSelected = selectionMembers.filter(
+                  (index) => !group.elements.includes(index),
+                );
                 const renamingGroup =
                   rename?.target.kind === 'group' && rename.target.id === group.id;
                 return (
@@ -744,17 +775,15 @@ function ElementsPage({
                       <button
                         type="button"
                         className="lh-mws-grp-btn lh-mws-grp-add"
-                        disabled={
-                          selectedElement < 0 ||
-                          selectedElement >= elements.length ||
-                          containsSelected
-                        }
+                        disabled={pendingSelected.length === 0}
                         title={
-                          containsSelected
-                            ? `当前选中元素已在组「${group.name}」中`
-                            : `把当前选中元素加入组「${group.name}」`
+                          selectionMembers.length === 0
+                            ? '把选中的元素加入组：先在元素列表选择元素'
+                            : pendingSelected.length === 0
+                              ? `选中的元素已全部在组「${group.name}」中`
+                              : `把选中的 ${pendingSelected.length} 个元素加入组「${group.name}」`
                         }
-                        aria-label={`把当前选中元素加入组 ${group.name}`}
+                        aria-label={`把选中的元素加入组 ${group.name}`}
                         onClick={(event) => {
                           event.stopPropagation();
                           addSelectedToGroup(group);
@@ -807,18 +836,28 @@ function ElementsPage({
           <button
             type="button"
             className="lh-mws-newgroup"
-            disabled={selectedElement < 0 || selectedElement >= elements.length}
+            disabled={selectionMembers.length === 0}
             title={
-              selectedElement < 0 || selectedElement >= elements.length
-                ? '新建组：先在元素列表选择一个元素'
-                : `用当前选中元素（${elementLabel(
-                    elements[selectedElement] ?? null,
-                    selectedElement,
-                  )}）新建组`
+              selectionMembers.length === 0
+                ? '新建组：先在元素列表选择一个元素（可 Ctrl / Shift 多选）'
+                : `把选中的 ${selectionMembers.length} 个元素建立为一个组（Ctrl+G）`
             }
             onClick={createGroupFromSelection}
           >
             新建组
+          </button>
+          <button
+            type="button"
+            className="lh-mws-delete-selected"
+            disabled={selectionMembers.length === 0}
+            title={
+              selectionMembers.length === 0
+                ? '删除选中：先在元素列表选择元素'
+                : `删除选中的 ${selectionMembers.length} 个元素（可 Ctrl+Z 撤销）`
+            }
+            onClick={deleteSelectedElements}
+          >
+            删除选中
           </button>
           <button
             type="button"
@@ -833,14 +872,16 @@ function ElementsPage({
       </div>
 
       <FaceSubtabs sub={sub} onChange={setSub} />
-      <TextureArea>
-        {sub === 'texture' ? <FacePanel /> : <FacePropertyTable />}
+      <TextureDropZone active={textureDropActive}>
+        <TextureArea>
+          {sub === 'texture' ? <FacePanel /> : <FacePropertyTable />}
 
-        <TextureSlots
-          epoch={textureEpoch}
-          emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
-        />
-      </TextureArea>
+          <TextureSlots
+            epoch={textureEpoch}
+            emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
+          />
+        </TextureArea>
+      </TextureDropZone>
 
       {issues.length > 0 ? (
         <button
@@ -861,7 +902,13 @@ function ElementsPage({
 // 属性 page
 // ---------------------------------------------------------------------------
 
-function PropertiesPage({ path }: { path: string }): React.ReactElement {
+function PropertiesPage({
+  path,
+  textureDropActive,
+}: {
+  path: string;
+  textureDropActive: boolean;
+}): React.ReactElement {
   const [sub, setSub] = useState<FaceTab>('face');
 
   const model = useModelSession((s) => s.model);
@@ -967,17 +1014,19 @@ function PropertiesPage({ path }: { path: string }): React.ReactElement {
 
       <FaceSubtabs sub={sub} onChange={setSub} />
 
-      <TextureArea>
-        {sub === 'face' ? (
-          <div className="lh-mws-face-panel">
-            <FacePropertyTable />
-          </div>
-        ) : (
-          <FacePanel />
-        )}
+      <TextureDropZone active={textureDropActive}>
+        <TextureArea>
+          {sub === 'face' ? (
+            <div className="lh-mws-face-panel">
+              <FacePropertyTable />
+            </div>
+          ) : (
+            <FacePanel />
+          )}
 
-        <TextureSlots epoch={textureEpoch} emptyNote="当前模型没有贴图槽位（父模型可能提供）。" />
-      </TextureArea>
+          <TextureSlots epoch={textureEpoch} emptyNote="当前模型没有贴图槽位（父模型可能提供）。" />
+        </TextureArea>
+      </TextureDropZone>
 
       <IssuePanel />
     </div>
@@ -987,6 +1036,34 @@ function PropertiesPage({ path }: { path: string }): React.ReactElement {
 // ---------------------------------------------------------------------------
 // Shared bits
 // ---------------------------------------------------------------------------
+
+/**
+ * Drop target for the 贴图 area. `display: contents` keeps the existing
+ * FacePanel/slots flex layout; `data-model-texture-drop` lets `useModelAssetDrop`
+ * route a drop here to the selected face(s) instead of the generic texture
+ * library. Dragging a specific face chip (`data-face-name`) replaces just it.
+ */
+function TextureDropZone({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <div
+      className={`lh-mws-texture-drop${active ? ' is-drop-target' : ''}`}
+      data-model-texture-drop="true"
+    >
+      {active ? (
+        <div className="lh-mws-texture-drop-hint" role="status">
+          松开以附着贴图（替换当前面材质）
+        </div>
+      ) : null}
+      {children}
+    </div>
+  );
+}
 
 function TextureSlots(props: {
   epoch: number;

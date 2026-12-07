@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { projectWorkMode } from '../../utils/workMode';
 import { AnimationMode } from './AnimationMode';
 import { BlockMode } from './BlockMode';
 import { TextureMode } from './TextureMode';
@@ -35,6 +36,7 @@ export function PreviewPanelBody(): React.ReactElement {
   const assets = usePreviewAssets(activePath);
 
   const isPng = activePath !== null && /\.png$/i.test(activePath);
+  const isBedrock = projectWorkMode(info) === 'bedrock';
   const assetsCurrent = isPng && assets.path === activePath;
   const animationStatus = assetsCurrent ? assets.animationStatus : isPng ? 'loading' : 'idle';
   const animationReady =
@@ -112,6 +114,18 @@ export function PreviewPanelBody(): React.ReactElement {
       );
     }
 
+    if (isBedrock && mode === 'block') {
+      return (
+        <div className="lh-panel-empty">
+          <div style={{ fontSize: 28, opacity: 0.4 }}>◫</div>
+          <div>基岩版模式暂不支持 Java 3D 方块预览</div>
+          <div className="lh-hint">
+            可编辑贴图、语言与 JSON，并直接导出 .mcpack。
+          </div>
+        </div>
+      );
+    }
+
     if (!isPng) {
       return (
         <div className="lh-panel-empty">
@@ -120,7 +134,11 @@ export function PreviewPanelBody(): React.ReactElement {
           <div className="lh-mono" style={{ color: 'var(--text-dim)', wordBreak: 'break-all' }}>
             {activePath}
           </div>
-          <div className="lh-hint">预览面板目前只支持 .png 贴图；模型 / blockstate 的 3D 编辑将在 M7 接入。</div>
+          <div className="lh-hint">
+            {isBedrock
+              ? '基岩版请用 JSON / 文本编辑器编辑模型与清单；预览面板目前只支持 .png 贴图。'
+              : '预览面板目前只支持 .png 贴图；模型 / blockstate 的 3D 编辑将在 M7 接入。'}
+          </div>
         </div>
       );
     }
@@ -203,7 +221,13 @@ export function PreviewPanelBody(): React.ReactElement {
                 aria-selected={mode === item.id}
                 className={mode === item.id ? 'active' : ''}
                 disabled={!enabled}
-                title={enabled ? item.label : modeReason(item.id)}
+                title={
+                  enabled
+                    ? isBedrock && item.id === 'block'
+                      ? '基岩模式暂不支持 Java 3D 方块预览'
+                      : item.label
+                    : modeReason(item.id)
+                }
                 onClick={() => setMode(item.id)}
               >
                 {item.label}

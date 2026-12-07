@@ -119,6 +119,33 @@ export function buildFaceQuad(faceName: FaceName, element: ModelElement, face: M
 }
 
 /**
+ * 四边形面积（模型单位²）。用两条对角线的叉积计算：四边形退化成线段或点时
+ * 结果为 0，便于调用方跳过零面积面。
+ */
+export function quadArea(corners: Vec3[]): number {
+  if (corners.length < 4) return 0;
+  const [p0, p1, p2, p3] = corners;
+  const d1x = p2[0] - p0[0];
+  const d1y = p2[1] - p0[1];
+  const d1z = p2[2] - p0[2];
+  const d2x = p3[0] - p1[0];
+  const d2y = p3[1] - p1[1];
+  const d2z = p3[2] - p1[2];
+  const cx = d1y * d2z - d1z * d2y;
+  const cy = d1z * d2x - d1x * d2z;
+  const cz = d1x * d2y - d1y * d2x;
+  return Math.hypot(cx, cy, cz) / 2;
+}
+
+/**
+ * 某个面在当前元素尺寸下的面积（模型单位²）。元素在某一轴 from == to 时，
+ * 垂直于该轴的面仍保留面积，只有真正压扁的面返回 0。
+ */
+export function faceQuadArea(faceName: FaceName, element: ModelElement): number {
+  return quadArea(faceCorners(faceName, element.from, element.to));
+}
+
+/**
  * Index order for the quad whose face normal points in the face's outward
  * direction. Returned as two triangles (TL,?,?) with consistent winding.
  */

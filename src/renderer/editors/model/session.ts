@@ -134,6 +134,12 @@ export interface ModelSessionState {
   focusIssue(issue: ModelIssue & { elementIndex?: number; face?: FaceName }): void;
   mutateModel(mutator: (draft: JavaModel) => void, historyKey?: string): void;
   mutateBlockstate(mutator: (draft: BlockstateFile) => void, historyKey?: string): void;
+  /**
+   * Deletes the given element indices in one undoable step and repairs the
+   * primary / multi selection plus `settings.modelGroups` member indices.
+   * Returns how many elements were actually deleted (0 when nothing matched).
+   */
+  deleteElements(indexes: number[]): number;
   beginDrag(index: number): void;
   updateDrag(index: number, from: Vec3, to: Vec3): void;
   endDrag(commit: boolean): void;
@@ -153,6 +159,30 @@ let validateTimer: ReturnType<typeof setTimeout> | null = null;
 let validateToken = 0;
 let loadingPath: string | null = null;
 let loadToken = 0;
+let deleteSequence = 0;
+
+/**
+ * Group-index maintenance installed by `elementGroups.ts` when that module loads.
+ *
+ * The dependency direction is one-way (`elementGroups` → `session`), so the
+ * session cannot import the group helpers without a module cycle. The group
+ * module registers this callback instead; it runs synchronously after the
+ * element list was mutated but before the project settings are rewritten.
+ */
+export type DeletedElementsGroupHook = (
+  path: string | null,
+  removed: readonly number[],
+  elementCount: number,
+) => void;
+
+let deletedElementsGroupHook: DeletedElementsGroupHook | null = null;
+
+/** Registers (or clears) the group remap hook; called by `elementGroups.ts`. */
+export function registerDeletedElementsGroupHook(
+  hook: DeletedElementsGroupHook | null,
+): void {
+  deletedElementsGroupHook = hook;
+}
 
 const parentCache = new Map<string, JavaModel | null>();
 const parentPending = new Map<string, Promise<JavaModel | null>>();
@@ -204,6 +234,21 @@ function clearHistory(): void {
   lastHistoryKey = '';
   lastHistoryAt = 0;
   dragSnapshot = null;
+}
+
+/**
+ * New index of `index` after the sorted `removed` indices disappear.
+ * Returns -1 when `index` itself is removed (or was already invalid).
+ */
+function indexAfterDelete(index: number, removed: readonly number[]): number {
+  if (index < 0) return -1;
+  let shift = 0;
+  for (const value of removed) {
+    if (value === index) return -1;
+    if (value > index) break;
+    shift += 1;
+  }
+  return index - shift;
 }
 
 // -- project index ----------------------------------------------------------
@@ -752,6 +797,53 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
       redoDepth: future.length,
     });
     get().refreshValidation();
+  },
+
+  deleteElements(indexes) {
+    const state = get();
+    const elements = state.model?.elements;
+    const elementCount = elements?.length ?? 0;
+    if (!elements || elementCount === 0) return 0;
+    const removed = [
+      ...new Set(
+        (Array.isArray(indexes) ? indexes : []).filter(
+          (index) => Number.isInteger(index) && index >= 0 && index < elementCount,
+        ),
+      ),
+    ].sort((a, b) => a - b);
+    if (removed.length === 0) return 0;
+
+    const removedSet = new Set(removed);
+    const remaining = elementCount - removed.length;
+    const previousPrimary = state.selectedElement;
+    const previousMulti = useModelWorkspaceStore.getState().selectedElements;
+    // Surviving elements keep their selection (mapped to the new indices); if the
+    // primary / whole selection was deleted, pick the element that slid into the
+    // first deleted position (or the new last element).
+    let nextPrimary = indexAfterDelete(previousPrimary, removed);
+    if (nextPrimary >= remaining) nextPrimary = remaining - 1;
+    if (nextPrimary < 0 && remaining > 0) nextPrimary = Math.min(removed[0], remaining - 1);
+    const mappedMulti = [
+      ...new Set(
+        previousMulti
+          .map((index) => indexAfterDelete(index, removed))
+          .filter((index) => index >= 0 && index < remaining),
+      ),
+    ];
+    const nextMulti = mappedMulti.length > 0 ? mappedMulti : nextPrimary >= 0 ? [nextPrimary] : [];
+
+    // One mutateModel call → one undo entry; the per-call suffix defeats the
+    // 800ms history coalescing so two quick deletes stay two undo steps.
+    state.mutateModel((draft) => {
+      draft.elements = (draft.elements ?? []).filter((_, index) => !removedSet.has(index));
+    }, `element-delete-${Date.now().toString(36)}-${++deleteSequence}`);
+
+    set({ selectedElement: nextPrimary });
+    useModelWorkspaceStore.getState().setSelectedElements(nextMulti);
+    // `elementGroups.ts` remaps `settings.modelGroups[path]` while the stored
+    // indices still describe the old list; groups themselves are kept.
+    deletedElementsGroupHook?.(state.path, removed, elementCount);
+    return removed.length;
   },
 
   mutateBlockstate(mutator, historyKey) {

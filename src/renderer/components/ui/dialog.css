@@ -625,3 +625,26 @@
 .lh-modal .lh-update-arrow {
   color: var(--lh-sage, #7b8f8c);
 }
+
+/* ---------------------------------------------------------------------------
+   Project work-mode notice (ProjectSettingsDialog)
+--------------------------------------------------------------------------- */
+
+.lh-modal .lh-project-mode-hint {
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(201, 168, 106, 0.32);
+  border-radius: 4px;
+  background: rgba(201, 168, 106, 0.08);
+  color: #d8c49a;
+  line-height: 1.6;
+}
+
+.lh-modal .lh-project-mode-hint strong {
+  color: #f0e2c4;
+  font-weight: 600;
+}
+
+.lh-modal .lh-project-mode-hint code {
+  color: #f0e2c4;
+}

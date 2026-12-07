@@ -8,6 +8,7 @@
 
 import { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  FACE_NAMES,
   type FaceName,
   type ModelElement,
   modelNameFromPath,
@@ -57,6 +58,14 @@ export interface TextureBindingOutcome {
   createdSlot: boolean;
 }
 
+/** Per-drop overrides: used by the 贴图 area drop target (single face / all selected). */
+export interface TextureAttachOptions {
+  /** Faces to replace instead of `useModelSession.selectedFaces`. */
+  faces?: readonly FaceName[];
+  /** Element to bind instead of `useModelSession.selectedElement` (null = none). */
+  elementIndex?: number | null;
+}
+
 /** Bare refs / blockstate paths decide `assets/<namespace>` defaults. */
 function modelAssetPath(): string | null {
   const session = useModelSession.getState();
@@ -89,6 +98,7 @@ function isModelLikePath(path: string | null): boolean {
 export async function bindTextureToOpenModel(
   target: string,
   notify: (kind: NotificationKind, text: string, detail?: string) => void,
+  options: TextureAttachOptions = {},
 ): Promise<TextureBindingOutcome | null> {
   const session = useModelSession.getState();
   const model = session.model;
@@ -96,8 +106,13 @@ export async function bindTextureToOpenModel(
   const ref = textureRefFromPath(target);
   if (!ref) return null;
   const binding = bindTextureToModel(model, ref, {
-    elementIndex: session.selectedElement >= 0 ? session.selectedElement : null,
-    faces: session.selectedFaces,
+    elementIndex:
+      options.elementIndex !== undefined
+        ? options.elementIndex
+        : session.selectedElement >= 0
+          ? session.selectedElement
+          : null,
+    faces: options.faces ?? session.selectedFaces,
   });
   if (binding.createdSlot || binding.elements) {
     session.mutateModel((draft) => {
@@ -129,6 +144,7 @@ export function textureBindingNote(outcome: TextureBindingOutcome | null): strin
 export async function addTextureToOpenModel(
   target: string,
   notify: (kind: NotificationKind, text: string, detail?: string) => void = useUiStore.getState().notify,
+  options: TextureAttachOptions = {},
 ): Promise<TextureBindingOutcome | null> {
   const ref = textureRefFromPath(target);
   if (!ref) {
@@ -139,10 +155,51 @@ export async function addTextureToOpenModel(
     notify('warning', '当前没有打开的模型', target);
     return null;
   }
-  const outcome = await bindTextureToOpenModel(target, notify);
+  const outcome = await bindTextureToOpenModel(target, notify, options);
   if (!outcome) return null;
   notify('success', `已加入贴图库${textureBindingNote(outcome)}`, target);
   return outcome;
+}
+
+/**
+ * Drop target helper for the sidebar 贴图 area: bind the dropped PNG to the
+ * currently selected element's face(s), replacing the existing material.
+ *
+ * - a specific face row/chip wins (only that face is replaced);
+ * - otherwise every enabled face in the current multi-selection is replaced;
+ * - no element / no enabled face is a visible Chinese warning, never a silent
+ *   no-op.
+ */
+async function attachTextureToSelectedFace(
+  target: string,
+  face: FaceName | null,
+): Promise<void> {
+  const notify = useUiStore.getState().notify;
+  const session = useModelSession.getState();
+  if (session.kind !== 'model' || !session.model) {
+    notify('warning', '当前没有打开的模型', '请先打开一个方块模型，再把贴图拖到贴图区');
+    return;
+  }
+  const element = session.model.elements?.[session.selectedElement];
+  if (session.selectedElement < 0 || !element) {
+    notify('warning', '请先选中一个元素', '在右侧元素列表选择一个元素后，贴图会附着到它的选中面');
+    return;
+  }
+  let faces: FaceName[];
+  if (face) {
+    if (!element.faces[face]) {
+      notify('warning', '该面未启用', `无法把贴图附着到 ${face} 面：该元素没有这个面`);
+      return;
+    }
+    faces = [face];
+  } else {
+    faces = session.selectedFaces.filter((name) => Boolean(element.faces[name]));
+  }
+  if (faces.length === 0) {
+    notify('warning', '没有可附着的面', '请先在「贴图」页选中至少一个已启用的面');
+    return;
+  }
+  await addTextureToOpenModel(target, notify, { faces });
 }
 
 /**
@@ -529,6 +586,25 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+interface ModelDropTarget {
+  /** True when the pointer is over the sidebar 贴图 area (data-model-texture-drop). */
+  textureArea: boolean;
+  /** Specific face chip under the pointer, if any. */
+  face: FaceName | null;
+}
+
+const EMPTY_DROP_TARGET: ModelDropTarget = { textureArea: false, face: null };
+
+/** Reads the `贴图` area / per-face drop target markers from the event target. */
+function dropTargetOf(target: EventTarget | null): ModelDropTarget {
+  if (!(target instanceof Element)) return EMPTY_DROP_TARGET;
+  const textureArea = Boolean(target.closest('[data-model-texture-drop]'));
+  const rawFace = target.closest('[data-face-name]')?.getAttribute('data-face-name') ?? null;
+  const face =
+    rawFace && FACE_NAMES.includes(rawFace as FaceName) ? (rawFace as FaceName) : null;
+  return { textureArea, face: textureArea ? face : null };
+}
+
 async function handleClipboardAsset(asset: CopiedAsset): Promise<void> {
   if (asset.kind === 'model') {
     // Same semantics as a model drop: merge into the open model, or just open
@@ -539,7 +615,10 @@ async function handleClipboardAsset(asset: CopiedAsset): Promise<void> {
   await addTextureToOpenModel(asset.path);
 }
 
-async function handleDrop(dataTransfer: DataTransfer | null): Promise<void> {
+async function handleDrop(
+  dataTransfer: DataTransfer | null,
+  dropTarget: ModelDropTarget = EMPTY_DROP_TARGET,
+): Promise<void> {
   const asset = readAssetDrag(dataTransfer);
   if (asset) {
     if (asset.kind === 'model') {
@@ -547,7 +626,12 @@ async function handleDrop(dataTransfer: DataTransfer | null): Promise<void> {
       await mergeModelAssetIntoCurrent(asset.path);
       return;
     }
-    await addTextureToOpenModel(asset.path);
+    if (dropTarget.textureArea) {
+      // 贴图区：直接附着/替换当前面；旧槽位由 bindTextureToModel 清理。
+      await attachTextureToSelectedFace(asset.path, dropTarget.face);
+    } else {
+      await addTextureToOpenModel(asset.path);
+    }
     return;
   }
 
@@ -555,8 +639,14 @@ async function handleDrop(dataTransfer: DataTransfer | null): Promise<void> {
   for (const file of files) {
     try {
       if (/\.png$/i.test(file.name)) {
+        // importOsPng runs once per dropped file; the binding below is the only
+        // one, so the texture is never added twice.
         const target = await importOsPng(file);
-        await addTextureToOpenModel(target);
+        if (dropTarget.textureArea) {
+          await attachTextureToSelectedFace(target, dropTarget.face);
+        } else {
+          await addTextureToOpenModel(target);
+        }
       } else if (/\.json$/i.test(file.name)) {
         const target = await importOsModel(file);
         openModelAsset(target);
@@ -586,6 +676,8 @@ export interface ModelAssetDropHandlers {
 export interface ModelAssetDrop {
   /** True while a supported drag hovers the host element. */
   dragging: boolean;
+  /** True while the drag hovers the sidebar 贴图 area (face attach target). */
+  overTexture: boolean;
   /** Attach to the host element (`ModelEditor` root / model sidebar). */
   dropProps: ModelAssetDropHandlers;
   /** Highlight layer rendered inside the host element. */
@@ -611,33 +703,59 @@ export interface ModelAssetDrop {
  */
 export function useModelAssetDrop(): ModelAssetDrop {
   const [dragging, setDragging] = useState(false);
+  const [overTexture, setOverTexture] = useState(false);
   const depthRef = useRef(0);
+  const overTextureRef = useRef(false);
 
-  const onDragEnter = useCallback((event: React.DragEvent<HTMLElement>): void => {
-    if (!dragHasAsset(event.dataTransfer)) return;
-    event.preventDefault();
-    depthRef.current += 1;
-    setDragging(true);
+  /** Tracks whether the current drag hovers the sidebar 贴图 drop target. */
+  const updateOverTexture = useCallback((event: React.DragEvent<HTMLElement>): void => {
+    const next =
+      event.target instanceof Element && Boolean(event.target.closest('[data-model-texture-drop]'));
+    if (next === overTextureRef.current) return;
+    overTextureRef.current = next;
+    setOverTexture(next);
   }, []);
 
-  const onDragOver = useCallback((event: React.DragEvent<HTMLElement>): void => {
-    if (!dragHasAsset(event.dataTransfer)) return;
-    event.preventDefault();
-    acceptDrop(event.dataTransfer);
-  }, []);
+  const onDragEnter = useCallback(
+    (event: React.DragEvent<HTMLElement>): void => {
+      if (!dragHasAsset(event.dataTransfer)) return;
+      event.preventDefault();
+      depthRef.current += 1;
+      setDragging(true);
+      updateOverTexture(event);
+    },
+    [updateOverTexture],
+  );
+
+  const onDragOver = useCallback(
+    (event: React.DragEvent<HTMLElement>): void => {
+      if (!dragHasAsset(event.dataTransfer)) return;
+      event.preventDefault();
+      acceptDrop(event.dataTransfer);
+      updateOverTexture(event);
+    },
+    [updateOverTexture],
+  );
 
   const onDragLeave = useCallback((event: React.DragEvent<HTMLElement>): void => {
     event.preventDefault();
     depthRef.current = Math.max(0, depthRef.current - 1);
-    if (depthRef.current === 0) setDragging(false);
+    if (depthRef.current === 0) {
+      setDragging(false);
+      overTextureRef.current = false;
+      setOverTexture(false);
+    }
   }, []);
 
   const onDrop = useCallback((event: React.DragEvent<HTMLElement>): void => {
     if (!dragHasAsset(event.dataTransfer)) return;
     event.preventDefault();
+    const target = dropTargetOf(event.target);
     depthRef.current = 0;
+    overTextureRef.current = false;
     setDragging(false);
-    void handleDrop(event.dataTransfer);
+    setOverTexture(false);
+    void handleDrop(event.dataTransfer, target);
   }, []);
 
   useEffect(() => {
@@ -691,17 +809,21 @@ export function useModelAssetDrop(): ModelAssetDrop {
 
   return {
     dragging,
+    overTexture,
     dropProps: { onDragEnter, onDragOver, onDragLeave, onDrop },
-    overlay: dragging
-      ? createElement(
-          'div',
-          { className: 'lh-mmodel-drop-overlay', 'aria-hidden': true },
-          createElement(
-            'span',
-            { className: 'lh-mmodel-drop-overlay-text' },
-            '松开：贴图加入贴图库 / 模型合并到当前模型（空编辑器则打开；合并可 Ctrl+Z 撤销）',
-          ),
-        )
-      : null,
+    // The sidebar 贴图 area draws its own compact hint + outline; the full-panel
+    // overlay would hide it, so it is only shown outside that target.
+    overlay:
+      dragging && !overTexture
+        ? createElement(
+            'div',
+            { className: 'lh-mmodel-drop-overlay', 'aria-hidden': true },
+            createElement(
+              'span',
+              { className: 'lh-mmodel-drop-overlay-text' },
+              '松开：贴图加入贴图库 / 模型合并到当前模型（空编辑器则打开；合并可 Ctrl+Z 撤销）',
+            ),
+          )
+        : null,
   };
 }

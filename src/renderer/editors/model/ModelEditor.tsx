@@ -20,6 +20,14 @@ import { useQueueStore } from '../../store/queueStore';
 import { navigateQueue } from '../../queue/queueNavigation';
 import { matchesShortcut } from '../../shortcuts';
 import { showModelWorkspaceTab } from '../../components/workspace/ModelWorkspaceSidebar';
+import {
+  createGroup,
+  groupMembersFromSelection,
+  nextGroupName,
+  readModelGroups,
+  useElementGroupSelectionStore,
+  writeModelGroups,
+} from './elementGroups';
 import { ModelToolRail } from './components/ModelToolRail';
 import {
   ModelViewport,
@@ -172,28 +180,97 @@ export function ModelEditor(): React.ReactElement {
     });
   }, [activePath, info]);
 
-  // Undo/redo keyboard shortcut, scoped to the model workspace. Bindings come
-  // from the shared registry (Settings → 快捷键), with a second editable redo
-  // binding so Ctrl+Shift+Z keeps working by default.
+  // Undo/redo, delete-selection and group-selection keyboard shortcuts, scoped
+  // to the model workspace. Bindings come from the shared registry (Settings →
+  // 快捷键), with a second editable redo binding so Ctrl+Shift+Z keeps working.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       const undo = matchesShortcut(event, 'model.undo');
       const redo =
         matchesShortcut(event, 'model.redo') || matchesShortcut(event, 'model.redoAlt');
-      if (!undo && !redo) return;
-      const target = event.target as HTMLElement | null;
+      const remove = matchesShortcut(event, 'model.deleteElement');
+      const group = matchesShortcut(event, 'model.groupElements');
+      if (!undo && !redo && !remove && !group) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       if (
         target &&
-        (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)
+        (target.tagName === 'TEXTAREA' ||
+          target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
       ) {
         return;
       }
+      if (remove || group) {
+        if (useUiStore.getState().activeEditor !== 'model') return;
+        // A modal (import / create / settings…) owns the keyboard while open.
+        if (document.querySelector('.lh-modal-backdrop')) return;
+        // Never steal Delete from the project tree / texture editor.
+        if (target?.closest('.lh-project-tree, .lh-tree-embedded, .lh-tex-editor')) return;
+      }
       const root = rootRef.current;
       const active = document.activeElement;
-      const inside =
+      const insideRoot =
         (!!target && !!root?.contains(target)) || (!!active && !!root?.contains(active));
+      // Delete / group also fire while the model sidebar has focus; undo / redo
+      // keep the original canvas-only scope so a texture sidebar cannot undo the
+      // model document.
+      const insideSidebar =
+        !!target?.closest('.lh-workspace-sidebar') ||
+        !!active?.closest('.lh-workspace-sidebar');
+      const inside = insideRoot || ((remove || group) && insideSidebar);
       if (!inside && active !== document.body) return;
+
+      if (remove) {
+        const session = useModelSession.getState();
+        const count = session.model?.elements?.length ?? 0;
+        const indexes = groupMembersFromSelection(
+          useModelWorkspaceStore.getState().selectedElements,
+          session.selectedElement,
+          count,
+        );
+        if (indexes.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const removed = session.deleteElements(indexes);
+        if (removed > 1) {
+          useUiStore
+            .getState()
+            .notify('success', `已删除 ${removed} 个元素`, '可 Ctrl+Z 撤销');
+        }
+        return;
+      }
+
+      if (group) {
+        const session = useModelSession.getState();
+        const count = session.model?.elements?.length ?? 0;
+        const members = groupMembersFromSelection(
+          useModelWorkspaceStore.getState().selectedElements,
+          session.selectedElement,
+          count,
+        );
+        event.preventDefault();
+        event.stopPropagation();
+        if (!session.path || members.length === 0) {
+          useUiStore
+            .getState()
+            .notify('warning', '没有可打组的元素', '先在元素列表选择元素（可 Ctrl / Shift 多选）');
+          return;
+        }
+        const groups = readModelGroups(session.path, count);
+        const created = createGroup(groups, nextGroupName(groups), members);
+        void writeModelGroups(session.path, created.groups, count);
+        // Selecting the first member collapses the multi-selection; select the
+        // new group afterwards so its row stays highlighted (same as the row UI).
+        session.selectElement(members[0]);
+        useElementGroupSelectionStore.getState().select(created.group.id);
+        useUiStore
+          .getState()
+          .notify('success', `已创建组「${created.group.name}」`, `${members.length} 个元素`);
+        return;
+      }
+
       event.preventDefault();
       event.stopPropagation();
       if (redo) useModelSession.getState().redo();

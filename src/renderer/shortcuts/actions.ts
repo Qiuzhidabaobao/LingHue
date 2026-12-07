@@ -397,6 +397,22 @@ export const SHORTCUT_ACTIONS = [
     defaultBinding: 'Ctrl+V',
     description: '把复制的模型元素或元素组粘贴到当前模型',
   },
+  {
+    id: 'model.deleteElement',
+    label: '删除选中元素',
+    group: '模型',
+    scope: 'model',
+    defaultBinding: 'Delete',
+    description: '删除选中的元素（可多选，可 Ctrl+Z 撤销）',
+  },
+  {
+    id: 'model.groupElements',
+    label: '把选中元素打组',
+    group: '模型',
+    scope: 'model',
+    defaultBinding: 'Ctrl+G',
+    description: '把选中的元素建立为一个组',
+  },
 
   // -------------------------------------------------------------------------
   // 贴图 (clipboard / layer actions)

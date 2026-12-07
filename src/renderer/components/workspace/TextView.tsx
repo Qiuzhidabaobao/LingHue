@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
@@ -27,6 +27,8 @@ export function TextView(): React.ReactElement {
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  // 切换编辑器会卸载本组件：离开前把未保存草稿写盘一次，避免静默丢失。
+  const saveRef = useRef<() => Promise<void>>(async () => undefined);
 
   const path = activePath;
 
@@ -99,6 +101,14 @@ export function TextView(): React.ReactElement {
       setSaving(false);
     }
   };
+
+  saveRef.current = handleSave;
+  useEffect(() => {
+    return () => {
+      // handleSave 内部检查 path / phase / dirty，未修改时不会写盘。
+      void saveRef.current();
+    };
+  }, []);
 
   if (!path) {
     return (

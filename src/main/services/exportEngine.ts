@@ -1981,6 +1981,29 @@ export async function validateExport(
     return { issues, dropped: [], skipped: [], autoIncluded: [], canExport: false, counts: { included: 0, total: 0 } };
   }
 
+  // 基岩工作模式：项目根就是基岩包，校验与直接打包保持一致（不做 Java→基岩转换）。
+  if (store.workMode === 'bedrock') {
+    const javaTargets = targets.filter((target) => target.edition !== 'bedrock');
+    const issues: ValidationIssue[] = javaTargets.length
+      ? [
+          {
+            severity: 'error',
+            code: 'export.work-mode-java',
+            message: '基岩工作模式不能导出 Java 包，请先切换回 Java 工作模式',
+          },
+        ]
+      : [];
+    const count = store.listFiles().length;
+    return {
+      issues,
+      dropped: [],
+      skipped: [],
+      autoIncluded: [],
+      canExport: issues.length === 0,
+      counts: { included: count, total: count },
+    };
+  }
+
   const plans: ExportPlan[] = [];
   for (const target of targets) {
     plans.push(await buildPlan(store, target, mode, versions, { includeData: false, exportContext }));
@@ -2099,6 +2122,125 @@ async function tryWriteChangeReport(
   }
 }
 
+/** 把导出计划里的警告/错误文本压平成用户可读的提示（info 级忽略）。 */
+function planWarnings(plan: ExportPlan): string[] {
+  const warnings: string[] = [];
+  for (const issue of plan.issues) {
+    if (issue.severity === 'info') continue;
+    warnings.push(issue.path ? `${issue.message}（${issue.path}）` : issue.message);
+  }
+  return warnings;
+}
+
+/**
+ * 把一次导出「落盘」到文件夹，而不是打包成 ZIP。
+ *
+ * 工作模式镜像用它生成另一个版本的完整项目：
+ *  - `plan.generated`（pack.mcmeta / manifest.json / 图集 …）直接按路径写出；
+ *  - `plan.selected`（已转换内容的贴图 / 语言 / 模型）按 `outputPath` 写出。
+ *
+ * 路径必须通过 `assertSafeRelativePath`，且解析后位于 `outputDir` 内。
+ * 返回 `plan.dropped` / `plan.skipped` / warning·error issue 的文本。
+ */
+export async function materializeExportToFolder(
+  store: ProjectStore,
+  target: ExportTarget,
+  versions: VersionData,
+  outputDir: string,
+  exportContext?: ExportContext,
+): Promise<{ warnings: string[] }> {
+  const root = path.resolve(outputDir);
+  await ensureDir(root);
+  const plan = await buildPlan(store, target, 'full', versions, {
+    includeData: true,
+    exportContext,
+  });
+
+  const written = new Set<string>();
+  const writeEntry = async (relativePath: string, data: Uint8Array): Promise<void> => {
+    const safe = assertSafeRelativePath(relativePath);
+    // 同一路径生成文件与源文件冲突时，生成文件（manifest / 图集）优先。
+    const key = safe.toLowerCase();
+    if (written.has(key)) return;
+    written.add(key);
+    const absolute = resolveWithin(root, safe);
+    await ensureDir(path.dirname(absolute));
+    await writeFileAtomic(absolute, data);
+  };
+
+  for (const generated of plan.generated) {
+    await writeEntry(generated.path, generated.data);
+  }
+  for (const entry of plan.selected) {
+    const data = entry.data ?? (await store.readFile(entry.file.path));
+    await writeEntry(entry.outputPath, data);
+  }
+
+  const warnings = planWarnings(plan);
+  for (const dropped of plan.dropped) {
+    warnings.push(`已丢弃（目标版本不支持）：${dropped}`);
+  }
+  for (const skipped of plan.skipped) {
+    warnings.push(`已跳过（目标版本不支持）：${skipped}`);
+  }
+  return { warnings };
+}
+
+/**
+ * 直接打包当前项目根（基岩工作模式下项目根已经是基岩包）。
+ *
+ * 不再做 Java→基岩转换：`store.listFiles()` 已排除 `.linghue`，所有文件按原
+ * 路径进入 ZIP（`manifest.json` / `textures` / `texts` …），并以原子写落盘。
+ */
+export async function runDirectPackExport(
+  store: ProjectStore,
+  outputPath: string,
+  includeChangeReport?: boolean,
+  baseline?: ChangeReportBaseline,
+): Promise<ExportResult> {
+  if (!outputPath) throw new Error('未指定导出路径');
+  const entries: Array<{ path: string; data: Uint8Array; sourcePath: string }> = [];
+  for (const file of store.listFiles()) {
+    assertSafeRelativePath(file.path);
+    entries.push({
+      path: file.path,
+      data: await store.readFile(file.path),
+      sourcePath: file.path,
+    });
+  }
+  const archive = packZip(entries.map((entry) => ({ path: entry.path, data: entry.data })));
+  await writeFileAtomic(outputPath, archive);
+
+  let changeReportPath: string | null = null;
+  let changeReportError: string | undefined;
+  if (includeChangeReport) {
+    const report = await tryWriteChangeReport(store, path.dirname(outputPath), baseline);
+    changeReportPath = report.changeReportPath;
+    changeReportError = report.changeReportError;
+  }
+
+  const configuredVersion =
+    store.config.settings.exportTargets.find((entry) => entry.edition === store.workMode)?.version ?? '';
+  return {
+    target: { edition: store.workMode, version: configuredVersion },
+    outputPath,
+    fileCount: entries.length,
+    bytes: archive.byteLength,
+    // 项目根本身就是目标格式：没有转换、没有丢弃。
+    issues: [],
+    dropped: [],
+    skipped: [],
+    autoIncluded: [],
+    files: entries.map((entry) => ({
+      path: entry.path,
+      sourcePath: entry.sourcePath,
+      size: entry.data.byteLength,
+    })),
+    changeReportPath,
+    changeReportError,
+  };
+}
+
 /**
  * Builds and writes one export archive for exactly one target (§4.8). Java uses
  * a `.zip`, Bedrock a `.mcpack` (both are ZIP containers). The output path is
@@ -2112,6 +2254,22 @@ export async function runExport(
   exportContext?: ExportContext,
 ): Promise<ExportResult> {
   if (!request.outputPath) throw new Error('未指定导出路径');
+  if (store.workMode === 'bedrock') {
+    // 基岩工作模式下项目根就是基岩包：直接打包，不再做 Java→基岩转换。
+    if (request.target.edition !== 'bedrock') {
+      throw new Error('基岩工作模式不能导出 Java 包，请先切换回 Java 工作模式');
+    }
+    const fileCount = store.listFiles().length;
+    onProgress?.({ done: 0, total: fileCount, message: `正在打包基岩资源包（${fileCount} 个文件）…` });
+    const result = await runDirectPackExport(
+      store,
+      request.outputPath,
+      request.includeChangeReport,
+      request.changeReportBaseline,
+    );
+    onProgress?.({ done: result.fileCount, total: result.fileCount, message: '导出完成' });
+    return result;
+  }
   const mode = request.mode ?? store.config.settings.exportMode ?? 'full';
   const plan = await buildPlan(store, request.target, mode, versions, {
     includeData: true,

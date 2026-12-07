@@ -12,6 +12,7 @@ import type {
   ProjectSessionInfo,
   ProjectUiState,
   DrawQueue,
+  Edition,
   ReferenceCopyResult,
   ReferenceSourceKind,
   SnapshotMeta,
@@ -21,6 +22,7 @@ import type {
 import type { PackMeta } from '@shared/packmeta';
 import { api, errorMessage } from '../api';
 import { currentBaseEditor, notify, useUiStore } from './uiStore';
+import { projectWorkMode } from '../utils/workMode';
 
 const PREFERRED_FIRST = /textures\/block\//;
 
@@ -47,9 +49,23 @@ function defaultUiState(): ProjectUiState {
   };
 }
 
-function inferEditor(path: string | null, source: 'project' | 'reference'): ProjectEditorView {
+function inferEditor(
+  path: string | null,
+  source: 'project' | 'reference',
+  workMode: Edition = 'java',
+): ProjectEditorView {
   if (source === 'reference') return 'reference';
   if (!path) return 'texture';
+  if (workMode === 'bedrock') {
+    // Native Bedrock roots have no Java assets/models tree: PNGs are texture
+    // files, `texts/**/*.lang` are language files and every JSON (manifest,
+    // blocks, textures/*.json, models/**/*.json) opens in the JSON editor.
+    // Bedrock models must never enter the Java 3D model editor.
+    if (/\.png$/i.test(path)) return 'texture';
+    if (/\.lang$/i.test(path)) return 'text';
+    if (/\.json$/i.test(path)) return 'json';
+    return 'text';
+  }
   if (/\/blockstates\/[^/]+\.json$/i.test(path) || /(^|\/)pack\.mcmeta$/i.test(path)) return 'json';
   if (/\/models\/[^/]+\.json$/i.test(path)) return 'model';
   if (/\.png$/i.test(path) || /\.mcmeta$/i.test(path)) return 'texture';
@@ -85,20 +101,28 @@ function editorForSelection(
   selection: { activePath: string | null; activeSource: 'project' | 'reference' },
 ): ProjectEditorView {
   if (selection.activeSource === 'reference') return 'reference';
+  const workMode = projectWorkMode(info);
   const stored = info.config.uiState?.activeEditor;
   if (stored && stored !== 'reference') {
     // Migrated projects have no saved editor and default to texture; derive a
     // sensible editor when the restored file is clearly a model/blockstate.
+    // Bedrock never opens non-PNG files in the texture editor.
     if (
       stored === 'texture' &&
       selection.activePath &&
-      /\/models\/|\/blockstates\//i.test(selection.activePath)
+      (workMode === 'bedrock'
+        ? !/\.png$/i.test(selection.activePath)
+        : /\/models\/|\/blockstates\//i.test(selection.activePath))
     ) {
-      return inferEditor(selection.activePath, selection.activeSource);
+      return inferEditor(selection.activePath, selection.activeSource, workMode);
+    }
+    // The stored Java model editor does not exist for Bedrock projects.
+    if (stored === 'model' && workMode === 'bedrock') {
+      return inferEditor(selection.activePath, selection.activeSource, workMode);
     }
     return stored;
   }
-  return inferEditor(selection.activePath, selection.activeSource);
+  return inferEditor(selection.activePath, selection.activeSource, workMode);
 }
 
 let uiSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,6 +149,12 @@ interface ProjectState {
   bootstrap(): Promise<void>;
   createProject(dirPath: string, name: string, options?: CreateProjectOptions): Promise<boolean>;
   openProject(dirPath: string): Promise<boolean>;
+  /**
+   * Converts/opens the project mirror in `mode` (Java ↔ Bedrock). The main
+   * process already closes the old project and opens the target session, so
+   * this only refreshes the renderer state and selection.
+   */
+  switchWorkMode(mode: Edition): Promise<boolean>;
   importPack(request: PackImportRequest): Promise<boolean>;
   installHot(mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult | null>;
   closeProject(): Promise<void>;
@@ -203,7 +233,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         referenceAutoMessage: null,
       });
       useUiStore.getState().setFileView('project');
-      useUiStore.getState().openEditor(inferEditor(pickInitialFile(info.files), 'project'));
+      useUiStore
+        .getState()
+        .openEditor(inferEditor(pickInitialFile(info.files), 'project', projectWorkMode(info)));
       notify('success', '项目已创建', info.filePath);
       return true;
     } catch (err) {
@@ -242,6 +274,67 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return false;
     } finally {
       set({ loading: false, scanning: false });
+    }
+  },
+
+  async switchWorkMode(mode) {
+    const state = get();
+    const info = state.info;
+    if (!info || projectWorkMode(info) === mode) return false;
+    const activePath = state.activePath;
+    set({ scanning: true, scanMessage: '正在转换项目…', error: null });
+    try {
+      // Persist the old project's pending UI state before the main process
+      // closes it; the debounced flush would otherwise land on the new mirror.
+      await get().flushUiState();
+      const result = await api.project.switchWorkMode(mode, activePath ?? undefined);
+      if (!result?.info) throw new Error('切换工作模式失败：主进程没有返回目标项目信息');
+      const next = result.info;
+      let referenceFiles: FileEntry[] = [];
+      if (next.reference) {
+        try {
+          referenceFiles = await api.reference.listFiles();
+        } catch {
+          referenceFiles = [];
+        }
+      }
+      const savedPath = next.config.uiState?.activePath;
+      const nextActivePath =
+        savedPath && next.files.some((file) => file.path === savedPath)
+          ? savedPath
+          : pickInitialFile(next.files);
+      set({
+        info: next,
+        referenceFiles,
+        activePath: nextActivePath,
+        activeSource: 'project',
+        snapshots: [],
+        referenceAuto: 'idle',
+        referenceAutoMessage: null,
+        scanning: false,
+        scanMessage: '',
+        error: null,
+      });
+      useUiStore.getState().setFileView('project');
+      useUiStore
+        .getState()
+        .openEditor(inferEditor(nextActivePath, 'project', projectWorkMode(next)));
+      await get().refreshSnapshots();
+      const warnings = result.warnings ?? [];
+      const warningSummary =
+        warnings.length > 3
+          ? `${warnings.slice(0, 3).join('；')} 等 ${warnings.length} 条提示`
+          : warnings.join('；');
+      notify(
+        'success',
+        mode === 'bedrock' ? '已切换到基岩工作模式' : '已切换到 Java 工作模式',
+        warningSummary || next.filePath,
+      );
+      return true;
+    } catch (err) {
+      set({ scanning: false, scanMessage: '', error: errorMessage(err) });
+      notify('error', '切换工作模式失败', errorMessage(err));
+      return false;
     }
   },
 

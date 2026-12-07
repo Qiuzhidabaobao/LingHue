@@ -24,6 +24,8 @@ const {
   renameGroup,
   addElementsToGroup,
   removeElementsFromGroup,
+  remapElementIndexesAfterDelete,
+  groupMembersFromSelection,
   deleteGroup,
   setGroupCollapsed,
   getSelectedGroup,
@@ -317,5 +319,71 @@ describe('组选择辅助', () => {
     useElementGroupSelectionStore.getState().select('gone');
     expect(getSelectedGroup([group('g1', '顶面', [0])])).toBeNull();
     useElementGroupSelectionStore.getState().clear();
+  });
+});
+
+describe('remapElementIndexesAfterDelete — 删除元素后的组成员重映射', () => {
+  it('删除开头索引：成员前移且组保留', () => {
+    const groups = [group('a', 'A', [0, 1, 2]), group('b', 'B', [3])];
+    expect(remapElementIndexesAfterDelete(groups, [0])).toEqual([
+      group('a', 'A', [0, 1]),
+      group('b', 'B', [2]),
+    ]);
+  });
+
+  it('删除中间索引：只前移其后的成员', () => {
+    const groups = [group('a', 'A', [0, 1, 2, 3])];
+    expect(remapElementIndexesAfterDelete(groups, [1])).toEqual([
+      group('a', 'A', [0, 1, 2]),
+    ]);
+  });
+
+  it('一次删除多个索引：按删除数量整体前移', () => {
+    const groups = [group('a', 'A', [0, 1, 2, 3, 4]), group('b', 'B', [5])];
+    expect(remapElementIndexesAfterDelete(groups, [1, 3])).toEqual([
+      group('a', 'A', [0, 1, 2]),
+      group('b', 'B', [3]),
+    ]);
+  });
+
+  it('被删除的成员移除后组本身保留（允许空组）', () => {
+    const groups = [group('a', 'A', [0]), group('b', 'B', [1, 2])];
+    expect(remapElementIndexesAfterDelete(groups, [0])).toEqual([
+      group('a', 'A', []),
+      group('b', 'B', [0, 1]),
+    ]);
+  });
+
+  it('没有组 / 没有删除索引时保持原样，且不修改输入', () => {
+    const groups = [group('a', 'A', [0, 1])];
+    expect(remapElementIndexesAfterDelete([], [0])).toEqual([]);
+    expect(remapElementIndexesAfterDelete(null, [0])).toEqual([]);
+    expect(remapElementIndexesAfterDelete(groups, [])).toEqual(groups);
+    expect(remapElementIndexesAfterDelete(groups, [-1, 1.5])).toEqual(groups);
+    expect(groups[0].elements).toEqual([0, 1]);
+  });
+
+  it('重复 / 非法删除索引被忽略，折叠状态保留', () => {
+    const groups = [group('a', 'A', [0, 1, 2], true)];
+    expect(remapElementIndexesAfterDelete(groups, [1, 1, -1, 9.5])).toEqual([
+      group('a', 'A', [0, 1], true),
+    ]);
+  });
+});
+
+describe('groupMembersFromSelection — 多选优先、回退主选中', () => {
+  it('多选有效索引去重排序', () => {
+    expect(groupMembersFromSelection([3, 1, 3, -1], 0, 5)).toEqual([1, 3]);
+  });
+
+  it('多选为空时使用主选中元素', () => {
+    expect(groupMembersFromSelection([], 2, 5)).toEqual([2]);
+    expect(groupMembersFromSelection(null, 2, 5)).toEqual([2]);
+  });
+
+  it('越界索引被过滤，全部无效时回退主选中', () => {
+    expect(groupMembersFromSelection([9], 1, 3)).toEqual([1]);
+    expect(groupMembersFromSelection([9], 9, 3)).toEqual([]);
+    expect(groupMembersFromSelection([], -1, 3)).toEqual([]);
   });
 });

@@ -7,10 +7,15 @@
 //   - element *names* reuse the existing `ModelElement.name` field, so renaming
 //     an element marks the model dirty and is persisted by the normal save.
 //
-// Member indices point into `JavaModel.elements`. The model editor has no
-// delete / move element operations, so appending elements never changes old
-// indices; stale indices (`>= element indices`) are filtered whenever groups are
-// read, and an empty group is kept (it can receive elements again later).
+// Member indices point into `JavaModel.elements`. Elements can be deleted or
+// reordered by the editor, so stale indices are filtered whenever groups are
+// read and deleting elements rewrites every member index:
+//   - a deleted index is removed from all groups (the empty group itself stays);
+//   - an index greater than a deleted one moves forward by the number of deleted
+//     indices before it.
+// `useModelSession.deleteElements` persists that remap through the hook at the
+// bottom of this module. Reordering elements (上移 / 下移) is not tracked here yet;
+// groups keep their stored member indices in that case.
 //
 // The pure helpers are free of React / DOM so `tests/elementGroups.test.ts` can
 // exercise them in the node vitest environment. Only `readModelGroups` /
@@ -24,7 +29,7 @@ import type { ModelElementGroup, ProjectSettings } from '@shared/types';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
-import { useModelSession } from './session';
+import { registerDeletedElementsGroupHook, useModelSession } from './session';
 
 /** Base name used for unnamed groups (`组 1`, `组 2`, …). */
 const GROUP_NAME_BASE = '组';
@@ -337,6 +342,58 @@ export function removeElementsFromGroup(
   );
 }
 
+/**
+ * Rewrites every group's member indices after the elements at `removed` were
+ * deleted from the model:
+ *
+ * - a removed index disappears from all groups (the group itself is kept);
+ * - an index greater than a removed one moves forward by the number of removed
+ *   indices before it (`[1, 3]` with removed `[0]` → `[0, 2]`);
+ * - invalid / duplicate `removed` values are ignored and the input groups are
+ *   never mutated.
+ */
+export function remapElementIndexesAfterDelete(
+  groups: readonly ModelElementGroup[] | null | undefined,
+  removed: readonly number[] | null | undefined,
+): ModelElementGroup[] {
+  const current = cloneGroups(groups);
+  const deleting = [...new Set((removed ?? []).filter(isElementIndex))].sort((a, b) => a - b);
+  if (deleting.length === 0) return current;
+  const deletingSet = new Set(deleting);
+  return current.map((group) => {
+    const elements: number[] = [];
+    for (const index of group.elements) {
+      if (!isElementIndex(index) || deletingSet.has(index)) continue;
+      let shift = 0;
+      for (const value of deleting) {
+        if (value >= index) break;
+        shift += 1;
+      }
+      const next = index - shift;
+      // The mapping is injective for surviving indices; the guard only protects
+      // against malformed stored groups.
+      if (!elements.includes(next)) elements.push(next);
+    }
+    return { ...group, elements };
+  });
+}
+
+/**
+ * Element indices a group action (新建组 / 加入组 / 删除选中) should use: the
+ * visible multi-selection when it holds any valid element, otherwise the primary
+ * `selectedElement`. The result is de-duplicated and sorted by element index.
+ */
+export function groupMembersFromSelection(
+  selectedElements: readonly number[] | null | undefined,
+  selectedElement: number,
+  elementCount: number,
+): number[] {
+  const count = Number.isFinite(elementCount) ? Math.max(0, Math.trunc(elementCount)) : 0;
+  const multi = cleanMembers(selectedElements).filter((index) => index < count);
+  if (multi.length > 0) return multi.sort((a, b) => a - b);
+  return isElementIndex(selectedElement) && selectedElement < count ? [selectedElement] : [];
+}
+
 /** Deletes group *metadata* only; the member elements stay in the model. */
 export function deleteGroup(
   groups: readonly ModelElementGroup[] | null | undefined,
@@ -468,3 +525,32 @@ async function persistModelGroups(
     return false;
   }
 }
+
+// `session.ts` cannot import this module directly (this module imports it for the
+// group-selection subscription), so the session exposes a registration hook for
+// the delete remap. It runs synchronously after the element deletion, while the
+// stored group indices still describe the old element list.
+//
+// Rapid consecutive deletes (holding Delete) must not each read the stale
+// project settings, so an in-memory override carries the already-remapped list
+// between writes. `writeModelGroups` serializes the actual project.json writes.
+const pendingDeletedGroups = new Map<string, ModelElementGroup[]>();
+
+registerDeletedElementsGroupHook((path, removed, elementCount) => {
+  const key = groupKey(path);
+  if (!key) return;
+  // Include the project file: the same relative model path can exist in two
+  // projects and a queued write must not leak into the next one.
+  const projectFile = useProjectStore.getState().info?.filePath ?? '';
+  const cacheKey = `${projectFile}\u0000${key}`;
+  const stored = pendingDeletedGroups.get(cacheKey) ?? readModelGroups(path, elementCount);
+  if (stored.length === 0) return;
+  const deleted = new Set(removed).size;
+  const next = remapElementIndexesAfterDelete(stored, removed);
+  const nextCount = Math.max(0, elementCount - deleted);
+  pendingDeletedGroups.set(cacheKey, next);
+  void writeModelGroups(path, next, nextCount).finally(() => {
+    // Only drop the override when no newer delete replaced it meanwhile.
+    if (pendingDeletedGroups.get(cacheKey) === next) pendingDeletedGroups.delete(cacheKey);
+  });
+});

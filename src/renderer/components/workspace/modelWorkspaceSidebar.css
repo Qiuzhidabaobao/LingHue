@@ -21,7 +21,9 @@
   --mws-sep: var(--lh-input-border, #3d494f);
   --mws-text: var(--lh-text, #e5e9e8);
   --mws-dim: var(--lh-text-dim, #bdc0c3);
-  --mws-faint: var(--lh-text-weak, #7b8186);
+  /* 运行时 --lh-text-weak 在深色主题下是 #7b8186：在 #07131d 上只有约 4.7:1，
+     在 #18242d 面板上约 4.0:1。10–11px 说明文字统一提升到 #a8b0b5（约 6.4–8.5:1）。 */
+  --mws-faint: #a8b0b5;
   --mws-muted: var(--lh-text-weak, #8f9a99);
   --mws-sage: var(--lh-sage, #7b8f8c);
 
@@ -32,6 +34,12 @@
   overflow: hidden;
   background: var(--mws-bg);
   color: var(--mws-text);
+}
+
+/* 浅色自定义背景继续使用主题计算出的深色弱文字色，避免固定浅灰看不清。 */
+:root[data-theme='light'] .lh-mws {
+  --mws-faint: var(--lh-text-weak, #6b7280);
+  --mws-muted: var(--lh-text-weak, #6b7280);
 }
 
 .lh-mws *,
@@ -224,7 +232,7 @@
 }
 
 .lh-mws-el-row.is-hidden .lh-mws-el-name {
-  color: #6b7473;
+  color: #8a9398;
 }
 
 .lh-mws-el-name {
@@ -454,7 +462,7 @@
 }
 
 .lh-mws-face-chip.is-missing {
-  color: #6b7473;
+  color: #8a9398;
 }
 
 .lh-mws-face-mark {
@@ -719,7 +727,7 @@
 }
 
 .lh-mws-face-preview.is-missing .lh-mws-face-preview-code {
-  color: #7a8688;
+  color: #5a666a;
 }
 
 .lh-mws-preview-bar {
@@ -1039,7 +1047,7 @@
 }
 
 .lh-mws-slot-input::placeholder {
-  color: #59666a;
+  color: #8a9398;
 }
 
 .lh-mws-slot-inherit {
@@ -1137,7 +1145,7 @@
 }
 
 .lh-mws-input::placeholder {
-  color: #59666a;
+  color: #8a9398;
 }
 
 .lh-mws-field .lh-mws-input {
@@ -1146,7 +1154,7 @@
 
 .lh-mws-input:disabled,
 .lh-mws-select:disabled {
-  color: #5e6a6d;
+  color: #7f8a8e;
   background: #081218;
   cursor: default;
 }
@@ -1195,6 +1203,14 @@
 
 .lh-mws-select:focus {
   border-color: var(--mws-sage);
+}
+
+/* 下拉弹层显式指定前景/背景，避免 option 继承半透明背景后文字过暗。 */
+.lh-mws-select option,
+.lh-mws-cell-select option,
+.lh-mws-slot-particle-select option {
+  background: var(--mws-bg-2);
+  color: var(--mws-text);
 }
 
 .lh-mws-info {
@@ -1280,7 +1296,7 @@
 }
 
 .lh-mws-facetable-row.is-deleted .lh-mws-facetable-face {
-  color: #6b7473;
+  color: #8a9398;
 }
 
 .lh-mws-facetable-face {
@@ -1326,7 +1342,7 @@
 }
 
 .lh-mws-cell-input:disabled {
-  color: #5e6a6d;
+  color: #7f8a8e;
   background: #081218;
 }
 
@@ -1345,7 +1361,7 @@
 }
 
 .lh-mws-cell-select:disabled {
-  color: #5e6a6d;
+  color: #7f8a8e;
   background: #081218;
   cursor: default;
 }
@@ -1657,7 +1673,7 @@
 .lh-mws-face-table-head {
   margin-bottom: 6px;
   color: var(--mws-faint);
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: center;
 }
 

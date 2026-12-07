@@ -7,6 +7,7 @@ import {
 import { api, errorMessage, readTextFile } from '../../../api';
 import { useProjectStore } from '../../../store/projectStore';
 import { useUiStore } from '../../../store/uiStore';
+import { projectWorkMode } from '../../../utils/workMode';
 import { loadProjectTexture, loadReferenceTexture } from '../../../utils/texture';
 import { encodePng } from '../../../utils/image';
 import {
@@ -156,14 +157,27 @@ export async function saveTexture(): Promise<boolean> {
   const store = useTextureEditorStore.getState();
   const doc = store.doc;
   if (!doc) return false;
+  const workMode = projectWorkMode(useProjectStore.getState().info);
   try {
     const sheet = renderSheet(doc);
     const bytes = await encodePng(sheet);
     await api.project.writeFile(doc.path, bytes);
     if (doc.animation) {
-      const meta = buildMcmeta(doc.animation, doc.frameHeight, doc.width);
-      const text = serializeMcmeta(meta);
-      await api.project.writeFile(`${doc.path}.mcmeta`, new TextEncoder().encode(text));
+      if (workMode === 'bedrock') {
+        // Bedrock animations live in flipbook definitions, not `.mcmeta`; the
+        // PNG itself is still written above.
+        useUiStore
+          .getState()
+          .notify(
+            'info',
+            '基岩模式不写入 .mcmeta',
+            '基岩版动画由 flipbook 定义；贴图 PNG 已正常保存。',
+          );
+      } else {
+        const meta = buildMcmeta(doc.animation, doc.frameHeight, doc.width);
+        const text = serializeMcmeta(meta);
+        await api.project.writeFile(`${doc.path}.mcmeta`, new TextEncoder().encode(text));
+      }
     }
     drafts.delete(doc.path);
     useTextureEditorStore.getState().markSaved();

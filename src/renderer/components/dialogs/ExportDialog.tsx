@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { openEditorForPath } from '../../utils/openFile';
+import { projectWorkMode } from '../../utils/workMode';
 import './exportDialog.css';
 
 type ExportVariant = 'single' | 'multi';
@@ -148,21 +149,25 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const notify = useUiStore((s) => s.notify);
 
   const settings = info?.config.settings;
+  const isBedrock = projectWorkMode(info) === 'bedrock';
   const defaultJava = settings?.exportTargets.find((t) => t.edition === 'java')?.version ?? '1.21.4';
   const defaultBedrock = settings?.exportTargets.find((t) => t.edition === 'bedrock')?.version ?? '1.21.0';
 
   const [variant, setVariant] = useState<ExportVariant>('single');
-  const [targets, setTargets] = useState<ExportTarget[]>([
-    { edition: 'java', version: defaultJava },
-    { edition: 'bedrock', version: defaultBedrock },
-  ]);
+  const [targets, setTargets] = useState<ExportTarget[]>(() =>
+    isBedrock
+      ? [{ edition: 'bedrock', version: defaultBedrock }]
+      : [
+          { edition: 'java', version: defaultJava },
+          { edition: 'bedrock', version: defaultBedrock },
+        ],
+  );
   const [multiKeys, setMultiKeys] = useState<Set<string>>(
     () =>
       new Set(
-        [
-          { edition: 'java', version: defaultJava },
-          { edition: 'bedrock', version: defaultBedrock },
-        ].map((target) => targetKey(target as ExportTarget)),
+        isBedrock
+          ? [`bedrock:${defaultBedrock}`]
+          : [`java:${defaultJava}`, `bedrock:${defaultBedrock}`],
       ),
   );
   const [outputDir, setOutputDir] = useState(() => appInfo?.documentsPath ?? '');
@@ -202,13 +207,34 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
 
   const multiTargets = useMemo<ExportTarget[]>(() => {
     const all = [
-      ...javaVersions.map((version) => ({ edition: 'java' as const, version: version.id })),
+      ...(isBedrock
+        ? []
+        : javaVersions.map((version) => ({ edition: 'java' as const, version: version.id }))),
       ...bedrockVersions.map((version) => ({ edition: 'bedrock' as const, version: version.id })),
     ];
     return all.filter((target) => multiKeys.has(targetKey(target)));
-  }, [javaVersions, bedrockVersions, multiKeys]);
+  }, [javaVersions, bedrockVersions, multiKeys, isBedrock]);
 
-  const activeTargets = variant === 'single' ? targets : multiTargets;
+  const activeTargets = useMemo<ExportTarget[]>(() => {
+    const chosen = variant === 'single' ? targets : multiTargets;
+    // Bedrock work mode never allows a Java target, even if stale state from a
+    // previous project survived a mode switch while this dialog stayed open.
+    return isBedrock ? chosen.filter((target) => target.edition === 'bedrock') : chosen;
+  }, [variant, targets, multiTargets, isBedrock]);
+
+  // A project mode switch while the dialog is open must drop Java targets.
+  useEffect(() => {
+    if (!isBedrock) return;
+    setTargets((prev) => {
+      const next = prev.filter((target) => target.edition === 'bedrock');
+      if (next.length === prev.length) return prev;
+      return next.length > 0 ? next : [{ edition: 'bedrock', version: defaultBedrock }];
+    });
+    setMultiKeys((prev) => {
+      const next = new Set([...prev].filter((key) => key.startsWith('bedrock:')));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [isBedrock, defaultBedrock]);
 
   const setTarget = (edition: 'java' | 'bedrock', version: string | null): void => {
     setValidation(null);
@@ -452,7 +478,7 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
 
   const projectName = info?.config.name?.trim() || '项目名';
   const packVersion = info?.config.packVersion ?? 'v1.0';
-  const multiJavaTarget = multiTargets.find((target) => target.edition === 'java');
+  const multiJavaTarget = isBedrock ? undefined : multiTargets.find((target) => target.edition === 'java');
   const multiBedrockTarget = multiTargets.find((target) => target.edition === 'bedrock');
   const selectedExamples = [
     multiJavaTarget ? `${projectName}-${packVersion}-java-${multiJavaTarget.version}.zip` : null,
@@ -465,10 +491,12 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const filenameExamples =
     selectedExamples.length > 0
       ? selectedExamples
-      : [
-          `${projectName}-${packVersion}-java-${javaVersion}.zip`,
-          `${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`,
-        ];
+      : isBedrock
+        ? [`${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`]
+        : [
+            `${projectName}-${packVersion}-java-${javaVersion}.zip`,
+            `${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`,
+          ];
 
   const javaSelected = multiTargets.filter((target) => target.edition === 'java').length;
   const bedrockSelected = multiTargets.filter((target) => target.edition === 'bedrock').length;
@@ -489,7 +517,7 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
 
   return (
     <Modal
-      title="导出材质包"
+      title={isBedrock ? '导出材质包 · 基岩工作模式' : '导出材质包'}
       width={860}
       onClose={onClose}
       footer={
@@ -512,6 +540,12 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       }
     >
       <div ref={topRef} className="lh-export-dialog">
+        {isBedrock && (
+          <div className="lh-export-mode-banner" role="note">
+            <strong>基岩工作模式</strong>：直接打包当前项目，不再做 Java → 基岩转换；输出扩展名为{' '}
+            <code>.mcpack</code>。
+          </div>
+        )}
         <div className="lh-export-top">
           <div className="lh-export-field">
             <span className="lh-export-label">导出方式</span>
@@ -578,38 +612,40 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
 
         {variant === 'single' ? (
           <>
-            <div className="lh-export-editions">
-              <section
-                className={`lh-export-edition${includeJava ? '' : ' is-off'}`}
-                aria-label="Java 版导出设置"
-              >
-                <div className="lh-export-edition-head">
-                  <span className="lh-export-edition-title">Java 版</span>
-                  <span className="lh-export-edition-ext">.zip</span>
-                </div>
-                <label className="lh-export-check">
-                  <input
-                    type="checkbox"
-                    checked={includeJava}
-                    onChange={(e) => setTarget('java', e.target.checked ? javaVersion : null)}
-                  />
-                  <span>导出 Java 版</span>
-                </label>
-                <select
-                  className="lh-select lh-export-select"
-                  aria-label="Java 版导出目标"
-                  value={javaVersion}
-                  disabled={!includeJava}
-                  onChange={(e) => setTarget('java', e.target.value)}
+            <div className={`lh-export-editions${isBedrock ? ' is-single' : ''}`}>
+              {!isBedrock && (
+                <section
+                  className={`lh-export-edition${includeJava ? '' : ' is-off'}`}
+                  aria-label="Java 版导出设置"
                 >
-                  {javaVersions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.id} · pack_format {v.packFormat}
-                    </option>
-                  ))}
-                </select>
-                <p className="lh-export-edition-hint">按所选版本写入 pack_format，导出为 .zip 文件。</p>
-              </section>
+                  <div className="lh-export-edition-head">
+                    <span className="lh-export-edition-title">Java 版</span>
+                    <span className="lh-export-edition-ext">.zip</span>
+                  </div>
+                  <label className="lh-export-check">
+                    <input
+                      type="checkbox"
+                      checked={includeJava}
+                      onChange={(e) => setTarget('java', e.target.checked ? javaVersion : null)}
+                    />
+                    <span>导出 Java 版</span>
+                  </label>
+                  <select
+                    className="lh-select lh-export-select"
+                    aria-label="Java 版导出目标"
+                    value={javaVersion}
+                    disabled={!includeJava}
+                    onChange={(e) => setTarget('java', e.target.value)}
+                  >
+                    {javaVersions.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.id} · pack_format {v.packFormat}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="lh-export-edition-hint">按所选版本写入 pack_format，导出为 .zip 文件。</p>
+                </section>
+              )}
 
               <section
                 className={`lh-export-edition${includeBedrock ? '' : ' is-off'}`}
@@ -623,9 +659,10 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
                   <input
                     type="checkbox"
                     checked={includeBedrock}
+                    disabled={isBedrock}
                     onChange={(e) => setTarget('bedrock', e.target.checked ? bedrockVersion : null)}
                   />
-                  <span>导出基岩版</span>
+                  <span>{isBedrock ? '导出基岩版（工作模式已锁定）' : '导出基岩版'}</span>
                 </label>
                 <select
                   className="lh-select lh-export-select"
@@ -640,33 +677,68 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
                     </option>
                   ))}
                 </select>
-                <p className="lh-export-edition-hint">自动生成 manifest.json 与地形贴图索引，导出为 .mcpack 文件。</p>
+                <p className="lh-export-edition-hint">
+                  {isBedrock
+                    ? '基岩工作模式直接打包当前项目，不再转换，导出为 .mcpack 文件。'
+                    : '自动生成 manifest.json 与地形贴图索引，导出为 .mcpack 文件。'}
+                </p>
               </section>
             </div>
 
             <div className="lh-export-note">
-              单版本模式每个选中版本会弹出一次保存位置；需要一次性导出多个版本请切换到
-              <strong> 多版本批量</strong>。
+              {isBedrock ? (
+                <>
+                  当前为基岩工作模式：导出直接打包项目根目录，不再生成 Java 版目标；输出文件扩展名为{' '}
+                  <code>.mcpack</code>。
+                </>
+              ) : (
+                <>
+                  单版本模式每个选中版本会弹出一次保存位置；需要一次性导出多个版本请切换到
+                  <strong> 多版本批量</strong>。
+                </>
+              )}
             </div>
           </>
         ) : (
           <>
             <div className="lh-export-note">
-              <p>
-                一次导出 <strong>{multiTargets.length}</strong> 个版本：每个版本生成独立文件（Java .zip / 基岩
-                .mcpack），统一写入下方文件夹，已有同名文件时自动追加序号，不会覆盖。
-              </p>
-              <p>
-                文件名示例：
-                {filenameExamples.map((name, index) => (
-                  <span key={name}>
-                    {index > 0 ? ' / ' : ' '}
-                    <code>{name}</code>
-                  </span>
-                ))}
-                。
-              </p>
-              <p>需要「一个包兼容多版本」时，请先在 设置 → 版本兼容 中配置 overlays，再导出对应版本。</p>
+              {isBedrock ? (
+                <>
+                  <p>
+                    基岩工作模式直接打包当前项目，不再转换；一次导出{' '}
+                    <strong>{multiTargets.length}</strong> 个版本，每个版本生成独立 <code>.mcpack</code>{' '}
+                    文件，统一写入下方文件夹，已有同名文件时自动追加序号，不会覆盖。
+                  </p>
+                  <p>
+                    文件名示例：
+                    {filenameExamples.map((name, index) => (
+                      <span key={name}>
+                        {index > 0 ? ' / ' : ' '}
+                        <code>{name}</code>
+                      </span>
+                    ))}
+                    。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    一次导出 <strong>{multiTargets.length}</strong> 个版本：每个版本生成独立文件（Java .zip / 基岩
+                    .mcpack），统一写入下方文件夹，已有同名文件时自动追加序号，不会覆盖。
+                  </p>
+                  <p>
+                    文件名示例：
+                    {filenameExamples.map((name, index) => (
+                      <span key={name}>
+                        {index > 0 ? ' / ' : ' '}
+                        <code>{name}</code>
+                      </span>
+                    ))}
+                    。
+                  </p>
+                  <p>需要「一个包兼容多版本」时，请先在 设置 → 版本兼容 中配置 overlays，再导出对应版本。</p>
+                </>
+              )}
             </div>
 
             <div className="lh-export-output">
@@ -683,54 +755,60 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
               </button>
             </div>
 
-            <div className="lh-export-toolbar">
-              <span className="lh-export-section-title">Java 版本</span>
-              <span className="lh-export-hint">已选 {javaSelected}</span>
-              <span className="lh-export-toolbar-spacer" />
-              <button type="button" className="lh-btn ghost sm" onClick={selectJavaInRange}>
-                按兼容范围选择
-              </button>
-              <button type="button" className="lh-btn ghost sm" onClick={selectAllJava}>
-                全选
-              </button>
-              <button type="button" className="lh-btn ghost sm" onClick={clearJava}>
-                清空
-              </button>
-            </div>
+            {!isBedrock && (
+              <>
+                <div className="lh-export-toolbar">
+                  <span className="lh-export-section-title">Java 版本</span>
+                  <span className="lh-export-hint">已选 {javaSelected}</span>
+                  <span className="lh-export-toolbar-spacer" />
+                  <button type="button" className="lh-btn ghost sm" onClick={selectJavaInRange}>
+                    按兼容范围选择
+                  </button>
+                  <button type="button" className="lh-btn ghost sm" onClick={selectAllJava}>
+                    全选
+                  </button>
+                  <button type="button" className="lh-btn ghost sm" onClick={clearJava}>
+                    清空
+                  </button>
+                </div>
 
-            <div className="lh-export-search">
-              <input
-                className="lh-mono"
-                placeholder="搜索 Java 版本…"
-                aria-label="搜索 Java 版本"
-                value={versionQuery}
-                onChange={(e) => setVersionQuery(e.target.value)}
-              />
-              <span className="lh-export-hint">{visibleJava.length} 个版本</span>
-            </div>
+                <div className="lh-export-search">
+                  <input
+                    className="lh-mono"
+                    placeholder="搜索 Java 版本…"
+                    aria-label="搜索 Java 版本"
+                    value={versionQuery}
+                    onChange={(e) => setVersionQuery(e.target.value)}
+                  />
+                  <span className="lh-export-hint">{visibleJava.length} 个版本</span>
+                </div>
 
-            <div className="lh-export-version-grid" role="group" aria-label="Java 版本选择">
-              {visibleJava.map((version) => {
-                const key = `java:${version.id}`;
-                return (
-                  <label
-                    key={key}
-                    className="lh-version-option lh-export-version-option"
-                    title={`pack_format ${version.packFormat}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={multiKeys.has(key)}
-                      onChange={() => toggleMulti({ edition: 'java', version: version.id })}
-                    />
-                    <span>
-                      {version.id} · {version.packFormat}
-                    </span>
-                  </label>
-                );
-              })}
-              {visibleJava.length === 0 && <span className="lh-export-version-empty">没有匹配的 Java 版本</span>}
-            </div>
+                <div className="lh-export-version-grid" role="group" aria-label="Java 版本选择">
+                  {visibleJava.map((version) => {
+                    const key = `java:${version.id}`;
+                    return (
+                      <label
+                        key={key}
+                        className="lh-version-option lh-export-version-option"
+                        title={`pack_format ${version.packFormat}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={multiKeys.has(key)}
+                          onChange={() => toggleMulti({ edition: 'java', version: version.id })}
+                        />
+                        <span>
+                          {version.id} · {version.packFormat}
+                        </span>
+                      </label>
+                    );
+                  })}
+                  {visibleJava.length === 0 && (
+                    <span className="lh-export-version-empty">没有匹配的 Java 版本</span>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="lh-export-toolbar">
               <span className="lh-export-section-title">基岩版本</span>

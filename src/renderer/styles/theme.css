@@ -14,6 +14,15 @@
   color: var(--lh-text, #e5e9e8);
 }
 
+/* 深色默认主题下，运行时写入的 --lh-text-weak (#7b8186) / --text-faint (#747d8f)
+   在 #07131d 上约 4.5–4.8:1，在 #18242d 面板上只有约 3.8–4.0:1，10–12px
+   说明文字低于 WCAG AA。这里只在深色作用域内提升弱文字 token；浅色自定义
+   背景继续使用 theme.ts 计算的深色值。 */
+:root:not([data-theme='light']) .lh-app {
+  --lh-text-weak: #a8b0b5;
+  --text-faint: #8a93a2;
+}
+
 .lh-workspace-header,
 .lh-workspace-tabs,
 .lh-workspace-footer,

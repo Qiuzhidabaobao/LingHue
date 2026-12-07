@@ -90,6 +90,7 @@ export function FaceMultiSelect(): React.ReactElement {
             key={faceName}
             type="button"
             aria-pressed={on}
+            data-face-name={faceName}
             className={`lh-mws-face-chip${on ? ' is-active' : ''}${enabled ? '' : ' is-missing'}`}
             title={`${FACE_LABELS[faceName]}面（${enabled ? '已启用' : '未启用'}）· Ctrl / Shift 点击多选`}
             onClick={(event) => {

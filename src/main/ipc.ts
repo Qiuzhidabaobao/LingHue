@@ -10,6 +10,7 @@ import type {
   BrushExportRequest,
   BrushImportResult,
   CreateProjectOptions,
+  Edition,
   ExportMode,
   ExportRequest,
   ExportTarget,
@@ -23,6 +24,7 @@ import type {
   ReferenceSourceKind,
   SaveFileOptions,
   UpdatePreferences,
+  WorkModeSwitchResult,
 } from '@shared/types';
 import type { PackFormatRange, PackMeta } from '@shared/packmeta';
 import { withSupportedFormats } from '@shared/packmeta';
@@ -31,6 +33,7 @@ import * as snapshots from './services/snapshotService';
 import * as reference from './services/referenceService';
 import * as exportEngine from './services/exportEngine';
 import type { ExportContext } from './services/exportEngine';
+import { switchProjectWorkMode } from './services/workMode';
 import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
@@ -323,6 +326,9 @@ async function closeCurrent(): Promise<void> {
 async function recordSession(target: ProjectStore): Promise<void> {
   try {
     const info = await target.sessionInfo();
+    // 工作模式镜像只是原项目的派生视图：不要把 `.linghue/work-modes/...`
+    // 作为独立项目塞进启动页最近列表，避免出现难以理解的重复条目。
+    if (info.config.modePairPath) return;
     const prefs = getHomeService().state().preferences;
     const exportTargets = info.config.settings.exportTargets;
     const javaVersion =
@@ -378,6 +384,8 @@ function normalizeSupportedFormats(
  * the jar is cached in `<userData>/minecraft` so later projects reuse it.
  */
 function scheduleMinecraftReference(target: ProjectStore): void {
+  // 基岩工作模式的项目不是 Java 材质包，原版 jar 参考对它没有意义：跳过。
+  if (target.workMode === 'bedrock') return;
   // Screenshot smoke runs must stay deterministic and offline.
   if (process.env.LINGHUE_SMOKE === '1') return;
   const token = ++autoReferenceToken;
@@ -639,37 +647,53 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (dirPath: string, name: string, options: CreateProjectOptions = {}) => {
       await closeCurrent();
       const prefs = getHomeService().state().preferences;
+      const workMode: Edition = options.workMode === 'bedrock' ? 'bedrock' : 'java';
       const javaVersion = options.javaVersion?.trim() || prefs.defaultJavaVersion;
       const bedrockVersion = options.bedrockVersion?.trim() || prefs.defaultBedrockVersion;
       const packFormat = getVersionService().findJava(javaVersion)?.packFormat ?? 46;
-      store = await ProjectStore.create(dirPath, name, packFormat);
 
-      // New projects start with the launch-page target versions so the first
-      // export matches what the user picked on the welcome screen, and keep the
-      // description the user typed in the dialog.
+      // 新建项目时把描述传给 create，基岩项目直接写进 manifest.json。
       const description = options.description?.trim() ?? '';
       const packDescription = description || `${name} — made with LingHue`;
-      await store.updateConfig({
+      store = await ProjectStore.create(dirPath, name, packFormat, {
+        workMode,
         description,
-        java: { description: packDescription },
-        settings: {
-          ...store.config.settings,
-          exportTargets: [
-            { edition: 'java', version: javaVersion },
-            { edition: 'bedrock', version: bedrockVersion },
-          ],
-        },
+        bedrockVersion,
       });
 
-      // An explicit compatibility range is written to pack.mcmeta together with
-      // the effective description; without a range nothing is added.
-      const supportedFormats = normalizeSupportedFormats(options.supportedFormats);
-      if (supportedFormats || description) {
-        const meta = withSupportedFormats(store.packMeta, supportedFormats);
-        await store.updatePackMeta({
-          ...meta,
-          pack: { ...meta.pack, description: packDescription },
+      const exportTargets = [
+        { edition: 'java' as const, version: javaVersion },
+        { edition: 'bedrock' as const, version: bedrockVersion },
+      ];
+
+      if (workMode === 'bedrock') {
+        // 基岩项目没有 pack.mcmeta：只把描述 / 工作模式 / 导出目标写进 config。
+        await store.updateConfig({
+          description,
+          workMode: 'bedrock',
+          settings: { ...store.config.settings, exportTargets },
         });
+      } else {
+        // New projects start with the launch-page target versions so the first
+        // export matches what the user picked on the welcome screen, and keep the
+        // description the user typed in the dialog.
+        await store.updateConfig({
+          description,
+          workMode: 'java',
+          java: { description: packDescription },
+          settings: { ...store.config.settings, exportTargets },
+        });
+
+        // An explicit compatibility range is written to pack.mcmeta together with
+        // the effective description; without a range nothing is added.
+        const supportedFormats = normalizeSupportedFormats(options.supportedFormats);
+        if (supportedFormats || description) {
+          const meta = withSupportedFormats(store.packMeta, supportedFormats);
+          await store.updatePackMeta({
+            ...meta,
+            pack: { ...meta.pack, description: packDescription },
+          });
+        }
       }
 
       store.markClean();
@@ -689,6 +713,40 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       await recordSession(store);
       scheduleMinecraftReference(store);
       return store.sessionInfo();
+    }),
+  );
+
+  ipcMain.handle(
+    IPC.projectSwitchWorkMode,
+    wrap(async (mode: Edition, activePath?: string): Promise<WorkModeSwitchResult> => {
+      const current = requireStore();
+      const target: Edition = mode === 'bedrock' ? 'bedrock' : 'java';
+      if (current.workMode === target) {
+        // 同模式：不重新打开项目，避免丢掉当前编辑状态。
+        return {
+          path: current.filePath,
+          mode: current.workMode,
+          info: await current.sessionInfo(),
+          warnings: [],
+        };
+      }
+      const result = await switchProjectWorkMode(current, target, activePath, getVersionService().data);
+      await closeCurrent();
+      store = result.store;
+      attachStoreEvents(store);
+      await recordSession(store);
+      scheduleMinecraftReference(store);
+      getLogService().info(
+        'project',
+        `工作模式已切换：${target} → ${store.filePath}`,
+        result.warnings.length > 0 ? result.warnings.join('\n') : undefined,
+      );
+      return {
+        path: store.filePath,
+        mode: store.workMode,
+        info: await store.sessionInfo(),
+        warnings: result.warnings,
+      };
     }),
   );
 
@@ -809,9 +867,10 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const previousJava = current.config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
       const config = await current.updateConfig(patch);
       const nextJava = config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
-      if (nextJava && nextJava !== previousJava) {
+      if (nextJava && nextJava !== previousJava && current.workMode === 'java') {
         // Keep the on-disk pack.mcmeta valid so F3+T picks the pack up after a
-        // target-version switch (hot testing relies on this).
+        // target-version switch (hot testing relies on this). 基岩项目没有
+        // pack.mcmeta，跳过同步。
         const entry = getVersionService().findJava(nextJava);
         if (entry) {
           await current.syncPackFormat(entry.packFormat);

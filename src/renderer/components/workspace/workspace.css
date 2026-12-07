@@ -187,6 +187,31 @@
   letter-spacing: 0.2px;
 }
 
+/* Mode badge next to the project path (Java / 基岩). */
+.lh-workspace-mode-badge {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid rgba(123, 143, 140, 0.38);
+  border-radius: 999px;
+  color: #9fb2ae;
+  font-size: 11px;
+  line-height: 1.55;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.lh-workspace-mode-badge.is-java {
+  border-color: rgba(111, 156, 184, 0.4);
+  color: #8fb7d4;
+}
+
+.lh-workspace-mode-badge.is-bedrock {
+  border-color: rgba(201, 168, 106, 0.4);
+  color: #d8c49a;
+}
+
 /* ---------- header right: versions / export / gear ---------- */
 
 .lh-workspace-header-right {
@@ -205,6 +230,99 @@
   padding: 0 14px;
   border: 1px solid var(--lh-ws-input-border);
   border-radius: 22px;
+}
+
+/* Work-mode switch (Java / 基岩) + the active mode's version select. */
+.lh-workspace-mode-capsule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--lh-ws-input-border);
+  border-radius: 22px;
+}
+
+.lh-workspace-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  flex: none;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.lh-workspace-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  min-width: 52px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lh-ws-text-weak);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lh-workspace-mode-btn:hover:not(:disabled):not(.is-active) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.lh-workspace-mode-btn.is-active {
+  background: var(--lh-ws-sage);
+  color: #ffffff;
+}
+
+.lh-workspace-mode-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lh-workspace-mode-btn.is-loading {
+  opacity: 0.85;
+}
+
+.lh-workspace-mode-spinner {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: lh-workspace-mode-spin 0.8s linear infinite;
+}
+
+@keyframes lh-workspace-mode-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lh-workspace-mode-divider {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: var(--lh-ws-sep);
+}
+
+.lh-workspace-mode-version {
+  width: 132px;
+  height: 26px;
+  font-size: 13px;
+}
+
+.lh-workspace-mode-version:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .lh-workspace-vlabel {
@@ -867,7 +985,7 @@
 
 .lh-json-kind {
   flex: none;
-  color: #5f6a70;
+  color: #8a9398;
   font-size: 10.5px;
   letter-spacing: 0.2px;
 }
@@ -923,7 +1041,7 @@
 }
 
 .lh-json-null {
-  color: #5f6a70;
+  color: #8a9398;
   font-family: Consolas, 'Cascadia Mono', monospace;
   font-size: 12px;
 }
@@ -1038,7 +1156,7 @@
 
 .lh-json-empty {
   padding: 6px 2px;
-  color: #5f6a70;
+  color: #8a9398;
   font-size: 11.5px;
 }
 
@@ -1153,6 +1271,10 @@
     width: 136px;
   }
 
+  .lh-workspace-mode-version {
+    width: 116px;
+  }
+
   .lh-workspace-tabs-path {
     max-width: 180px;
   }
@@ -1173,6 +1295,15 @@
 
   .lh-workspace-select-bedrock {
     width: 72px;
+  }
+
+  .lh-workspace-mode-version {
+    width: 96px;
+  }
+
+  .lh-workspace-mode-btn {
+    min-width: 46px;
+    padding: 0 9px;
   }
 
   .lh-workspace-tabs-path {

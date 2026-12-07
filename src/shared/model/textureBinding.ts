@@ -42,6 +42,18 @@ export interface TextureBindingResult {
   elements: ModelElement[] | null;
 }
 
+export interface TextureBindingOptions {
+  /**
+   * Drop texture slots that no face references after the replacement (default
+   * true). `particle` always survives; alias chains reachable from a used slot
+   * or from `particle` survive too.
+   *
+   * Only runs when at least one face actually changed, so binding a texture with
+   * no selected face still adds it to the library instead of pruning it again.
+   */
+  prune?: boolean;
+}
+
 function canonicalAssetPath(filePath: string): string | null {
   const normalized = filePath.replace(/\\/g, '/').trim();
   if (normalized.startsWith('assets/')) return normalized;
@@ -105,6 +117,54 @@ export function nextFreeTextureSlot(textures: Record<string, string>): string {
   return `texture${index}`;
 }
 
+/** Slot named by a `#slot` alias, or null when the value is a direct texture path. */
+function slotAlias(value: string | null | undefined): string | null {
+  const ref = (value ?? '').trim();
+  if (!ref.startsWith('#')) return null;
+  const slot = ref.slice(1).trim();
+  return slot || null;
+}
+
+/**
+ * Drops texture slots that nothing references any more and returns the new map.
+ *
+ * A slot is kept when:
+ *  - it is `particle` (always kept, even when it only holds a direct path);
+ *  - a face of any element points at `#<slot>`;
+ *  - another kept slot (including `particle`) aliases it via `#<slot>`; alias
+ *    chains are followed to a fixed point.
+ *
+ * Pure: the input model is never mutated, the returned map is a new object. Use
+ * it after replacing a face texture so old slots do not pile up in
+ * `model.textures`.
+ */
+export function pruneUnusedTextureSlots(model: JavaModel): Record<string, string> {
+  const textures = { ...(model.textures ?? {}) };
+  const keep = new Set<string>();
+  const pending: string[] = [];
+  const keepSlot = (slot: string | null): void => {
+    if (!slot || keep.has(slot)) return;
+    keep.add(slot);
+    pending.push(slot);
+  };
+
+  if (hasSlot(textures, PARTICLE_SLOT)) keepSlot(PARTICLE_SLOT);
+  for (const element of model.elements ?? []) {
+    for (const face of Object.values(element.faces)) keepSlot(slotAlias(face?.texture));
+  }
+  // A kept slot may itself be an alias; follow the chain (particle included).
+  while (pending.length > 0) {
+    const slot = pending.pop()!;
+    keepSlot(slotAlias(textures[slot]));
+  }
+
+  const result: Record<string, string> = {};
+  for (const [slot, value] of Object.entries(textures)) {
+    if (slot === PARTICLE_SLOT || keep.has(slot)) result[slot] = value;
+  }
+  return result;
+}
+
 /**
  * Binds `ref` to the model: reuses or allocates a texture slot and points the
  * selected faces of `selection.elementIndex` at it.
@@ -122,6 +182,7 @@ export function bindTextureToModel(
   model: JavaModel,
   ref: string,
   selection: TextureBindingSelection,
+  options: TextureBindingOptions = {},
 ): TextureBindingResult {
   const textureRef = ref.trim();
   const currentTextures = { ...(model.textures ?? {}) };
@@ -172,5 +233,11 @@ export function bindTextureToModel(
 
   const elements = [...(model.elements ?? [])];
   elements[elementIndex] = { ...element, faces };
-  return { slot, createdSlot, boundFaces, textures, elements };
+  // Replace means the previous slot may now be orphaned: drop it so repeated
+  // drags do not grow the texture map. Only prune after a real face change.
+  const finalTextures =
+    options.prune === false
+      ? textures
+      : pruneUnusedTextureSlots({ ...model, textures, elements });
+  return { slot, createdSlot, boundFaces, textures: finalTextures, elements };
 }

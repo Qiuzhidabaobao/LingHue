@@ -9,6 +9,10 @@ directories:
 files:
   - dist/**/*
   - package.json
+# 新建基岩项目时用应用图标生成 pack_icon.png；安装包内也要带上它。
+extraResources:
+  - from: build/icon.png
+    to: icon.png
 # 只保留中文/英文语言包，减少安装包体积（R6）。
 electronLanguages:
   - zh-CN

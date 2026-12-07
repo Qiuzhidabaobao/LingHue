@@ -1,7 +1,17 @@
 import type { LingHueApi } from '../preload/api';
+import type { Edition, WorkModeSwitchResult } from '@shared/types';
 
 /** Typed access to the preload bridge. */
 export const api: LingHueApi = window.api;
+
+/**
+ * Switches the open project between Java and Bedrock authoring modes.
+ * Thin typed wrapper over `api.project.switchWorkMode`; the preload forwards it
+ * to `IPC.projectSwitchWorkMode` and the main process opens the mirror project.
+ */
+export function switchWorkMode(mode: Edition, activePath?: string): Promise<WorkModeSwitchResult> {
+  return api.project.switchWorkMode(mode, activePath);
+}
 
 /** Electron IPC may deliver Buffers as Uint8Array; normalize defensively. */
 export function toBytes(value: ArrayBuffer | Uint8Array | number[]): Uint8Array {

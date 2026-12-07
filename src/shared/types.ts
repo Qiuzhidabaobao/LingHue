@@ -188,6 +188,14 @@ export interface ProjectConfig {
   formatVersion: number;
   name: string;
   description: string;
+  /**
+   * Project authoring mode. Absent / 'java' = the root is a Java resource pack
+   * (`pack.mcmeta` + `assets/`). 'bedrock' = the root is a Bedrock resource pack
+   * (`manifest.json` + `textures/` + `texts/`), edited natively.
+   */
+  workMode?: Edition;
+  /** Original project folder this folder was converted from (mode-switch mirror). */
+  modePairPath?: string;
   /** Resource-pack semantic version, e.g. `v1.0`; incremented by snapshots. */
   packVersion: string;
   createdAt: ISODate;
@@ -609,8 +617,12 @@ export interface ProjectOverlayInfo {
 }
 
 export interface ProjectSessionInfo {
-  /** Project root folder — also the Java resource pack root (pack.mcmeta lives here). */
+  /** Project root folder — Java root (`pack.mcmeta`) or Bedrock root (`manifest.json`). */
   filePath: string;
+  /** Current authoring mode (Java / Bedrock). */
+  workMode: Edition;
+  /** Root the file tree/editors read from (same as filePath; kept explicit for mode UIs). */
+  workRoot: string;
   /** `pack_format` currently written in the project's pack.mcmeta. */
   packFormat: number;
   structure: 'pack-folder';
@@ -631,10 +643,23 @@ export interface ProjectSessionInfo {
 
 export type PackSourceKind = 'folder' | 'zip' | 'jar';
 
+/** Result of switching a project between Java and Bedrock authoring modes. */
+export interface WorkModeSwitchResult {
+  /** Project folder the renderer should open after the switch. */
+  path: string;
+  mode: Edition;
+  /** Session of the project that is now open (main process already switched). */
+  info: ProjectSessionInfo;
+  /** Non-fatal conversion notes (dropped Java models, unsupported files, …). */
+  warnings: string[];
+}
+
 /** Extra creation settings gathered by the new-project dialog. */
 export interface CreateProjectOptions {
-  /** Optional pack description (also written into `pack.mcmeta`). */
+  /** Optional pack description (also written into `pack.mcmeta` / Bedrock manifest). */
   description?: string;
+  /** Authoring mode; absent = latest Java (backwards compatible default). */
+  workMode?: Edition;
   /** Initial export targets; default to the launch-page preferences. */
   javaVersion?: string;
   bedrockVersion?: string;

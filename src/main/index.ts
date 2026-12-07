@@ -35,8 +35,12 @@ function findOpenTarget(): string | null {
       const stat = fs.statSync(arg);
       if (stat.isFile() && /\.mcproj$/i.test(arg)) return path.resolve(arg);
       if (stat.isDirectory()) {
+        // Java 包（pack.mcmeta / assets）或基岩包（manifest.json + textures|texts）。
         const isPack =
-          fs.existsSync(path.join(arg, 'pack.mcmeta')) || fs.existsSync(path.join(arg, 'assets'));
+          fs.existsSync(path.join(arg, 'pack.mcmeta')) ||
+          fs.existsSync(path.join(arg, 'assets')) ||
+          (fs.existsSync(path.join(arg, 'manifest.json')) &&
+            (fs.existsSync(path.join(arg, 'textures')) || fs.existsSync(path.join(arg, 'texts'))));
         if (isPack || fs.existsSync(path.join(arg, '.linghue'))) return path.resolve(arg);
       }
     } catch {

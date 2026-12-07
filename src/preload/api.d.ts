@@ -8,6 +8,7 @@ import type {
   CreateProjectOptions,
   DataDirChangeResult,
   DiffResult,
+  Edition,
   ExportMode,
   ExportRequest,
   ExportResult,
@@ -37,6 +38,7 @@ import type {
   UpdateState,
   VersionData,
   VersionUpdateResult,
+  WorkModeSwitchResult,
 } from '@shared/types';
 import type { PackMeta } from '@shared/packmeta';
 
@@ -79,6 +81,12 @@ export interface LingHueApi {
     save(): Promise<ProjectSessionInfo>;
     saveAs(dirPath: string): Promise<ProjectSessionInfo>;
     info(): Promise<ProjectSessionInfo | null>;
+    /**
+     * Switches the open project between Java and Bedrock authoring modes.
+     * The main process closes the current project and opens the mirror before
+     * returning, so the renderer must not call `open()` afterwards.
+     */
+    switchWorkMode(mode: Edition, activePath?: string): Promise<WorkModeSwitchResult>;
     listFiles(): Promise<FileEntry[]>;
     readFile(path: string): Promise<Uint8Array>;
     writeFile(path: string, data: ArrayBuffer | Uint8Array): Promise<FileEntry>;

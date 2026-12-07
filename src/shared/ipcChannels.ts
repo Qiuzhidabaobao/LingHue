@@ -25,6 +25,7 @@ export const IPC = {
   projectSave: 'project:save',
   projectSaveAs: 'project:save-as',
   projectInfo: 'project:info',
+  projectSwitchWorkMode: 'project:switch-work-mode',
   projectListFiles: 'project:list-files',
   projectReadFile: 'project:read-file',
   projectWriteFile: 'project:write-file',

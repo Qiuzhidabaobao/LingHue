@@ -12,6 +12,7 @@ import { Modal } from '../ui/Modal';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
+import { projectWorkMode } from '../../utils/workMode';
 
 type Tab = 'general' | 'compat';
 
@@ -32,9 +33,16 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
   const updatePackMeta = useProjectStore((s) => s.updatePackMeta);
   const notify = useUiStore((s) => s.notify);
   const [tab, setTab] = useState<Tab>('general');
+  const isBedrock = projectWorkMode(info) === 'bedrock';
+
+  // Bedrock projects have no Java compat tab; never leave it selected.
+  useEffect(() => {
+    if (isBedrock) setTab('general');
+  }, [isBedrock]);
 
   if (!info) return null;
 
+  const tabs = isBedrock ? TABS.filter((item) => item.id === 'general') : TABS;
   const settings = info.config.settings;
   const update = async (patch: Partial<typeof settings>): Promise<void> => {
     await updateConfig({ settings: { ...settings, ...patch } });
@@ -72,7 +80,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
       }
     >
       <div className="lh-tabs" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
-        {TABS.map((item) => (
+        {tabs.map((item) => (
           <button
             key={item.id}
             className={`lh-tab ${tab === item.id ? 'active' : ''}`}
@@ -83,28 +91,52 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
         ))}
       </div>
 
+      {isBedrock && (
+        <div className="lh-hint lh-project-mode-hint">
+          <strong>基岩工作模式</strong>：不支持 Java <code>pack.mcmeta</code> / overlay 兼容设置；版本与兼容信息由{' '}
+          <code>manifest.json</code> 的 <code>min_engine_version</code> 决定。
+        </div>
+      )}
+
       {tab === 'general' && (
         <>
           <div className="lh-section-title" style={{ padding: 0 }}>
             项目位置
           </div>
           <div className="lh-hint" style={{ wordBreak: 'break-all' }}>
-            项目文件夹（材质包根目录）：{info.filePath}
+            项目文件夹（{isBedrock ? '基岩资源包根目录' : '材质包根目录'}）：{info.filePath}
             <br />
-            <code>pack.mcmeta</code>：pack_format {info.packFormat} · 材质包版本{' '}
-            <strong>{info.config.packVersion}</strong> · 游戏版本{' '}
-            {info.packMeta.pack.game_version ?? '—'}
-            {info.supportedFormats
-              ? ` · 支持范围 ${info.supportedFormats.min}–${info.supportedFormats.max}`
-              : ' · 未启用多版本范围'}
+            {isBedrock ? (
+              <>
+                <code>manifest.json</code>：版本 {info.config.bedrock.version.join('.')} · 最低引擎{' '}
+                {info.config.bedrock.minEngineVersion.join('.')} · 材质包版本{' '}
+                <strong>{info.config.packVersion}</strong>
+              </>
+            ) : (
+              <>
+                <code>pack.mcmeta</code>：pack_format {info.packFormat} · 材质包版本{' '}
+                <strong>{info.config.packVersion}</strong> · 游戏版本{' '}
+                {info.packMeta.pack.game_version ?? '—'}
+                {info.supportedFormats
+                  ? ` · 支持范围 ${info.supportedFormats.min}–${info.supportedFormats.max}`
+                  : ' · 未启用多版本范围'}
+              </>
+            )}
             <br />
             文件 {info.files.length} 个 · 文件夹 {info.directories.length} 个 · 快照 {info.snapshotCount} 个
           </div>
-          <div className="lh-hint">
-            材质包版本采用 <code>v主版本.次版本</code> 方案；没有版本号的项目从{' '}
-            <code>v1.0</code> 开始。每次创建或更新快照后次版本自动 +1，并同步写入{' '}
-            <code>pack.mcmeta</code> 的 <code>version</code> / <code>game_version</code> 字段。
-          </div>
+          {isBedrock ? (
+            <div className="lh-hint">
+              基岩版材质包版本写入 <code>manifest.json</code> 的 <code>header.version</code> /{' '}
+              <code>module.version</code>，不再使用 Java 的 <code>pack.mcmeta</code> / overlay 方案。
+            </div>
+          ) : (
+            <div className="lh-hint">
+              材质包版本采用 <code>v主版本.次版本</code> 方案；没有版本号的项目从{' '}
+              <code>v1.0</code> 开始。每次创建或更新快照后次版本自动 +1，并同步写入{' '}
+              <code>pack.mcmeta</code> 的 <code>version</code> / <code>game_version</code> 字段。
+            </div>
+          )}
           <div className="lh-row">
             <button className="lh-btn ghost sm" onClick={() => void api.shell.showItemInFolder(info.filePath)}>
               在资源管理器中显示
@@ -140,7 +172,9 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
         </>
       )}
 
-      {tab === 'compat' && <CompatSection info={info} formatLabel={formatLabel} onApply={applyCompat} />}
+      {tab === 'compat' && !isBedrock && (
+        <CompatSection info={info} formatLabel={formatLabel} onApply={applyCompat} />
+      )}
     </Modal>
   );
 }
