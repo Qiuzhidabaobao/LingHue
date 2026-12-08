@@ -1,15 +1,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { Edition, PackImportRequest, PackSourceKind } from '@shared/types';
+import type { PackImportRequest, PackSourceKind } from '@shared/types';
+import { assertPackFile, isIgnoredClientJarEntry, reportUnexpectedPackFiles, type PackSecurityWarning } from './packSecurity';
 import { ProjectStore } from './projectStore';
-import { assertSafeRelativePath, ensureDir, pathExists, resolveWithin, writeFileAtomic } from '../utils/fsx';
-import { unpackZip } from '../utils/zip';
+import { ensureDir, pathExists, resolveWithin, writeFileAtomic } from '../utils/fsx';
+import { readZipFile } from '../utils/readZipFile';
 
 const ASSET_CATEGORIES = /^assets\/[^/]+\/(textures|lang|models|blockstates)\//i;
-/** 基岩资源包的资源目录（zip 导入必须完整保留）。 */
-const BEDROCK_ASSET_CATEGORIES = /^(textures|texts|models|sounds)\//i;
-/** 基岩资源包根部的 manifest 与包图标。 */
-const BEDROCK_ROOT_FILES = /^(manifest\.json|pack_icon\.png)$/i;
 
 export interface PackImportProgress {
   done: number;
@@ -27,16 +24,14 @@ export interface PackImportProgress {
 export async function importPack(
   request: PackImportRequest,
   onProgress?: (progress: PackImportProgress) => void,
+  onWarning?: PackSecurityWarning,
 ): Promise<ProjectStore> {
   const sourcePath = path.resolve(request.sourcePath);
   if (!(await pathExists(sourcePath))) throw new Error(`路径不存在：${sourcePath}`);
 
   if (request.kind === 'folder') {
-    return ProjectStore.open(sourcePath);
+    return ProjectStore.open(sourcePath, { onPackWarning: onWarning });
   }
-
-  const stat = await fs.stat(sourcePath);
-  if (!stat.isFile()) throw new Error('请选择 zip 或 jar 文件');
 
   const destinationParent = request.destination
     ? path.resolve(request.destination)
@@ -47,76 +42,39 @@ export async function importPack(
   if (await pathExists(target)) {
     target = path.join(destinationParent, `${base}-${Date.now().toString(36)}`);
   }
-  await ensureDir(target);
 
-  let entries: Map<string, Uint8Array>;
+  const staging = await fs.mkdtemp(path.join(destinationParent, '.linghue-import-'));
+  const written = new Set<string>();
   try {
-    entries = unpackZip(await fs.readFile(sourcePath));
-  } catch (err) {
-    throw new Error(`无法解包（不是有效的 zip/jar）：${(err as Error).message}`);
-  }
-
-  // jar 仍然只当作 Java 资源来源；zip 由内容判断是 Java 还是基岩材质包。
-  const archiveEdition: Edition = request.kind === 'jar' ? 'java' : detectArchiveEdition(entries);
-  const wanted: Array<[string, Uint8Array]> = [];
-  for (const [entryPath, data] of entries) {
-    const normalized = entryPath.replace(/\\/g, '/');
-    if (!normalized || normalized.endsWith('/')) continue;
-    if (!isPackEntry(normalized, request.kind, archiveEdition)) continue;
-    wanted.push([normalized, data]);
-  }
-  if (wanted.length === 0) {
-    throw new Error(
-      '压缩包里没有找到材质包内容（Java：pack.mcmeta / assets/…；基岩：manifest.json + textures / texts / models / sounds）',
-    );
-  }
-
-  let done = 0;
-  for (const [entryPath, data] of wanted) {
-    assertSafeRelativePath(entryPath);
-    const absolute = resolveWithin(target, entryPath);
-    await ensureDir(path.dirname(absolute));
-    await writeFileAtomic(absolute, data);
-    done += 1;
-    if (onProgress && (done % 25 === 0 || done === wanted.length)) {
-      onProgress({ done, total: wanted.length, message: `正在解包 ${entryPath}` });
+    const skip = request.kind === 'jar' ? isIgnoredClientJarEntry : undefined;
+    for await (const entry of readZipFile(sourcePath, skip)) {
+      assertPackFile(entry.path, entry.data);
+      if (isPackEntry(entry.path, request.kind)) {
+        const absolute = resolveWithin(staging, entry.path);
+        await ensureDir(path.dirname(absolute));
+        await writeFileAtomic(absolute, entry.data);
+        written.add(entry.path);
+      }
+      if (entry.position % 25 === 0 || entry.position === entry.total) {
+        onProgress?.({ done: entry.position, total: entry.total, message: '正在解包 ' + entry.path });
+      }
     }
+    if (!written.size || !(await ProjectStore.looksLikePack(staging))) {
+      throw new Error('压缩包里没有找到可用的 Java 或基岩材质包内容');
+    }
+    reportUnexpectedPackFiles(written, onWarning);
+    if (await pathExists(target)) throw new Error('目标项目文件夹已存在');
+    await fs.rename(staging, target);
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
   }
 
   return ProjectStore.open(target);
 }
 
-/** 基岩包条目：根 manifest / 包图标 + textures / texts / models / sounds。 */
-function isBedrockPackEntry(entryPath: string): boolean {
-  if (BEDROCK_ROOT_FILES.test(entryPath)) return true;
-  return BEDROCK_ASSET_CATEGORIES.test(entryPath);
-}
-
-/**
- * 判断压缩包是 Java 还是基岩材质包：根 manifest.json 且没有 Java 标志时视为基岩。
- * 混合包按 Java 处理（保留全部 zip 内容，不会丢文件）。
- */
-function detectArchiveEdition(entries: Map<string, Uint8Array>): Edition {
-  let hasJava = entries.has('pack.mcmeta');
-  let hasBedrock = false;
-  for (const entryPath of entries.keys()) {
-    if (entryPath === 'manifest.json') hasBedrock = true;
-    if (!hasJava && /^assets\//i.test(entryPath)) hasJava = true;
-  }
-  return hasBedrock && !hasJava ? 'bedrock' : 'java';
-}
-
-function isPackEntry(entryPath: string, kind: PackSourceKind, edition: Edition): boolean {
+function isPackEntry(entryPath: string, kind: PackSourceKind): boolean {
   if (entryPath === 'pack.mcmeta' || entryPath === 'pack.png') return true;
   if (entryPath.startsWith('.') || entryPath.startsWith('__MACOSX/')) return false;
-  if (kind === 'jar') {
-    // Vanilla client jars also contain sounds, shaders, etc.; a texture-pack
-    // project only needs the resource categories LingHue can edit.
-    return /^pack\.(mcmeta|png)$/i.test(entryPath) || ASSET_CATEGORIES.test(entryPath);
-  }
-  // 基岩 zip：manifest.json / pack_icon.png / textures / texts / models / sounds
-  // 必须完整保留，否则导入后的包在游戏里会缺内容。
-  if (edition === 'bedrock' && isBedrockPackEntry(entryPath)) return true;
-  // Resource pack zips are kept intact so nothing the author added is lost.
-  return !/^META-INF\//i.test(entryPath) && !/^\.DS_Store$/i.test(entryPath);
+  if (kind === 'jar') return /^pack\.(mcmeta|png)$/i.test(entryPath) || ASSET_CATEGORIES.test(entryPath);
+  return !/^META-INF\//i.test(entryPath);
 }

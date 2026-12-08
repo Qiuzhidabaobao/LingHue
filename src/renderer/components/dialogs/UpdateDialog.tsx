@@ -142,7 +142,7 @@ export function UpdateDialog(): React.ReactElement | null {
               </div>
               <div className="lh-hint" style={{ marginTop: 4 }}>
                 SHA-256：{downloaded.sha256}
-                {downloaded.checksumVerified ? '（已与 SHA256SUMS 核对）' : '（发布页没有校验文件）'}
+                （发布签名和文件摘要已验证）
               </div>
               <div className="lh-hint" style={{ marginTop: 6 }}>
                 点击「安装并退出」会启动安装程序并关闭当前版本；安装完成后重新打开 LingHue 即可。

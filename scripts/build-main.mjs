@@ -15,6 +15,8 @@ export function mainBuildOptions(dev) {
     sourcemap: dev ? 'inline' : false,
     minify: !dev,
     external: ['electron'],
+    // Bundle the parser's ESM entry so esbuild can resolve its internal imports.
+    alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
     logLevel: 'info',
     define: { 'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production') },
   };

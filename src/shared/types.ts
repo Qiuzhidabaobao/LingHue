@@ -2,6 +2,7 @@
 // This file must stay free of Node.js and DOM imports so it can be used by all three contexts.
 
 import type { PackMeta } from './packmeta';
+import type { PbrMaterial } from './resourceTools';
 
 export const PROJECT_EXTENSION = '.mcproj';
 export const PROJECT_FORMAT_VERSION = 1;
@@ -158,12 +159,16 @@ export interface ProjectSettings {
 export type ProjectEditorView =
   | 'texture'
   | 'animation'
+  | 'height-map'
+  | 'normal-map'
+  | 'parallax-map'
   | 'model'
   | 'json'
   | 'text'
   | 'preview'
   | 'queue'
   | 'diff'
+  | 'resource-tools'
   | 'reference';
 
 export interface ProjectUiState {
@@ -209,6 +214,7 @@ export interface ProjectConfig {
   drawQueue?: DrawQueue;
   /** Last UI position / tree expansion restored on open. */
   uiState?: ProjectUiState;
+  materialGroups?: Record<string, PbrMaterial>;
 }
 
 export interface FileEntry {
@@ -745,6 +751,7 @@ export type MenuCommand =
 export type AppEvent =
   | { type: 'menu'; command: MenuCommand; filePath?: string }
   | { type: 'project:changed' }
+  | { type: 'pack:security-warning'; message: string }
   | { type: 'project:autosaved'; at: ISODate }
   | { type: 'project:save-failed'; message: string }
   | { type: 'export:progress'; target: ExportTarget; done: number; total: number; message: string }

@@ -67,6 +67,7 @@ jobs:
         with:
           name: LingHue ${{ github.ref_name }}
           generate_release_notes: true
+          draft: true
           files: |
             release/*.exe
             release/SHA256SUMS.txt

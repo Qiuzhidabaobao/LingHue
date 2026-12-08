@@ -1,5 +1,6 @@
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { hasInterruptedRestore } from './snapshotSwap';
 import type { HomePreferences, HomeState, RecentProjectEntry, RecentView } from '@shared/types';
 import { writeFileAtomic } from '../utils/fsx';
 
@@ -185,7 +186,7 @@ export class HomeService {
 
   private isAvailable(target: string): boolean {
     try {
-      return existsSync(target);
+      return existsSync(target) || hasInterruptedRestore(target);
     } catch {
       return false;
     }

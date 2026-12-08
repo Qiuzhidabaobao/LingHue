@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ProjectEditorView } from '@shared/types';
 import { applyAccent, applyTheme, readStoredAccent, readStoredBackground } from '../theme';
 import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../utils/uiPrefs';
 
@@ -9,17 +10,7 @@ import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../utils/uiPrefs';
 export type PanelId = 'texture' | 'diff' | 'model' | 'preview' | 'queue';
 
 /** Editors hosted by the workspace centre column. */
-export type WorkspaceEditor =
-  | 'texture'
-  | 'animation'
-  | 'model'
-  | 'json'
-  | 'text'
-  | 'preview'
-  | 'queue'
-  | 'diff'
-  | 'reference'
-  | 'brush';
+export type WorkspaceEditor = ProjectEditorView | 'brush';
 
 /** Which side of the project tree is shown on the left. */
 export const FILE_VIEWS = ['project', 'reference'] as const;
@@ -53,6 +44,7 @@ export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = [
   'preview',
   'queue',
   'diff',
+  'resource-tools',
   'reference',
   'brush',
 ];

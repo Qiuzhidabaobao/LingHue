@@ -5,6 +5,7 @@ import { useAssetClipboardStore } from '../../../store/clipboardStore';
 import { pasteTextureFromPath } from '../state/paste';
 import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
 import { matchesShortcut } from '../../../shortcuts';
+import { isMapEditor } from '../../materialMaps/maps';
 
 const TOOL_ACTIONS: Array<{ id: string; tool: EditorTool }> = [
   { id: 'tool.pencil', tool: 'pencil' },
@@ -31,12 +32,12 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 /** Shortcuts only fire while the texture editor (or the neutral page body) owns focus. */
-function isEditorContext(): boolean {
+function isEditorContext(materialDrawing: boolean): boolean {
   // The texture editor stays mounted (hidden) behind other workspaces so its
   // drafts survive; its shortcuts must not fire while the model / json / queue
   // editors are the visible one.
   const activeEditor = useUiStore.getState().activeEditor;
-  if (activeEditor !== 'texture' && activeEditor !== 'animation') return false;
+  if (activeEditor !== 'texture' && activeEditor !== 'animation' && !(materialDrawing && isMapEditor(activeEditor))) return false;
   const root = document.querySelector('.lh-tex-editor');
   if (!root) return false;
   const active = document.activeElement as HTMLElement | null;
@@ -49,12 +50,12 @@ function isEditorContext(): boolean {
  * the central registry, so Settings → 快捷键 changes take effect here without
  * touching this hook. Queue navigation is shared with the queue panel.
  */
-export function useTextureShortcuts(): void {
+export function useTextureShortcuts(materialDrawing = false): void {
   useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       if (isTyping(event.target)) return;
-      if (!isEditorContext()) return;
+      if (!isEditorContext(materialDrawing)) return;
 
       const state = useTextureEditorStore.getState();
 
@@ -160,5 +161,5 @@ export function useTextureShortcuts(): void {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [materialDrawing]);
 }

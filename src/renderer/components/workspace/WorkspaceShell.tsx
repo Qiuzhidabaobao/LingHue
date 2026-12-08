@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useLayoutStore } from '../../store/layoutStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useUpdateStore } from '../../store/updateStore';
@@ -19,6 +20,7 @@ export function WorkspaceShell(): React.ReactElement | null {
   const referenceAutoMessage = useProjectStore((s) => s.referenceAutoMessage);
   const treeWidth = useLayoutStore((s) => s.treeWidth);
   const sidebarWidth = useLayoutStore((s) => s.sidebarWidth);
+  const [materialProperties, setMaterialProperties] = useState<HTMLDivElement | null>(null);
 
   if (!info) return null;
 
@@ -38,8 +40,8 @@ export function WorkspaceShell(): React.ReactElement | null {
       >
         <WorkspaceTabs />
         <ProjectTree embedded />
-        <EditorHost />
-        <WorkspaceSidebar />
+        <EditorHost materialProperties={materialProperties} />
+        <WorkspaceSidebar setMaterialProperties={setMaterialProperties} />
         <ResizeSplitter side="left" label="调整文件树宽度" />
         <ResizeSplitter side="right" label="调整右侧栏宽度" />
       </div>

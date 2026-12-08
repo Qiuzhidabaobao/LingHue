@@ -25,8 +25,8 @@ function releaseFixture(overrides: Record<string, unknown> = {}): Record<string,
         size: 123456,
       },
       {
-        name: 'SHA256SUMS.txt',
-        browser_download_url: 'https://example.com/SHA256SUMS.txt',
+        name: 'LingHue-update.json',
+        browser_download_url: 'https://example.com/LingHue-update.json',
         size: 128,
       },
     ],
@@ -49,7 +49,7 @@ describe('updateService — version parsing', () => {
     expect(info.latestVersion).toBe('0.3.0');
     expect(info.currentVersion).toBe('0.2.0');
     expect(info.asset?.name).toBe('LingHue-0.3.0-win-x64.exe');
-    expect(info.checksumAsset?.name).toBe('SHA256SUMS.txt');
+    expect(info.checksumAsset?.name).toBe('LingHue-update.json');
     expect(info.notes).toContain('多版本导出');
   });
 
@@ -65,8 +65,28 @@ describe('updateService — preferences + download', () => {
   let baseUrl!: string;
   const installerBytes = Buffer.from('fake-nsis-installer-payload');
   const sha256 = crypto.createHash('sha256').update(installerBytes).digest('hex');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const releaseBase = 'https://github.com/Qiuzhidabaobao/LingHue/releases/download/v0.3.0';
+  let signedManifest: string;
+
+  function manifest(digest = sha256, key = privateKey) {
+    const payload = JSON.stringify({
+      product: 'Qiuzhidabaobao/LingHue',
+      name: 'LingHue-0.3.0-win-x64.exe',
+      version: '0.3.0',
+      sha256: digest,
+    });
+    return JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), key).toString('base64') });
+  }
+
+  function createService() {
+    return new UpdateService(root, '0.2.0', (url, options) =>
+      fetch(url.replace(releaseBase, baseUrl), options), publicPem);
+  }
 
   beforeEach(async () => {
+    signedManifest = manifest();
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'linghue-update-'));
     server = http.createServer((request, response) => {
       if (request.url === '/installer.exe') {
@@ -74,9 +94,9 @@ describe('updateService — preferences + download', () => {
         response.end(installerBytes);
         return;
       }
-      if (request.url === '/SHA256SUMS.txt') {
+      if (request.url === '/LingHue-update.json') {
         response.writeHead(200, { 'content-type': 'text/plain' });
-        response.end(`${sha256}  LingHue-0.3.0-win-x64.exe\n`);
+        response.end(signedManifest);
         return;
       }
       response.writeHead(404);
@@ -102,16 +122,16 @@ describe('updateService — preferences + download', () => {
       publishedAt: '2026-12-05T00:00:00Z',
       asset: {
         name: 'LingHue-0.3.0-win-x64.exe',
-        url: `${baseUrl}/installer.exe`,
+        url: `${releaseBase}/installer.exe`,
         size: installerBytes.length,
       },
-      checksumAsset: { name: 'SHA256SUMS.txt', url: `${baseUrl}/SHA256SUMS.txt`, size: 80 },
+      checksumAsset: { name: 'LingHue-update.json', url: `${releaseBase}/LingHue-update.json`, size: 80 },
       source: 'github',
     };
   }
 
   it('跳过版本会持久化，并可恢复提醒', async () => {
-    const service = new UpdateService(root, '0.2.0');
+    const service = createService();
     await service.load();
     expect(service.shouldOffer(info())).toBe(true);
 
@@ -119,7 +139,7 @@ describe('updateService — preferences + download', () => {
     expect(service.state().preferences.skippedVersion).toBe('0.3.0');
     expect(service.shouldOffer(info())).toBe(false);
 
-    const reloaded = new UpdateService(root, '0.2.0');
+    const reloaded = createService();
     await reloaded.load();
     expect(reloaded.state().preferences.skippedVersion).toBe('0.3.0');
 
@@ -129,7 +149,7 @@ describe('updateService — preferences + download', () => {
   });
 
   it('下载安装包并校验 SHA-256', async () => {
-    const service = new UpdateService(root, '0.2.0');
+    const service = createService();
     await service.load();
     const seen: number[] = [];
     const result = await service.download(info(), (progress) => seen.push(progress.received));
@@ -142,33 +162,32 @@ describe('updateService — preferences + download', () => {
   });
 
   it('拒绝启动更新目录以外的可执行文件', async () => {
-    const service = new UpdateService(root, '0.2.0');
+    const service = createService();
     await service.load();
     const outside = path.join(root, 'evil.exe');
     await fs.writeFile(outside, 'x');
-    expect(() => service.install(outside)).toThrow('安装包路径不在更新目录内');
+    await expect(service.install(outside)).rejects.toThrow('安装包路径不在更新目录内');
   });
 
   it('校验不匹配时删除下载文件', async () => {
-    const service = new UpdateService(root, '0.2.0');
+    const service = createService();
     await service.load();
-    const broken = info();
-    const wrongSha = '0'.repeat(64);
-    const wrongServer = http.createServer((_request, response) => {
-      response.writeHead(200);
-      response.end(`${wrongSha}  LingHue-0.3.0-win-x64.exe\n`);
-    });
-    await new Promise<void>((resolve) => wrongServer.listen(0, '127.0.0.1', resolve));
-    const address = wrongServer.address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    broken.checksumAsset = { name: 'SHA256SUMS.txt', url: `http://127.0.0.1:${port}/SHA256SUMS.txt`, size: 80 };
-    try {
-      await expect(service.download(broken)).rejects.toThrow('SHA-256 校验失败');
-      const finalPath = path.join(service.downloadDir, 'LingHue-0.3.0-win-x64.exe');
-      await expect(fs.stat(finalPath)).rejects.toThrow();
-    } finally {
-      await new Promise<void>((resolve) => wrongServer.close(() => resolve()));
-    }
+    signedManifest = manifest('0'.repeat(64));
+    await expect(service.download(info())).rejects.toThrow('SHA-256 校验失败');
+    expect(await fs.readdir(service.downloadDir)).toEqual([]);
+  });
+
+  it('公钥尚未配置时拒绝自动更新', async () => {
+    const service = new UpdateService(root, '0.2.0', fetch, '');
+    await expect(service.download(info())).rejects.toThrow('尚未配置发布公钥');
+    expect(await service.findNewerLocalInstaller()).toBeNull();
+  });
+
+  it('拒绝缺失签名和其他密钥的签名', async () => {
+    const service = createService();
+    await expect(service.download({ ...info(), checksumAsset: null })).rejects.toThrow('缺少签名清单');
+    signedManifest = manifest(sha256, crypto.generateKeyPairSync('ed25519').privateKey);
+    await expect(service.download(info())).rejects.toThrow('更新签名验证失败');
   });
 
   it('load refreshes cached update info to the running version', async () => {
@@ -197,11 +216,19 @@ describe('updateService — preferences + download', () => {
     expect(service.state().info?.available).toBe(false);
   });
 
-  it('finds a newer installer in the default updates directory', async () => {
-    const service = new UpdateService(root, '0.4.1.0');
+  it('只发现签名有效且内容完整的本地更新，并遵守自动更新设置', async () => {
+    const service = createService();
     await fs.mkdir(service.downloadDir, { recursive: true });
-    await fs.writeFile(path.join(service.downloadDir, 'LingHue-0.4.0-win-x64.exe'), 'old');
-    await fs.writeFile(path.join(service.downloadDir, 'LingHue-0.4.2-win-x64.exe'), 'new');
-    expect(await service.findNewerLocalInstaller()).toMatchObject({ version: '0.4.2' });
+    await fs.writeFile(path.join(service.downloadDir, 'LingHue-9.0.0-win-x64.exe'), 'unsigned');
+    expect(await service.findNewerLocalInstaller()).toBeNull();
+
+    const downloaded = await service.download(info());
+    expect(await service.findNewerLocalInstaller()).toEqual({ version: '0.3.0', filePath: downloaded.filePath });
+    await service.setPreferences({ autoCheck: false });
+    expect(await service.findNewerLocalInstaller()).toBeNull();
+    await service.setPreferences({ autoCheck: true });
+    await fs.writeFile(downloaded.filePath, 'modified');
+    expect(await service.findNewerLocalInstaller()).toBeNull();
+    await expect(service.install(downloaded.filePath)).rejects.toThrow('SHA-256 校验失败');
   });
 });

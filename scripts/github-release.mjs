@@ -28,11 +28,12 @@ const tag = valueOf('--tag');
 const filePath = valueOf('--file');
 const notesFile = valueOf('--notes-file');
 const checksumsFile = valueOf('--checksums');
+const signedManifest = valueOf('--signed-manifest');
 const tokenFileArg = valueOf('--token-file');
 const draft = args.includes('--draft');
 
 if (!tag || !filePath) {
-  console.error('用法: node scripts/github-release.mjs --tag v0.1.0 --file <安装包> [--notes-file <md>] [--checksums <txt>]');
+  console.error('用法: node scripts/github-release.mjs --tag v0.1.0 --file <安装包> [--notes-file <md>] [--checksums <txt>] [--signed-manifest <json>]');
   process.exit(2);
 }
 
@@ -131,6 +132,8 @@ async function main() {
 
   const files = [{ path: filePath, name: path.basename(filePath) }];
   if (checksumsFile) files.push({ path: checksumsFile, name: path.basename(checksumsFile) });
+
+  if (signedManifest) files.push({ path: signedManifest, name: 'LingHue-update.json' });
 
   for (const item of files) {
     const existing = (release.assets ?? []).find((asset) => asset.name === item.name);

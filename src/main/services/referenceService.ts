@@ -11,7 +11,9 @@ import type {
 import type { ProjectStore } from './projectStore';
 import { hashBytes } from '../utils/hash';
 import { pathExists, walkFiles } from '../utils/fsx';
-import { unpackZip } from '../utils/zip';
+import { assertPackFile, auditPackDirectory, isIgnoredClientJarEntry, reportUnexpectedPackFiles, resolvePackFile, type PackSecurityWarning } from './packSecurity';
+import { MAX_ARCHIVE_BYTES } from '../utils/zip';
+import { readZipFile } from '../utils/readZipFile';
 
 /**
  * Vanilla / resource-pack reference index (§4.5).
@@ -44,7 +46,7 @@ const ROOT_FILES = new Set(['pack.mcmeta', 'pack.png']);
 const EXCLUDED_CATEGORIES = new Set(['sounds']);
 
 /** §4.5 hardening: refuse absurdly large archives with a clear message. */
-export const MAX_REFERENCE_BYTES = 200 * 1024 * 1024;
+export const MAX_REFERENCE_BYTES = MAX_ARCHIVE_BYTES;
 
 const IGNORED_TOP_LEVEL = new Set(['meta-inf', '__macosx', '.git', '.svn', 'com', 'org', 'net', 'javax']);
 const IGNORED_EXTENSIONS = /\.(class|java|kt|scala|exe|dll|so|dylib)$/i;
@@ -123,7 +125,7 @@ function describeSource(kind: ReferenceSourceKind): string {
 }
 
 function formatMegabytes(bytes: number): string {
-  return (bytes / (1024 * 1024)).toFixed(1);
+  return (bytes / 1_000_000).toFixed(1);
 }
 
 function addEntry(
@@ -140,39 +142,39 @@ function addEntry(
   target.set(canonical, data);
 }
 
-async function readArchiveEntries(sourcePath: string): Promise<Map<string, Uint8Array>> {
+async function readArchiveEntries(sourcePath: string, kind: 'zip' | 'jar', warn?: PackSecurityWarning): Promise<Map<string, Uint8Array>> {
   const stat = await fs.stat(sourcePath);
   if (!stat.isFile()) throw new Error('所选原版包路径不是文件');
   if (stat.size === 0) throw new Error('所选压缩包为空（0 字节），无法导入');
   if (stat.size > MAX_REFERENCE_BYTES) {
     throw new Error(
-      `原版包过大（${formatMegabytes(stat.size)} MB），超过 ${MAX_REFERENCE_BYTES / (1024 * 1024)} MB 上限。` +
+      `原版包过大（${formatMegabytes(stat.size)} MB），超过 ${MAX_REFERENCE_BYTES / 1_000_000} MB 上限。` +
         '请解包后改用「文件夹」导入，或使用精简资源包。',
     );
   }
 
-  const data = await fs.readFile(sourcePath);
-  let archive: Map<string, Uint8Array>;
-  try {
-    archive = unpackZip(data);
-  } catch (err) {
-    throw new Error(`无法读取压缩包（不是有效的 jar/zip）：${(err as Error).message}`);
-  }
-  if (archive.size === 0) throw new Error('所选压缩包为空（没有任何文件），无法导入');
-
   const contents = new Map<string, Uint8Array>();
   const seen = new Set<string>();
-  for (const [entryPath, content] of archive) {
-    const canonical = normalizeCanonical(entryPath);
-    if (!canonical) continue;
-    addEntry(contents, seen, canonical, content);
+  const inspected: string[] = [];
+  try {
+    const skip = kind === 'jar' ? isIgnoredClientJarEntry : undefined;
+    for await (const { path: entryPath, data } of readZipFile(sourcePath, skip)) {
+      assertPackFile(entryPath, data);
+      if (warn) inspected.push(entryPath);
+      const canonical = normalizeCanonical(entryPath);
+      if (canonical) addEntry(contents, seen, canonical, data);
+    }
+  } catch (err) {
+    throw new Error('无法读取压缩包：' + (err as Error).message);
   }
+  reportUnexpectedPackFiles(inspected, warn);
   return contents;
 }
 
-async function readFolderEntries(sourcePath: string): Promise<Map<string, Uint8Array>> {
+async function readFolderEntries(sourcePath: string, warn?: PackSecurityWarning): Promise<Map<string, Uint8Array>> {
   const stat = await fs.stat(sourcePath);
   if (!stat.isDirectory()) throw new Error('所选原版包路径不是文件夹');
+  await auditPackDirectory(sourcePath, warn);
   const files = await walkFiles(sourcePath);
   if (files.length === 0) throw new Error('所选文件夹为空，无法导入');
 
@@ -185,13 +187,14 @@ async function readFolderEntries(sourcePath: string): Promise<Map<string, Uint8A
     const key = canonical.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    const absolute = path.join(sourcePath, ...relative.split('/'));
+    const absolute = await resolvePackFile(sourcePath, relative);
     let data: Uint8Array;
     try {
       data = await fs.readFile(absolute);
     } catch (err) {
       throw new Error(`无法读取原版包文件 ${relative}：${(err as Error).message}`);
     }
+    assertPackFile(relative, data);
     contents.set(canonical, data);
   }
   return contents;
@@ -200,19 +203,21 @@ async function readFolderEntries(sourcePath: string): Promise<Map<string, Uint8A
 async function readSourceEntries(
   kind: ReferenceSourceKind,
   sourcePath: string,
+  warn?: PackSecurityWarning,
 ): Promise<Map<string, Uint8Array>> {
-  return kind === 'folder' ? readFolderEntries(sourcePath) : readArchiveEntries(sourcePath);
+  return kind === 'folder' ? readFolderEntries(sourcePath, warn) : readArchiveEntries(sourcePath, kind, warn);
 }
 
 export async function importReference(
   store: ProjectStore,
   kind: ReferenceSourceKind,
   sourcePath: string,
+  warn?: PackSecurityWarning,
 ): Promise<ReferenceSummary> {
   const resolved = path.resolve(sourcePath);
   if (!(await pathExists(resolved))) throw new Error(`原版包路径不存在：${resolved}`);
 
-  const contents = await readSourceEntries(kind, resolved);
+  const contents = await readSourceEntries(kind, resolved, warn);
   if (contents.size === 0) {
     throw new Error(
       `未在所选${describeSource(kind)}中找到可索引的资源文件，` +

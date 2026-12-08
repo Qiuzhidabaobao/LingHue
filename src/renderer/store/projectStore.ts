@@ -624,6 +624,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   handleEvent(event) {
     switch (event.type) {
+      case 'pack:security-warning':
+        notify('warning', '材质包安全提醒', event.message);
+        break;
       case 'project:changed':
         void get().refresh();
         break;

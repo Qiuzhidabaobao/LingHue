@@ -1,12 +1,35 @@
-import { BrowserWindow, shell } from 'electron';
+import { BrowserWindow, app, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { attachWindowStateTracking, getRestoredWindowState } from './services/windowState';
 
 export interface WindowOptions {
   devServerUrl?: string;
 }
 
+const windowEntries = new WeakMap<WebContents, string>();
+
+function isEntryUrl(url: string, entry: string): boolean {
+  try {
+    const page = new URL(url);
+    page.hash = '';
+    return page.href === entry;
+  } catch {
+    return false;
+  }
+}
+
+export function isTrustedRenderer(event: IpcMainInvokeEvent, window: BrowserWindow | null): boolean {
+  if (!window || window.isDestroyed() || event.sender !== window.webContents) return false;
+  const frame = event.senderFrame;
+  const entry = windowEntries.get(event.sender);
+  return Boolean(entry && frame && frame === event.sender.mainFrame && isEntryUrl(frame.url, entry));
+}
+
 export function createMainWindow(options: WindowOptions): BrowserWindow {
+  const rendererFile = path.join(__dirname, '../renderer/index.html');
+  const devServerUrl = app.isPackaged ? undefined : options.devServerUrl;
+  const entry = devServerUrl ? new URL(devServerUrl).href : pathToFileURL(rendererFile).href;
   // Restore the last size/position (clamped to the current displays) before the
   // window is constructed so it never flashes at the wrong geometry.
   const restored = getRestoredWindowState();
@@ -25,11 +48,13 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: false,
       spellcheck: false,
     },
   });
+
+  windowEntries.set(win.webContents, entry);
 
   win.once('ready-to-show', () => {
     if (restored.maximized) win.maximize();
@@ -43,15 +68,17 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
     return { action: 'deny' };
   });
 
-  win.webContents.on('will-navigate', (event, url) => {
-    const allowed = options.devServerUrl ? url.startsWith(options.devServerUrl) : url.startsWith('file://');
-    if (!allowed) event.preventDefault();
+  win.webContents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame || !isEntryUrl(event.url, entry)) event.preventDefault();
+  });
+  win.webContents.on('will-redirect', (event) => {
+    if (!event.isMainFrame || !isEntryUrl(event.url, entry)) event.preventDefault();
   });
 
-  if (options.devServerUrl) {
-    void win.loadURL(options.devServerUrl);
+  if (devServerUrl) {
+    void win.loadURL(entry);
   } else {
-    void win.loadFile(path.join(__dirname, '../renderer/index.html'));
+    void win.loadFile(rendererFile);
   }
 
   return win;

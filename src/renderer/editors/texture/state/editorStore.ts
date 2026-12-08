@@ -244,7 +244,7 @@ export interface TextureEditorState {
    */
   selectLayer(id: string, modifiers?: LayerSelectModifiers): void;
 
-  resizeCanvas(targetSize: number): void;
+  resizeCanvas(targetWidth: number, targetFrameHeight?: number): void;
 
   addFrame(): void;
   deleteFrame(): void;
@@ -1476,18 +1476,18 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     }));
   },
 
-  resizeCanvas(targetSize) {
+  resizeCanvas(targetWidth, targetFrameHeight) {
     const doc = get().doc;
     if (!doc) return;
-    const size = Math.max(1, Math.round(targetSize));
-    if (size === doc.width) return;
-    const before = captureDoc(doc);
+    const size = Math.max(1, Math.round(targetWidth));
     const factor = size / doc.width;
-    const nextHeight = Math.max(1, Math.round(doc.height * factor));
-    const nextFrameHeight = Math.max(1, Math.round(doc.frameHeight * factor));
-    for (const layer of doc.layers) {
-      replaceLayerImage(layer, nearestResample(layer.image, size, nextHeight));
-    }
+    const nextFrameHeight = Math.max(1, Math.round(targetFrameHeight ?? doc.frameHeight * factor));
+    const nextHeight = doc.animation ? frameCountOf(doc.height, doc.frameHeight) * nextFrameHeight : nextFrameHeight;
+    if (!Number.isSafeInteger(size) || !Number.isSafeInteger(nextHeight) ||
+        (size === doc.width && nextHeight === doc.height && nextFrameHeight === doc.frameHeight)) return;
+    const before = captureDoc(doc);
+    const resized = doc.layers.map((layer) => nearestResample(layer.image, size, nextHeight));
+    doc.layers.forEach((layer, index) => replaceLayerImage(layer, resized[index]));
     setDocumentSize(doc, size, nextHeight, nextFrameHeight);
     // The mask is document-sized; a resize invalidates it.
     get().clearSelection();
@@ -1502,7 +1502,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       doc.animation = { ...doc.animation, order: sequence.order, times: sequence.times };
     }
     const after = captureDoc(doc);
-    pushStructural(`缩放到 ${size}px`, before, after);
+    pushStructural(`缩放到 ${size}×${nextFrameHeight}px`, before, after);
     useUiStore.getState().notify('success', '画布已重采样', `最近邻 · ${size}×${nextHeight}`);
   },
 

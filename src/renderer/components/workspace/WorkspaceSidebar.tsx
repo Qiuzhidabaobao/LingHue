@@ -11,10 +11,12 @@ import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { importAnimationMetaFromDisk } from '../../editors/texture/state/loadSave';
 import { computeFrameLayout } from '../../editors/texture/core/animation';
 import { DrawSettings } from '../../editors/texture/components/DrawSettings';
+import { isMapEditor } from '../../editors/materialMaps/maps';
+import { PbrProperties } from '../../editors/materialMaps/PbrProperties';
 import type { RgbaImage } from '../../editors/texture/core/types';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
-import { formatBytes } from '../../utils/image';
+import { formatBytes, isPowerOfTwo } from '../../utils/image';
 import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
 import { HorizontalSplit } from './HorizontalSplit';
 import { ModelWorkspaceSidebar, isModelWorkspacePath } from './ModelWorkspaceSidebar';
@@ -514,13 +516,15 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
   const fileName = doc.path.split('/').pop() ?? doc.path;
 
   const [widthDraft, setWidthDraft] = useState(String(doc.width));
+  const [heightDraft, setHeightDraft] = useState(String(doc.frameHeight));
   const [importing, setImporting] = useState(false);
   const [loopMode, setLoopMode] = useState<'loop' | 'once'>('loop');
-  const skipWidthCommit = useRef(false);
+  const skipSizeCommit = useRef(false);
 
   useEffect(() => {
     setWidthDraft(String(doc.width));
-  }, [doc.path, doc.width]);
+    setHeightDraft(String(doc.frameHeight));
+  }, [doc.path, doc.width, doc.frameHeight]);
 
   useEffect(() => {
     setLoopMode('loop');
@@ -546,14 +550,25 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
     opacityBefore.current = null;
   };
 
-  const commitWidth = (): void => {
-    const parsed = Number.parseInt(widthDraft, 10);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setWidthDraft(String(doc.width));
+  const dimensions = [
+    { title: '宽度', short: 'W:', value: widthDraft, real: doc.width, set: setWidthDraft },
+    { title: animation ? '单帧高度' : '高度', short: 'H:', value: heightDraft, real: doc.frameHeight, set: setHeightDraft },
+  ];
+  const commitSize = (index: number): void => {
+    const field = dimensions[index];
+    const value = Number(field.value);
+    if (skipSizeCommit.current || !Number.isSafeInteger(value) || value <= 0) {
+      skipSizeCommit.current = false;
+      field.set(String(field.real));
       return;
     }
-    if (parsed !== doc.width) state().resizeCanvas(parsed);
-    else setWidthDraft(String(doc.width));
+    try {
+      if (value !== field.real) state().resizeCanvas(index === 0 ? value : doc.width, index === 1 ? value : doc.frameHeight);
+      else field.set(String(field.real));
+    } catch {
+      field.set(String(field.real));
+      notify('error', '无法分配这个尺寸的画布');
+    }
   };
 
   const importFromFile = async (): Promise<void> => {
@@ -563,7 +578,7 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
     try {
       const result = await importAnimationMetaFromDisk();
       if (result.ok) notify('success', '已从文件中导入动画', doc.path);
-      else notify('error', '从文件中创建动画失败', result.error);
+      else notify('error', '读取动画配置失败', result.error);
     } finally {
       setImporting(false);
     }
@@ -571,6 +586,7 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
 
   return (
     <div className="lh-ws-props">
+      <PbrProperties key={doc.path} path={doc.path} />
       <section className="lh-ws-group">
         <div className="lh-ws-row">
           <span className="lh-ws-prop-icon" aria-hidden="true" />
@@ -636,42 +652,24 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
           </span>
         </div>
         <div className="lh-ws-wh">
-          <label>
-            <span>W:</span>
-            <input
-              className="lh-ws-input lh-mono"
-              type="number"
-              min={1}
-              max={4096}
-              value={widthDraft}
-              title="输入宽度后按回车 / 失焦，按最近邻等比重采样（可撤销）"
-              onChange={(event) => setWidthDraft(event.target.value)}
-              onBlur={() => {
-                if (skipWidthCommit.current) {
-                  skipWidthCommit.current = false;
-                  setWidthDraft(String(doc.width));
-                  return;
-                }
-                commitWidth();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+          {dimensions.map((field, index) => (
+            <label key={field.short}>
+              <span>{field.short}</span>
+              <input className="lh-ws-input lh-mono" type="number" min={1} step={1} aria-label={field.title}
+                value={field.value} onChange={(event) => field.set(event.currentTarget.value)}
+                onBlur={() => commitSize(index)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== 'Escape') return;
                   event.preventDefault();
+                  if (event.key === 'Escape') skipSizeCommit.current = true;
                   event.currentTarget.blur();
-                }
-                if (event.key === 'Escape') {
-                  skipWidthCommit.current = true;
-                  event.currentTarget.blur();
-                }
-              }}
-              onWheel={(event) => event.currentTarget.blur()}
-            />
-          </label>
-          <label title="总高度由宽度等比换算 / 动画帧纵向堆叠，只读">
-            <span>H:</span>
-            <input className="lh-ws-input lh-mono" type="number" value={doc.height} readOnly />
-          </label>
+                }} />
+            </label>
+          ))}
         </div>
+        {(doc.width !== doc.frameHeight || !isPowerOfTwo(doc.width) || !isPowerOfTwo(doc.frameHeight)) && (
+          <p className="lh-ws-note" role="status">当前尺寸不是常见的正方形二次幂贴图。仍可编辑和保存，导出前请检查目标格式。</p>
+        )}
         <div className="lh-ws-info-row">
           <span className="lh-ws-k">内存占用</span>
           <span className="lh-ws-v lh-mono">{entry ? formatBytes(entry.size) : '—'}</span>
@@ -694,30 +692,17 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
               贴图纵向堆叠 {detectedLayout.frameCount} 帧，每帧 {doc.width}×
               {detectedLayout.frameHeight}px；创建动画后时间轴会自动分帧。
             </span>
-            <button type="button" className="lh-ws-link" onClick={() => state().createAnimation()}>
-              创建动画
-            </button>
           </div>
         ) : null}
-        <button
-          type="button"
-          className="lh-ws-wide"
-          onClick={() => void importFromFile()}
-          disabled={importing}
-          title="读取同名 .mcmeta，用其中的 animation 字段创建动画"
-        >
-          {importing ? '读取中…' : '从文件中创建动画'}
-        </button>
-        {!animation && detectedLayout.frameCount === 1 ? (
-          <button
-            type="button"
-            className="lh-ws-link"
-            onClick={() => state().createAnimation()}
-            title="把当前贴图按宽度识别帧数并创建动画（写入 .mcmeta）"
-          >
-            或从当前贴图创建动画
+        {animation ? (
+          <button type="button" className="lh-ws-wide" onClick={() => void importFromFile()} disabled={importing}>
+            {importing ? '读取中…' : '重新读取 .mcmeta'}
           </button>
-        ) : null}
+        ) : (
+          <button type="button" className="lh-ws-wide" onClick={() => state().createAnimation()}>
+            创建动画
+          </button>
+        )}
 
         <div className="lh-ws-anim-row">
           <button
@@ -1049,7 +1034,9 @@ function LayersSection({ doc }: { doc: TextureDoc | null }): React.ReactElement 
 // Root
 // ---------------------------------------------------------------------------
 
-export function WorkspaceSidebar(): React.ReactElement {
+export function WorkspaceSidebar({ setMaterialProperties }: {
+  setMaterialProperties?: (node: HTMLDivElement | null) => void;
+}): React.ReactElement {
   const tab = useWorkspaceSidebarStore((s) => s.tab);
   const setTab = useWorkspaceSidebarStore((s) => s.setTab);
   const doc = useTextureEditorStore((s) => s.doc);
@@ -1057,6 +1044,11 @@ export function WorkspaceSidebar(): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const activeSource = useProjectStore((s) => s.activeSource);
   const isTexture = /\.png$/i.test(activePath ?? '');
+  const activeEditor = useUiStore((s) => s.activeEditor);
+  const materialEditor = isMapEditor(activeEditor) && activeSource === 'project';
+  useEffect(() => {
+    if (materialEditor) setTab('props');
+  }, [activeEditor, materialEditor, setTab]);
 
   // Vanilla/reference files are read-only: show a small info card instead of
   // the model/texture sidebars (which read the project source tree).
@@ -1066,7 +1058,7 @@ export function WorkspaceSidebar(): React.ReactElement {
 
   // Model / blockstate files swap in the dedicated 元素 / 属性 sidebar (图 1/2).
   // Texture files keep the existing 画板 / 属性 + layers panel untouched.
-  if (activePath && isModelWorkspacePath(activePath)) {
+  if (!materialEditor && activePath && isModelWorkspacePath(activePath)) {
     return <ModelWorkspaceSidebar path={activePath} />;
   }
 
@@ -1109,6 +1101,7 @@ export function WorkspaceSidebar(): React.ReactElement {
         minBottom={200}
         top={
           <div className="lh-ws-body lh-scroll">
+            {materialEditor && tab === 'props' && <div ref={setMaterialProperties} />}
             {!doc ? (
               <div className="lh-ws-empty">
                 <div className="lh-ws-empty-mark">▧</div>

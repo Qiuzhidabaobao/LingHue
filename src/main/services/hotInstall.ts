@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { HotInstallResult } from '@shared/types';
-import { PROJECT_INTERNAL_DIR } from './projectStore';
+import { auditPackDirectory } from './packSecurity';
 
 /**
  * Links (Windows directory junction) or copies the project folder into the
@@ -12,6 +12,7 @@ export async function installPackToResourcePacks(
   resourcePacksDir: string,
   mode: 'junction' | 'copy',
 ): Promise<HotInstallResult> {
+  await auditPackDirectory(path.resolve(projectDir), undefined, true);
   const root = path.resolve(resourcePacksDir);
   await fs.mkdir(root, { recursive: true });
   const target = path.join(root, path.basename(projectDir));
@@ -49,7 +50,7 @@ export async function installPackToResourcePacks(
     force: true,
     filter: (source) => {
       const rel = path.relative(path.resolve(projectDir), source);
-      return rel !== PROJECT_INTERNAL_DIR && !rel.startsWith(`${PROJECT_INTERNAL_DIR}${path.sep}`);
+      return !rel.split(path.sep)[0]?.startsWith('.');
     },
   });
   return {

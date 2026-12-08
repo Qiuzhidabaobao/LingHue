@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { HomeService } from '../src/main/services/homeService';
 import { ProjectStore } from '../src/main/services/projectStore';
 import {
   buildCsvReport,
@@ -114,6 +115,63 @@ describe('snapshotService', () => {
     expect(text(await store.readFile(A))).toBe('A-v1');
     expect(text(await store.readFile(B))).toBe('B-v1');
     await expect(store.readFile(C)).rejects.toThrow();
+  });
+
+  it('保留恢复前的项目，并保留当前项目的快照历史', async () => {
+    await store.writeFile(A, bytes('snapshot'));
+    const snapshot = await createSnapshot(store, 'base');
+    await store.writeFile(A, bytes('working copy'));
+    await fs.writeFile(path.join(store.root, '.local-note'), 'metadata');
+
+    await restoreAll(store, snapshot.id);
+
+    const backup = (await fs.readdir(tempRoot)).find((entry) => entry.startsWith('.linghue-snapshot-backup-'));
+    expect(backup).toBeDefined();
+    expect(await fs.readFile(path.join(tempRoot, backup!, path.basename(store.root), A), 'utf8')).toBe('working copy');
+    expect(text(await store.readFile(A))).toBe('snapshot');
+    expect(text(await readSnapshotFile(store, snapshot.id, A))).toBe('snapshot');
+    expect(await fs.readFile(path.join(store.root, '.local-note'), 'utf8')).toBe('metadata');
+  });
+
+  it.each([false, true])('恢复替换失败时保留原项目（需要重新打开：%s）', async (interrupted) => {
+    await store.writeFile(A, bytes('snapshot'));
+    const snapshot = await createSnapshot(store, 'base');
+    await store.writeFile(A, bytes('working copy'));
+    const root = store.root;
+    const home = new HomeService(path.join(tempRoot, 'user-data'));
+    await home.record({ path: root, name: 'snapshot-test' });
+    const rename = fs.rename;
+    const mock = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      const source = path.basename(String(from));
+      if (String(to) === root && (source === 'staging' || (interrupted && source === 'original'))) {
+        throw new Error('模拟目录替换失败');
+      }
+      await rename(from, to);
+    });
+    try {
+      await expect(restoreAll(store, snapshot.id)).rejects.toThrow(interrupted ? '原项目保存在' : '模拟目录替换失败');
+    } finally {
+      mock.mockRestore();
+    }
+
+    if (interrupted) {
+      await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(home.state().recents[0]?.available).toBe(true);
+      await store.close();
+      store = await ProjectStore.open(root);
+    }
+    expect(text(await store.readFile(A))).toBe('working copy');
+    expect(text(await readSnapshotFile(store, snapshot.id, A))).toBe('snapshot');
+  });
+
+  it('拒绝损坏的快照内容并保留当前项目', async () => {
+    const original = await store.writeFile(A, bytes('snapshot'));
+    const snapshot = await createSnapshot(store, 'base');
+    await store.writeFile(A, bytes('working copy'));
+    await fs.writeFile(path.join(store.blobsDir, original.hash), 'corrupted');
+
+    await expect(restoreAll(store, snapshot.id)).rejects.toThrow('快照文件校验失败');
+    expect(text(await store.readFile(A))).toBe('working copy');
   });
 
   it('创建新快照时替换旧快照，并回收不再被引用的内容块', async () => {

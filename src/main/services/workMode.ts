@@ -431,20 +431,6 @@ async function measureWorkspace(dir: string): Promise<{ fileCount: number; bytes
   return { fileCount: files.length, bytes };
 }
 
-/** 清空工作目录里除 `.linghue` 外的所有内容。 */
-async function clearWorkspaceContent(dir: string): Promise<void> {
-  let entries: string[];
-  try {
-    entries = await fs.readdir(dir);
-  } catch {
-    return;
-  }
-  for (const name of entries) {
-    if (name === PROJECT_INTERNAL_DIR) continue;
-    await fs.rm(path.join(dir, name), { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
 function sortConversionFiles(files: WorkModeConversionFile[]): WorkModeConversionFile[] {
   return [...files].sort((a, b) => {
     const sourceA = a.source ?? '';
@@ -509,14 +495,85 @@ interface ConversionOutcome {
 }
 
 /**
- * 清空并重新填充一个工作目录，然后写 complete / failed 记录。
- *
- * 调用前目录可以不存在；`.linghue` 里的 project.json 会被 `writeMirrorConfig`
- * 重写（activePath = null），转换记录随后覆盖。
+ * 在临时目录完成转换后替换工作目录，并保留原目录备份。
  */
+async function assertWorkspaceDirectory(dir: string): Promise<boolean> {
+  const stat = await fs.lstat(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (stat && !stat.isDirectory()) throw new Error('工作目录路径必须指向普通目录：' + dir);
+  return stat !== null;
+}
+
+const activeConversions = new Set<string>();
+
 async function convertWorkspaceContent(
   source: ProjectStore,
   dir: string,
+  target: Edition,
+  versions: VersionData,
+  exportContext?: ExportContext,
+): Promise<ConversionOutcome> {
+  const key = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  if (activeConversions.has(key)) throw new Error('该工作目录正在转换');
+  activeConversions.add(key);
+  let staging: string | undefined;
+  try {
+    const parent = path.dirname(dir);
+    if (!samePath(dir, mirrorRootFor(path.resolve(source.root), target))) {
+      throw new Error('工作目录必须位于原项目的工作模式目录内');
+    }
+    await assertWorkspaceDirectory(path.dirname(parent));
+    await ensureDir(path.dirname(parent));
+    await assertWorkspaceDirectory(parent);
+    await ensureDir(parent);
+    const original = await assertWorkspaceDirectory(dir);
+    staging = await fs.mkdtemp(path.join(parent, '.linghue-convert-'));
+    const internal = path.join(dir, PROJECT_INTERNAL_DIR);
+    if (await assertWorkspaceDirectory(internal)) {
+      await fs.cp(internal, path.join(staging, PROJECT_INTERNAL_DIR), { recursive: true });
+    }
+
+    const result = await populateWorkspace(source, staging, dir, target, versions, exportContext);
+    if (!original) {
+      await fs.rename(staging, dir);
+      staging = undefined;
+      return result;
+    }
+
+    const backup = await fs.mkdtemp(path.join(path.dirname(dir), '.linghue-backup-'));
+    const previous = path.join(backup, path.basename(dir));
+    try {
+      await fs.rename(dir, previous);
+    } catch (error) {
+      await fs.rmdir(backup).catch(() => undefined);
+      throw error;
+    }
+    try {
+      await fs.rename(staging, dir);
+      staging = undefined;
+    } catch (error) {
+      try {
+        await fs.rename(previous, dir);
+      } catch {
+        throw new Error('工作目录恢复失败，备份位于 ' + previous, { cause: error });
+      }
+      await fs.rmdir(backup).catch(() => undefined);
+      throw error;
+    }
+
+    return { ...result, warnings: [...result.warnings, '原工作目录已备份至 ' + previous] };
+  } finally {
+    if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    activeConversions.delete(key);
+  }
+}
+
+async function populateWorkspace(
+  source: ProjectStore,
+  dir: string,
+  targetRoot: string,
   target: Edition,
   versions: VersionData,
   exportContext?: ExportContext,
@@ -532,80 +589,49 @@ async function convertWorkspaceContent(
     sourceMode,
     targetMode,
     sourceRoot,
-    targetRoot: dir,
+    targetRoot,
     sourceVersion,
     targetVersion,
     sourceFingerprint,
   };
 
-  await ensureDir(dir);
-  // 先落 pending 再清空/写入：转换中途崩溃或磁盘写满时，下一次会看到
-  // pending 并重新生成，而不是把半成品误认为 complete 复用。
-  await writeConversionRecord(
-    dir,
-    createConversionRecord({
-      ...base,
-      status: 'pending',
-      fileCount: 0,
-      bytes: 0,
-      files: [],
-      warnings: [],
-    }),
-  );
-  await clearWorkspaceContent(dir);
   await writeMirrorConfig(dir, source, targetMode);
 
-  try {
-    let warnings: string[];
-    let files: WorkModeConversionFile[];
-    let fileCount: number;
-    let bytes: number;
-    if (targetMode === 'bedrock') {
-      const exportTarget: ExportTarget = { edition: 'bedrock', version: targetVersion };
-      const result = await materializeExportToFolder(
-        source,
-        exportTarget,
-        versions,
-        dir,
-        exportContext,
-      );
-      warnings = result.warnings;
-      files = result.files;
-      fileCount = result.fileCount;
-      bytes = result.bytes;
-    } else {
-      const result = await materializeJavaFromBedrock(source, dir, targetVersion, versions);
-      warnings = result.warnings;
-      files = result.files;
-      fileCount = result.fileCount;
-      bytes = result.bytes;
-    }
-
-    const record = createConversionRecord({
-      ...base,
-      status: 'complete',
-      fileCount,
-      bytes,
-      files,
-      warnings,
-    });
-    await writeConversionRecord(dir, record);
-    return { record, warnings };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const failed = createConversionRecord({
-      ...base,
-      status: 'failed',
-      fileCount: 0,
-      bytes: 0,
-      files: [],
-      warnings: [],
-      error: message,
-    });
-    // 记录写失败不能掩盖真正的转换错误。
-    await writeConversionRecord(dir, failed).catch(() => undefined);
-    throw error;
+  let warnings: string[];
+  let files: WorkModeConversionFile[];
+  let fileCount: number;
+  let bytes: number;
+  if (targetMode === 'bedrock') {
+    const exportTarget: ExportTarget = { edition: 'bedrock', version: targetVersion };
+    const result = await materializeExportToFolder(
+      source,
+      exportTarget,
+      versions,
+      dir,
+      exportContext,
+    );
+    warnings = result.warnings;
+    files = result.files;
+    fileCount = result.fileCount;
+    bytes = result.bytes;
+  } else {
+    const result = await materializeJavaFromBedrock(source, dir, targetVersion, versions);
+    warnings = result.warnings;
+    files = result.files;
+    fileCount = result.fileCount;
+    bytes = result.bytes;
   }
+
+  const record = createConversionRecord({
+    ...base,
+    status: 'complete',
+    fileCount,
+    bytes,
+    files,
+    warnings,
+  });
+  await writeConversionRecord(dir, record);
+  return { record, warnings };
 }
 
 /**
@@ -883,7 +909,10 @@ export async function ensureWorkModeWorkspace(
   const target = otherEdition(sourceMode);
   const sourceRoot = path.resolve(store.root);
   const dir = mirrorRootFor(sourceRoot, target);
-  const dirExisted = await pathExists(dir);
+  await assertWorkspaceDirectory(path.join(sourceRoot, PROJECT_INTERNAL_DIR));
+  await assertWorkspaceDirectory(path.dirname(dir));
+  const dirExisted = await assertWorkspaceDirectory(dir);
+  await assertWorkspaceDirectory(path.join(dir, PROJECT_INTERNAL_DIR));
   await ensureDir(dir);
   const configPath = path.join(dir, PROJECT_INTERNAL_DIR, 'project.json');
   const configExisted = await pathExists(configPath);

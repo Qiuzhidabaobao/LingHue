@@ -54,7 +54,7 @@ export function AnimationPanel(): React.ReactElement | null {
             当前贴图没有动画：未找到 <span className="lh-mono">{doc.path}.mcmeta</span>，或其中没有 animation 字段。
           </div>
           <button className="lh-btn primary" onClick={() => state().createAnimation()}>
-            从当前贴图创建动画
+            创建动画
           </button>
           <div className="lh-hint">
             方形贴图会复制当前帧为 2 帧；已经是纵向分帧的贴图会按宽度识别帧数。保存贴图时同步写入 .mcmeta。

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TextureEditor } from '../../editors/texture/TextureEditor';
 import { ModelEditor } from '../../editors/model/ModelEditor';
 import { PreviewPanelBody } from '../../editors/preview/PreviewPanelBody';
@@ -11,6 +11,9 @@ import { TextView } from './TextView';
 import { ReferenceView } from './ReferenceView';
 import { BrushEditor } from '../../editors/brush/BrushEditor';
 import { saveBeforeSwitch } from '../../editors/autoSave';
+import { MaterialMapEditor } from '../../editors/materialMaps/MaterialMapEditor';
+import { isMapEditor } from '../../editors/materialMaps/maps';
+import { ResourceTools } from '../../editors/resourceTools/ResourceTools';
 
 /**
  * Switches the workspace centre column between editors.
@@ -19,10 +22,12 @@ import { saveBeforeSwitch } from '../../editors/autoSave';
  * document lives in a module store and remounting would re-load the file from
  * disk, silently dropping unsaved layer edits. It is simply hidden instead.
  */
-export function EditorHost(): React.ReactElement {
+export function EditorHost({ materialProperties }: { materialProperties?: HTMLDivElement | null }): React.ReactElement {
   const activeEditor = useUiStore((s) => s.activeEditor);
   const diffSnapshotId = useUiStore((s) => s.diffSnapshotId);
   const activeSource = useProjectStore((s) => s.activeSource);
+  const projectPath = useProjectStore((s) => s.info?.filePath);
+  const hasPbr = useProjectStore((s) => Boolean(s.activePath && s.info?.config.materialGroups?.[s.activePath]));
   const referenceMode = activeSource === 'reference';
 
   // 记录上一个编辑器：切换标签后异步保存它的修改，保存失败不阻断切换。
@@ -35,7 +40,9 @@ export function EditorHost(): React.ReactElement {
     void saveBeforeSwitch(previous);
   }, [activeEditor]);
 
-  const textureVisible = activeEditor === 'texture' || activeEditor === 'animation';
+  const materialEditor = hasPbr && isMapEditor(activeEditor) ? activeEditor : null;
+  const [showDrawing, setShowDrawing] = useState(false);
+  const textureVisible = activeEditor === 'texture' || activeEditor === 'animation' || isMapEditor(activeEditor);
 
   // Vanilla/reference files are read-only and must never be routed through the
   // project editors (they read the project source tree). The texture editor
@@ -61,7 +68,14 @@ export function EditorHost(): React.ReactElement {
   return (
     <section className="lh-editor-host" aria-label="编辑器">
       <div className={`lh-editor-host-layer${textureVisible ? '' : ' is-hidden'}`}>
-        <TextureEditor focus={activeEditor === 'animation' ? 'animation' : 'paint'} />
+        <TextureEditor
+          focus={activeEditor === 'animation' ? 'animation' : 'paint'}
+          materialPreview={materialEditor ? (
+            <MaterialMapEditor key={projectPath} editor={materialEditor} properties={materialProperties ?? null} visible={!showDrawing} />
+          ) : undefined}
+          showDrawing={showDrawing}
+          toggleDrawing={() => setShowDrawing((show) => !show)}
+        />
       </div>
 
       {activeEditor === 'model' && (
@@ -97,6 +111,12 @@ export function EditorHost(): React.ReactElement {
       {activeEditor === 'diff' && (
         <div className="lh-editor-host-layer">
           <DiffView snapshotId={diffSnapshotId ?? undefined} />
+        </div>
+      )}
+
+      {activeEditor === 'resource-tools' && (
+        <div className="lh-editor-host-layer">
+          <ResourceTools />
         </div>
       )}
 

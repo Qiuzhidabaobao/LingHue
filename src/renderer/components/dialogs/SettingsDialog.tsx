@@ -529,7 +529,7 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
         <div className="lh-hint">
           安装包资产：<code>{info.asset.name}</code>
           {info.asset.size > 0 ? ` · ${formatBytes(info.asset.size)}` : ''}
-          {info.checksumAsset ? ' · 提供 SHA256SUMS 校验' : ''}
+          {info.checksumAsset ? ' · 提供发布签名' : ''}
         </div>
       )}
 

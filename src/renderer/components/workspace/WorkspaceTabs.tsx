@@ -5,6 +5,7 @@ import { useModelSession } from '../../editors/model/session';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../../store/uiStore';
 import { isModelWorkspacePath } from './ModelWorkspaceSidebar';
+import { isMapEditor, MAP_TABS } from '../../editors/materialMaps/maps';
 
 interface BaseTab {
   id: WorkspaceEditor;
@@ -17,12 +18,14 @@ const BASE_TABS: BaseTab[] = [
   { id: 'model', label: '模型' },
   { id: 'json', label: 'json表单' },
   { id: 'text', label: '文本' },
+  ...MAP_TABS,
 ];
 
 const EXTRA_LABELS: Record<string, string> = {
   preview: '预览',
   queue: '绘制队列',
   diff: '文件对比',
+  'resource-tools': '资源工具',
   reference: '原版预览',
   brush: '画笔',
 };
@@ -31,6 +34,7 @@ const EXTRA_LABELS: Record<string, string> = {
 export function WorkspaceTabs(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const activeSource = useProjectStore((s) => s.activeSource);
+  const hasPbr = useProjectStore((s) => Boolean(s.activePath && s.info?.config.materialGroups?.[s.activePath]));
   const activeEditor = useUiStore((s) => s.activeEditor);
   const extraEditors = useUiStore((s) => s.extraEditors);
   const openEditor = useUiStore((s) => s.openEditor);
@@ -71,7 +75,8 @@ export function WorkspaceTabs(): React.ReactElement {
     // Only the texture (or animation) page returns to the model it was opened
     // from; json / text / queue tabs keep the normal 模型 behaviour.
     const drawingTexture = Boolean(project.activePath && /\.png$/i.test(project.activePath));
-    if (returnPath && drawingTexture && !isModelWorkspacePath(project.activePath)) {
+    if (returnPath && drawingTexture && !isModelWorkspacePath(project.activePath) &&
+        (ui.activeEditor === 'texture' || ui.activeEditor === 'animation')) {
       const doc = useTextureEditorStore.getState().doc;
       if (doc?.dirty && doc.path === project.activePath) {
         const saved = await saveTexture();
@@ -117,7 +122,7 @@ export function WorkspaceTabs(): React.ReactElement {
 
       <div className="lh-workspace-tabs-main">
         <nav className="lh-workspace-editor-tabs" aria-label="编辑器" ref={tabsRef}>
-          {BASE_TABS.map((tab, index) => (
+          {BASE_TABS.filter((tab) => hasPbr || !isMapEditor(tab.id)).map((tab, index) => (
             <Fragment key={tab.id}>
               {index > 0 && <span className="lh-workspace-tab-sep" aria-hidden="true" />}
               <button
@@ -184,7 +189,7 @@ export function WorkspaceTabs(): React.ReactElement {
           ))}
         </nav>
 
-        {!referenceMode && activeEditor !== 'brush' && (
+        {!referenceMode && activeEditor !== 'brush' && !isMapEditor(activeEditor) && (
           <div className="lh-workspace-zoom" role="group" aria-label="缩放">
             <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
               −
@@ -203,7 +208,7 @@ export function WorkspaceTabs(): React.ReactElement {
           </div>
         )}
 
-        {extraEditors.length === 0 && (
+        {extraEditors.length === 0 && !isMapEditor(activeEditor) && (
           <span className="lh-workspace-tabs-path" title={info?.filePath ?? ''}>
             {displayPath}
           </span>

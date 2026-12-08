@@ -1,0 +1,95 @@
+.lh-resource-tools {
+  display: flex;
+  flex-direction: column;
+  background: var(--lh-app-bg);
+  color: var(--lh-text);
+}
+
+.lh-resource-tools > header {
+  flex: none;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--lh-border);
+  background: var(--lh-panel-2);
+}
+
+.lh-resource-tools h2,
+.lh-resource-tools h3 { margin: 0; font-size: 15px; }
+
+.lh-resource-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.lh-resource-actions button[aria-pressed="true"] { border-color: var(--lh-sage); }
+
+.lh-resource-tool-body {
+  display: grid;
+  align-content: start;
+  align-self: stretch;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  font-size: 13px;
+}
+
+.lh-resource-tool-body p { margin: 0; color: var(--lh-text-dim); line-height: 1.5; }
+.lh-resource-tool-body label { display: grid; gap: 5px; }
+.lh-resource-tool-body label:has(input[type="checkbox"]) { display: flex; gap: 8px; align-items: center; }
+
+.lh-resource-tool-body select,
+.lh-resource-tool-body input:not([type="checkbox"]),
+.lh-map-controls input:not([type="range"],[type="checkbox"]) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--lh-border);
+  border-radius: 4px;
+  background: var(--lh-app-bg);
+  color: var(--lh-text);
+  font: inherit;
+}
+
+.lh-resource-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+
+.lh-resource-columns > section {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-resource-list {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  list-style: none;
+  min-height: 0;
+  max-height: 24rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--lh-border);
+  border-radius: 4px;
+}
+
+.lh-resource-list > * { padding: 8px; background: var(--lh-panel-2); overflow-wrap: anywhere; }
+.lh-resource-list > li > small { display: block; padding-top: 3px; color: var(--lh-text-dim); }
+.lh-resource-list:empty { display: none; }
+.lh-tool-link {
+  display: block;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--lh-sage);
+  text-align: left;
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lh-pbr-fields { padding: 0; overflow: visible; }
+.lh-pbr-channel { display: grid; gap: 6px; }

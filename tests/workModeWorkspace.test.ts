@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -354,6 +354,33 @@ describe('workMode 工作目录 — 首次转换与复用', () => {
 });
 
 describe('workMode 工作目录 — 旧目录迁移与基岩项目', () => {
+  it('restores the previous workspace if the final rename fails and backs it up on retry', async () => {
+    const dir = await tempDir();
+    const { store } = await createJavaProject(dir);
+    const workspace = await ensureWorkModeWorkspace(store, BUILTIN_VERSION_DATA);
+    const existing = path.join(workspace.path, 'manual-edit.txt');
+    await fs.writeFile(existing, 'keep me');
+    const rename = fs.rename;
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === workspace.path && path.basename(String(from)).startsWith('.linghue-convert-')) {
+        throw new Error('simulated rename failure');
+      }
+      await rename(from, to);
+    });
+    try {
+      await expect(ensureWorkModeStore(store, 'bedrock', BUILTIN_VERSION_DATA)).rejects.toThrow('simulated rename failure');
+      expect(await fs.readFile(existing, 'utf8')).toBe('keep me');
+    } finally {
+      spy.mockRestore();
+    }
+    const converted = await ensureWorkModeStore(store, 'bedrock', BUILTIN_VERSION_DATA);
+    await track(converted.store);
+    const parent = path.dirname(workspace.path);
+    const backup = (await fs.readdir(parent)).find((name) => name.startsWith('.linghue-backup-'));
+    expect(backup).toBeDefined();
+    expect(await fs.readFile(path.join(parent, backup!, 'bedrock', 'manual-edit.txt'), 'utf8')).toBe('keep me');
+  });
+
   it('旧镜像目录（有内容、无记录）登记为 legacy complete 并直接复用', async () => {
     const dir = await tempDir();
     const { root, store } = await createJavaProject(dir);

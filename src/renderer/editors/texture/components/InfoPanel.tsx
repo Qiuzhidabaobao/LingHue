@@ -57,14 +57,14 @@ export function InfoPanel({ path }: { path: string }): React.ReactElement | null
             className={`lh-btn sm ${doc.width === size ? 'active' : ''}`}
             onClick={() => state().resizeCanvas(size)}
             disabled={doc.width === size}
-            title={`把画布缩放到 ${size}×${size}（保持帧数比例）`}
+            title={`等比重采样到宽 ${size} px，保留长宽比`}
           >
-            {size}×{size}
+            宽 {size} px
           </button>
         ))}
       </div>
       <div className="lh-hint">
-        重采样会按比例更新所有图层与动画帧尺寸，可撤销；非 16/32/64 的贴图请用匹配的比例换算。
+        快捷尺寸保留长宽比，也可以在属性栏分别修改宽度和高度。
       </div>
 
       <div className="lh-tex-subtitle">快捷键</div>

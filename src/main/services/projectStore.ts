@@ -38,7 +38,11 @@ import {
   writeFileAtomic,
 } from '../utils/fsx';
 import { hashBytes } from '../utils/hash';
-import { jsonToBytes, unpackZip } from '../utils/zip';
+import { normalizePbrMaterial, type ResourceEdit } from '@shared/resourceTools';
+import { assertPackFile, auditPackDirectory, resolvePackFile, type PackSecurityWarning } from './packSecurity';
+import { jsonToBytes } from '../utils/zip';
+import { readZipFile } from '../utils/readZipFile';
+import { recoverInterruptedRestore, replaceProjectDirectory } from './snapshotSwap';
 
 type StoreEvent = 'changed' | 'saved' | 'autosaved' | 'save-failed';
 
@@ -65,12 +69,16 @@ export function defaultProjectUiState(): ProjectUiState {
 const PROJECT_EDITORS: ProjectEditorView[] = [
   'texture',
   'animation',
+  'height-map',
+  'normal-map',
+  'parallax-map',
   'model',
   'json',
   'text',
   'preview',
   'queue',
   'diff',
+  'resource-tools',
   'reference',
 ];
 
@@ -190,6 +198,7 @@ function normalizeModelGroups(raw: unknown): Record<string, ModelElementGroup[]>
 }
 
 export interface ProjectStoreOptions {
+  onPackWarning?: PackSecurityWarning;
   /** Kept for API compatibility; folder projects write directly to disk. */
   workRoot?: string;
   /** 新建项目的工作模式；缺省 java（打开项目时以磁盘内容为准）。 */
@@ -445,8 +454,9 @@ export class ProjectStore {
    * 工作模式优先取 config.workMode；旧项目没有该字段时按磁盘布局识别。
    * 基岩模式不会读写 pack.mcmeta（packMeta 为空对象）。
    */
-  static async open(dirPath: string, _options: ProjectStoreOptions = {}): Promise<ProjectStore> {
+  static async open(dirPath: string, options: ProjectStoreOptions = {}): Promise<ProjectStore> {
     const resolved = path.resolve(dirPath);
+    if (!(await pathExists(resolved))) await recoverInterruptedRestore(resolved);
     if (!(await pathExists(resolved))) throw new Error(`路径不存在：${resolved}`);
     const stat = await fs.stat(resolved);
     if (stat.isFile()) {
@@ -454,9 +464,10 @@ export class ProjectStore {
         throw new Error('请选择一个材质包文件夹（或旧版 .mcproj 文件）');
       }
       const migrated = await ProjectStore.migrateContainer(resolved);
-      return ProjectStore.open(migrated);
+      return ProjectStore.open(migrated, options);
     }
 
+    await auditPackDirectory(resolved, options.onPackWarning, true);
     const configPath = path.join(resolved, PROJECT_INTERNAL_DIR, 'project.json');
     let config: ProjectConfig | null = null;
     // 旧 config 没有 workMode 时需要按磁盘内容补全并写回。
@@ -540,42 +551,37 @@ export class ProjectStore {
     const parsed = path.parse(zipPath);
     let folder = path.join(parsed.dir, parsed.name);
     if (await pathExists(folder)) folder = path.join(parsed.dir, `${parsed.name}-${Date.now().toString(36)}`);
-    await ensureDir(folder);
-    let entries: Map<string, Uint8Array>;
+    const staging = await fs.mkdtemp(path.join(parsed.dir, '.linghue-migrate-'));
     try {
-      entries = unpackZip(await fs.readFile(zipPath));
-    } catch (err) {
-      throw new Error(`旧版项目文件已损坏，无法解包：${(err as Error).message}`);
-    }
-    let config: ProjectConfig | null = null;
-    for (const [entryPath, data] of entries) {
-      if (entryPath === 'project.json') {
-        config = normalizeConfig(JSON.parse(strFromU8(data)) as ProjectConfig);
-        await ensureDir(path.join(folder, PROJECT_INTERNAL_DIR));
-        await writeFileAtomic(path.join(folder, PROJECT_INTERNAL_DIR, 'project.json'), jsonToBytes(config));
-      } else if (entryPath.startsWith('source/')) {
-        const rel = entryPath.slice('source/'.length);
-        assertSafeRelativePath(rel);
-        const target = resolveWithin(folder, rel);
+      let config: ProjectConfig | null = null;
+      const isMetadata = /^(?:snapshots|reference)\//;
+      const skip = (entry: string): boolean => entry !== 'project.json' && !entry.startsWith('source/') && !isMetadata.test(entry);
+      for await (const { path: entry, data } of readZipFile(zipPath, skip)) {
+        let target: string;
+        if (entry === 'project.json') {
+          config = normalizeConfig(JSON.parse(strFromU8(data)) as ProjectConfig);
+          target = path.join(staging, PROJECT_INTERNAL_DIR, 'project.json');
+        } else if (entry.startsWith('source/')) {
+          const relative = assertSafeRelativePath(entry.slice('source/'.length));
+          if (isInternalPath(relative)) throw new Error('旧版项目资源不能覆盖内部配置');
+          assertPackFile(relative, data);
+          target = resolveWithin(staging, relative);
+        } else {
+          target = resolveWithin(path.join(staging, PROJECT_INTERNAL_DIR), entry);
+        }
         await ensureDir(path.dirname(target));
-        await fs.writeFile(target, data);
-      } else if (entryPath.startsWith('snapshots/')) {
-        const rel = entryPath.slice('snapshots/'.length);
-        assertSafeRelativePath(rel);
-        const target = resolveWithin(path.join(folder, PROJECT_INTERNAL_DIR, 'snapshots'), rel);
-        await ensureDir(path.dirname(target));
-        await fs.writeFile(target, data);
-      } else if (entryPath.startsWith('reference/')) {
-        const rel = entryPath.slice('reference/'.length);
-        assertSafeRelativePath(rel);
-        const target = resolveWithin(path.join(folder, PROJECT_INTERNAL_DIR, 'reference'), rel);
-        await ensureDir(path.dirname(target));
-        await fs.writeFile(target, data);
+        await writeFileAtomic(target, entry === 'project.json' ? jsonToBytes(config) : data);
       }
+      const store = new ProjectStore(staging, config ?? defaultProjectConfig(path.basename(folder)));
+      await store.ensurePackMcmeta();
+      if (await pathExists(folder)) throw new Error('目标项目文件夹已存在');
+      await fs.rename(staging, folder);
+      return folder;
+    } catch (err) {
+      throw new Error('无法迁移旧版项目：' + (err as Error).message);
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
-    const store = new ProjectStore(folder, config ?? defaultProjectConfig(path.basename(folder)));
-    await store.ensurePackMcmeta();
-    return folder;
   }
 
   /** Copies this project (pack + metadata) to a new folder and re-points the store. */
@@ -810,18 +816,22 @@ export class ProjectStore {
 
   private assertProjectFile(rel: string): string {
     const safe = assertSafeRelativePath(rel);
+    assertPackFile(safe);
     if (isInternalPath(safe)) throw new Error(`不能直接编辑 LingHue 内部文件：${safe}`);
     return safe;
   }
 
   async readFile(rel: string): Promise<Uint8Array> {
     const safe = this.assertProjectFile(rel);
-    return fs.readFile(resolveWithin(this.rootPathValue, safe));
+    const data = await fs.readFile(await resolvePackFile(this.rootPathValue, safe));
+    assertPackFile(safe, data);
+    return data;
   }
 
   async writeFile(rel: string, data: Uint8Array): Promise<FileEntry> {
     const safe = this.assertProjectFile(rel);
-    const abs = resolveWithin(this.rootPathValue, safe);
+    assertPackFile(safe, data);
+    const abs = await resolvePackFile(this.rootPathValue, safe);
     await ensureDir(path.dirname(abs));
     await writeFileAtomic(abs, data);
     const entry: FileEntry = { path: safe, size: data.byteLength, hash: hashBytes(data) };
@@ -843,7 +853,7 @@ export class ProjectStore {
 
   async deleteFile(rel: string): Promise<void> {
     const safe = this.assertProjectFile(rel);
-    await fs.rm(resolveWithin(this.rootPathValue, safe), { force: true });
+    await fs.rm(await resolvePackFile(this.rootPathValue, safe), { force: true });
     this.index.delete(safe);
     this.touch();
   }
@@ -852,8 +862,9 @@ export class ProjectStore {
     const fromSafe = this.assertProjectFile(from);
     const toSafe = this.assertProjectFile(to);
     if (this.index.has(toSafe)) throw new Error(`目标文件已存在：${toSafe}`);
-    const fromAbs = resolveWithin(this.rootPathValue, fromSafe);
-    const toAbs = resolveWithin(this.rootPathValue, toSafe);
+    assertPackFile(toSafe, await this.readFile(fromSafe));
+    const fromAbs = await resolvePackFile(this.rootPathValue, fromSafe);
+    const toAbs = await resolvePackFile(this.rootPathValue, toSafe);
     await ensureDir(path.dirname(toAbs));
     await fs.rename(fromAbs, toAbs);
     const existing = this.index.get(fromSafe);
@@ -872,7 +883,7 @@ export class ProjectStore {
   /** Creates an empty project folder (visible even without any files). */
   async createFolder(rel: string): Promise<void> {
     const safe = this.assertProjectFile(rel);
-    const abs = resolveWithin(this.rootPathValue, safe);
+    const abs = await resolvePackFile(this.rootPathValue, safe);
     if (await pathExists(abs)) {
       const stat = await fs.stat(abs);
       if (!stat.isDirectory()) throw new Error(`同名文件已存在：${safe}`);
@@ -885,29 +896,137 @@ export class ProjectStore {
 
   /** Replaces the whole pack content (used by snapshot restore). */
   async replaceAllFiles(files: Array<{ path: string; data: Uint8Array }>): Promise<void> {
-    const existing = await walkFiles(this.rootPathValue);
-    for (const rel of existing) {
-      if (isInternalPath(rel)) continue;
-      await fs.rm(resolveWithin(this.rootPathValue, rel), { force: true });
-    }
+    const targets = new Map<string, Uint8Array>();
     for (const file of files) {
       const safe = this.assertProjectFile(file.path);
-      const abs = resolveWithin(this.rootPathValue, safe);
-      await ensureDir(path.dirname(abs));
-      await writeFileAtomic(abs, file.data);
+      assertPackFile(safe, file.data);
+      targets.set(safe, file.data);
     }
-    // A restored pack.mcmeta must still agree with the current project config
-    // (snapshot restore does not roll the config version back).
-    if (files.some((file) => file.path === 'pack.mcmeta')) {
-      await this.loadPackMeta();
-      await this.writePackMetaFile(this.packMetaValue);
-    }
-    await this.rebuildIndex();
+
+    let replacement!: ProjectStore;
+    await replaceProjectDirectory(this.rootPathValue, async (staging) => {
+      for (const dir of await walkDirectories(this.rootPathValue)) {
+        await ensureDir(resolveWithin(staging, dir));
+      }
+      for (const [relative, data] of targets) {
+        const absolute = resolveWithin(staging, relative);
+        await ensureDir(path.dirname(absolute));
+        await writeFileAtomic(absolute, data);
+      }
+
+      replacement = new ProjectStore(staging, this.configValue);
+      replacement.packMetaValue = this.packMetaValue;
+      replacement.packFormatValue = this.packFormatValue;
+      // Snapshot contents do not roll back the current project version.
+      if (targets.has('pack.mcmeta')) {
+        await replacement.loadPackMeta();
+        await replacement.writePackMetaFile(replacement.packMetaValue);
+      }
+      await replacement.rebuildIndex();
+
+      // Keep configuration, reference and snapshot history, work modes and
+      // other hidden project metadata alongside the restored resource files.
+      for (const entry of await fs.readdir(this.rootPathValue, { withFileTypes: true })) {
+        if (!entry.name.startsWith('.')) continue;
+        await fs.cp(path.join(this.rootPathValue, entry.name), path.join(staging, entry.name), {
+          recursive: true,
+          verbatimSymlinks: true,
+          preserveTimestamps: true,
+        });
+      }
+      if (process.platform !== 'win32') {
+        await fs.chmod(staging, (await fs.stat(this.rootPathValue)).mode & 0o777);
+      }
+    });
+
+    this.index = replacement.index;
+    this.directoriesValue = replacement.directoriesValue;
+    this.packMetaValue = replacement.packMetaValue;
+    this.packFormatValue = replacement.packFormatValue;
     this.touch();
   }
 
   async resyncIndex(): Promise<void> {
     await this.rebuildIndex();
+    this.touch();
+  }
+
+  async applyResourceEdits(edits: ResourceEdit[], moves: ReadonlyArray<{ from: string; to: string }> = []): Promise<void> {
+    const seen = new Set<string>();
+    const prepared = [];
+    for (const edit of edits) {
+      const path = this.assertProjectFile(edit.path);
+      if (path === 'pack.mcmeta' || seen.has(path.toLowerCase())) throw new Error('无法批量修改该路径：' + path);
+      seen.add(path.toLowerCase());
+      const absolute = await resolvePackFile(this.rootPathValue, path);
+      const original = await fs.readFile(absolute).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if ((original ? hashBytes(original) : null) !== edit.expectedHash) {
+        throw new Error('文件已变化，请刷新后重试：' + path);
+      }
+      if (edit.data !== null) assertPackFile(path, edit.data);
+      prepared.push({ ...edit, path, absolute, original });
+    }
+    const renamed = new Map(moves.map(({ from, to }) => [from, to]));
+    const groups = this.configValue.materialGroups;
+    let nextConfig: ProjectConfig | undefined;
+    if (groups && renamed.size) {
+      const next = Object.fromEntries(Object.entries(groups).map(([path, material]) => [
+        renamed.get(path) ?? path,
+        {
+          ...material,
+          normal: renamed.get(material.normal) ?? material.normal,
+          height: renamed.get(material.height) ?? material.height,
+          roughnessMap: renamed.get(material.roughnessMap) ?? material.roughnessMap,
+          metalnessMap: renamed.get(material.metalnessMap) ?? material.metalnessMap,
+          emissionMap: renamed.get(material.emissionMap) ?? material.emissionMap,
+        },
+      ]));
+      if (JSON.stringify(next) !== JSON.stringify(groups)) {
+        nextConfig = { ...this.configValue, materialGroups: next, updatedAt: new Date().toISOString() };
+        const relative = PROJECT_INTERNAL_DIR + '/project.json';
+        const absolute = await resolvePackFile(this.rootPathValue, relative);
+        const original = await fs.readFile(absolute);
+        prepared.push({ path: relative, absolute, original, expectedHash: hashBytes(original), data: jsonToBytes(nextConfig) });
+      }
+    }
+
+    const applied: typeof prepared = [];
+    try {
+      for (const edit of prepared) {
+        if (edit.data === null) await fs.unlink(edit.absolute);
+        else await writeFileAtomic(edit.absolute, edit.data);
+        applied.push(edit);
+      }
+    } catch (error) {
+      const failed: typeof prepared = [];
+      for (const edit of applied.reverse()) {
+        try {
+          if (edit.original === null) await fs.unlink(edit.absolute);
+          else await writeFileAtomic(edit.absolute, edit.original);
+        } catch {
+          failed.push(edit);
+        }
+      }
+      if (failed.length) {
+        const backup = await fs.mkdtemp(path.join(this.internalRoot, 'resource-edit-backup-'));
+        for (const edit of failed) {
+          if (edit.original) await writeFileAtomic(resolveWithin(backup, edit.path), edit.original);
+        }
+        throw new Error('部分操作回滚失败，备份位于 ' + backup, { cause: error });
+      }
+      throw error;
+    }
+
+    for (const { path, data } of prepared) {
+      if (isInternalPath(path)) continue;
+      if (data === null) this.index.delete(path);
+      else this.index.set(path, { path, size: data.byteLength, hash: hashBytes(data) });
+    }
+    if (nextConfig) this.configValue = nextConfig;
+    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((relative) => !isInternalPath(relative));
     this.touch();
   }
 
@@ -983,19 +1102,27 @@ export class ProjectStore {
     await writeFileAtomic(path.join(this.snapshotsRoot, 'manifest.json'), jsonToBytes(manifest));
   }
 
+  private async resolveBlob(hash: string): Promise<string> {
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('快照文件的校验值格式无效');
+    return resolvePackFile(this.rootPathValue, PROJECT_INTERNAL_DIR + '/snapshots/blobs/' + hash);
+  }
+
   async writeBlob(hash: string, data: Uint8Array): Promise<void> {
-    const target = path.join(this.blobsDir, hash);
+    const target = await this.resolveBlob(hash);
     if (await pathExists(target)) return;
+    if (hashBytes(data) !== hash) throw new Error('源文件已变化，请重新扫描项目后创建快照');
     await ensureDir(this.blobsDir);
     await writeFileAtomic(target, data);
   }
 
   async readBlob(hash: string): Promise<Uint8Array> {
-    return fs.readFile(path.join(this.blobsDir, hash));
+    const data = await fs.readFile(await this.resolveBlob(hash));
+    if (hashBytes(data) !== hash) throw new Error('快照文件校验失败，原项目文件已保留');
+    return data;
   }
 
   async hasBlob(hash: string): Promise<boolean> {
-    return pathExists(path.join(this.blobsDir, hash));
+    return pathExists(await this.resolveBlob(hash));
   }
 
   async loadReferenceManifest(): Promise<ReferenceManifest | null> {
@@ -1132,6 +1259,11 @@ export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
     // Editor metadata added in 0.5.0.4: old projects simply get an empty map.
     modelGroups: normalizeModelGroups(mergedSettings.modelGroups),
   };
+  const materialGroups = raw.materialGroups && typeof raw.materialGroups === 'object'
+    ? Object.fromEntries(Object.entries(raw.materialGroups)
+      .filter(([path, material]) => /\.png$/i.test(path) && material && typeof material === 'object')
+      .map(([path, material]) => [path, normalizePbrMaterial(material)]))
+    : undefined;
   return {
     ...defaults,
     ...raw,
@@ -1142,6 +1274,7 @@ export function normalizeConfig(raw: ProjectConfig): ProjectConfig {
       typeof raw.modePairPath === 'string' && raw.modePairPath.trim().length > 0 ? raw.modePairPath : undefined,
     packVersion: resolvePackVersion(raw.packVersion),
     uiState: normalizeProjectUiState(raw.uiState),
+    materialGroups,
     java: { ...defaults.java, ...(raw.java ?? {}) },
     bedrock: { ...defaults.bedrock, ...(raw.bedrock ?? {}) },
     settings,

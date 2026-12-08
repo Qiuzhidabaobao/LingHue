@@ -1,5 +1,5 @@
-import { existsSync, promises as fs } from 'node:fs';
-import { createWriteStream } from 'node:fs';
+import { promises as fs } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -11,6 +11,7 @@ import type {
   UpdatePreferences,
   UpdateState,
 } from '@shared/types';
+import { UPDATE_PUBLIC_KEY } from './updatePublicKey';
 import { ensureDir, writeFileAtomic } from '../utils/fsx';
 
 /** Public GitHub endpoint for the newest stable release (no token required). */
@@ -86,11 +87,7 @@ function pickInstaller(assets: UpdateAsset[]): UpdateAsset | null {
 }
 
 function pickChecksums(assets: UpdateAsset[]): UpdateAsset | null {
-  return (
-    assets.find((asset) => /sha256sums?\.txt$/i.test(asset.name)) ??
-    assets.find((asset) => /sha256/i.test(asset.name)) ??
-    null
-  );
+  return assets.find((asset) => asset.name === 'LingHue-update.json') ?? null;
 }
 
 /** Converts a GitHub `/releases/latest` payload into the renderer-facing shape. */
@@ -159,9 +156,13 @@ function normalizeInfo(raw: unknown, currentVersion: string): UpdateInfo | null 
 }
 
 function isAllowedDownloadUrl(url: string): boolean {
-  // Official assets are HTTPS; loopback HTTP is allowed so the download pipeline
-  // can be exercised against a local test server.
-  return /^https:\/\//i.test(url) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(url);
+  try {
+    const parsed = new URL(url);
+    return parsed.origin === 'https://github.com' &&
+      parsed.pathname.startsWith('/Qiuzhidabaobao/LingHue/releases/download/');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -188,6 +189,7 @@ export class UpdateService {
     userDataDir: string,
     currentVersion: string,
     fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = fetch,
+    private readonly publicKey: string = UPDATE_PUBLIC_KEY,
   ) {
     this.statePath = path.join(userDataDir, 'update-state.json');
     this.updatesDir = path.join(userDataDir, 'updates');
@@ -306,24 +308,41 @@ export class UpdateService {
     }
   }
 
-  /**
-   * Downloads the installer into `<userData>/updates`, hashing while streaming.
-   * When `SHA256SUMS.txt` exists the digest is verified before the file is
-   * moved into place, so a truncated download can never be launched.
-   */
+  private verifyManifest(text: string): { name: string; version: string; sha256: string } {
+    if (!this.publicKey) throw new Error('尚未配置发布公钥，请手动安装官方版本');
+    const envelope = JSON.parse(text);
+    if (!envelope || typeof envelope !== 'object') throw new Error('更新签名清单格式无效');
+    if (typeof envelope.payload !== 'string' || typeof envelope.signature !== 'string' ||
+        !crypto.verify(null, Buffer.from(envelope.payload), this.publicKey, Buffer.from(envelope.signature, 'base64'))) {
+      throw new Error('更新签名验证失败');
+    }
+    const { product, name, version, sha256 } = JSON.parse(envelope.payload);
+    if (product !== 'Qiuzhidabaobao/LingHue' ||
+        typeof name !== 'string' || !/^LingHue-[a-z0-9._-]+\.exe$/i.test(name) ||
+        typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.-]+)?$/i.test(version) ||
+        typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new Error('更新签名清单格式无效');
+    }
+    if (compareVersions(version, this.currentVersion) <= 0) throw new Error('安装包版本必须高于当前版本');
+    return { name, version, sha256 };
+  }
+
   async download(
     info: UpdateInfo,
     onProgress?: (progress: UpdateDownloadProgress) => void,
   ): Promise<UpdateDownloadResult> {
     if (!info.asset) throw new Error('该版本没有可下载的 Windows 安装包');
     if (!isAllowedDownloadUrl(info.asset.url)) throw new Error('更新包地址不合法');
+    if (info.checksumAsset?.name !== 'LingHue-update.json') throw new Error('发布版本缺少签名清单');
+    if (!this.publicKey) throw new Error('尚未配置发布公钥，请手动安装官方版本');
+    const signedManifest = await this.fetchText(info.checksumAsset.url);
+    const manifest = this.verifyManifest(signedManifest);
+    if (manifest.name !== info.asset.name || manifest.version !== trimVersion(info.latestVersion)) {
+      throw new Error('安装包名称或版本与签名清单不符');
+    }
     await ensureDir(this.updatesDir);
-    const safeName =
-      info.asset.name
-        .replace(/[\\/:*?"<>|]/g, '_')
-        .replace(/^[.\s]+|[.\s]+$/g, '') || `LingHue-${info.latestVersion}-win-x64.exe`;
-    const finalPath = path.join(this.updatesDir, safeName);
-    const partPath = `${finalPath}.part`;
+    const finalPath = path.join(this.updatesDir, manifest.name);
+    const partPath = path.join(this.updatesDir, crypto.randomUUID() + '.part');
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
@@ -376,77 +395,69 @@ export class UpdateService {
     });
 
     const sha256 = hash.digest('hex');
-    let checksumVerified = false;
-    if (info.checksumAsset) {
-      try {
-        const text = await this.fetchText(info.checksumAsset.url);
-        const line = text
-          .split(/\r?\n/)
-          .find((entry) => entry.toLowerCase().includes(info.asset!.name.toLowerCase()));
-        if (line) {
-          const expected = (line.match(/[a-f0-9]{64}/i)?.[0] ?? '').toLowerCase();
-          if (expected && expected !== sha256) {
-            await fs.rm(partPath, { force: true });
-            throw new Error('安装包 SHA-256 校验失败，文件可能损坏，请重新下载');
-          }
-          checksumVerified = Boolean(expected);
-        }
-      } catch (error) {
-        if (String(error).includes('SHA-256')) throw error;
-        console.warn('[update] 校验文件读取失败，跳过校验', error);
-      }
+    if (sha256 !== manifest.sha256) {
+      await fs.rm(partPath, { force: true });
+      throw new Error('安装包 SHA-256 校验失败');
     }
 
-    await fs.rm(finalPath, { force: true }).catch(() => undefined);
-    await fs.rename(partPath, finalPath);
+    try {
+      await writeFileAtomic(finalPath + '.signed.json', signedManifest);
+      await fs.rename(partPath, finalPath);
+    } finally {
+      await fs.rm(partPath, { force: true });
+    }
     onProgress?.({
       version: info.latestVersion,
       received,
       total: total || received,
       message: '下载完成，可以开始安装',
     });
-    return { filePath: finalPath, version: info.latestVersion, bytes: received, sha256, checksumVerified };
+    return { filePath: finalPath, version: info.latestVersion, bytes: received, sha256, checksumVerified: true };
   }
 
-  /**
-   * Scans the default download directory (`<userData>/updates`) for an installer
-   * newer than the running app. The startup check installs it before contacting
-   * GitHub, so a background download is picked up on the next launch.
-   */
+  private async verifyInstaller(filePath: string): Promise<string> {
+    const stat = await fs.lstat(filePath);
+    if (!stat.isFile()) throw new Error('安装包必须是普通文件');
+    const manifest = this.verifyManifest(await fs.readFile(filePath + '.signed.json', 'utf8'));
+    if (manifest.name !== path.basename(filePath)) throw new Error('安装包名称与签名清单不符');
+    const hash = crypto.createHash('sha256');
+    for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+    if (hash.digest('hex') !== manifest.sha256) throw new Error('安装包 SHA-256 校验失败');
+    return manifest.version;
+  }
+
   async findNewerLocalInstaller(): Promise<{ filePath: string; version: string } | null> {
-    let names: string[];
-    try {
-      names = await fs.readdir(this.updatesDir);
-    } catch {
-      return null;
-    }
+    if (!this.publicKey || !this.stateValue.preferences.autoCheck) return null;
+    const entries = await fs.readdir(this.updatesDir, { withFileTypes: true }).catch(() => []);
     let best: { filePath: string; version: string } | null = null;
-    for (const name of names) {
-      if (!/\.exe$/i.test(name) || /blockmap/i.test(name)) continue;
-      const match = /(\d+\.\d+\.\d+(?:\.\d+)?)/.exec(name);
-      if (!match) continue;
-      const version = match[1]!;
-      if (compareVersions(version, this.currentVersion) <= 0) continue;
-      if (!best || compareVersions(version, best.version) > 0) {
-        best = { filePath: path.join(this.updatesDir, name), version };
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.exe$/i.test(entry.name)) continue;
+      const filePath = path.join(this.updatesDir, entry.name);
+      try {
+        const version = await this.verifyInstaller(filePath);
+        if (version !== this.stateValue.preferences.skippedVersion &&
+            (!best || compareVersions(version, best.version) > 0)) {
+          best = { filePath, version };
+        }
+      } catch {
+        // Old downloads, incomplete downloads and modified files are ineligible.
       }
     }
     return best;
   }
 
-  /** Starts the NSIS installer detached; the caller quits the app afterwards. */
-  install(filePath: string): void {
-    if (!filePath || !existsSync(filePath)) throw new Error('安装包不存在，请重新下载');
-    if (process.platform !== 'win32') {
-      throw new Error('自动安装仅支持 Windows，请打开发布页面手动下载');
-    }
+  async install(filePath: string): Promise<void> {
     const resolved = path.resolve(filePath);
-    const root = path.resolve(this.updatesDir) + path.sep;
-    // Only ever launch an .exe that this service downloaded into its own folder.
-    if (!resolved.toLowerCase().startsWith(root.toLowerCase()) || !/\.exe$/i.test(resolved)) {
-      throw new Error('安装包路径不在更新目录内，已拒绝启动');
+    if (path.dirname(resolved) !== path.resolve(this.updatesDir) || !/\.exe$/i.test(resolved)) {
+      throw new Error('安装包路径不在更新目录内');
     }
+    await this.verifyInstaller(resolved);
+    if (process.platform !== 'win32') throw new Error('自动安装仅支持 Windows');
     const child = spawn(resolved, [], { detached: true, stdio: 'ignore', windowsHide: false });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
+    });
     child.unref();
   }
 }

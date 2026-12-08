@@ -17,6 +17,7 @@ import type {
   WorkModeConversionFile,
 } from '@shared/types';
 import { parseJsonText } from '@shared/jsonText';
+import { withVibrantVisuals } from '@shared/resourceTools';
 import {
   BEDROCK_VANILLA_ITEM_KEYS,
   BEDROCK_VANILLA_TERRAIN_KEYS,
@@ -909,7 +910,7 @@ function resolveBedrockVersions(
   };
 }
 
-function buildBedrockManifest(store: ProjectStore, versions: VersionData, targetVersion: string): GeneratedEntry {
+function buildBedrockManifest(store: ProjectStore, versions: VersionData, targetVersion: string, pbr = false): GeneratedEntry {
   const { version, minEngineVersion } = resolveBedrockVersions(versions, store.config, targetVersion);
   const description = packDescription(store);
   const manifest = {
@@ -930,7 +931,17 @@ function buildBedrockManifest(store: ProjectStore, versions: VersionData, target
       },
     ],
   };
-  return { path: 'manifest.json', data: jsonToBytes(manifest) };
+  return { path: 'manifest.json', data: jsonToBytes(pbr ? withVibrantVisuals(manifest) : manifest) };
+}
+
+async function hasBedrockPbr(store: ProjectStore): Promise<boolean> {
+  if (!store.getFileEntry('manifest.json')) return false;
+  try {
+    const manifest = parseJsonText(new TextDecoder().decode(await store.readFile('manifest.json'))) as { capabilities?: unknown };
+    return Array.isArray(manifest?.capabilities) && manifest.capabilities.includes('pbr');
+  } catch {
+    return false;
+  }
 }
 
 const BEDROCK_TERRAIN_ATLAS_PATH = 'textures/terrain_texture.json';
@@ -2006,6 +2017,9 @@ export async function validateExport(
         continue;
       }
       const rootKey = path.resolve(targetStore.root);
+      if (compareVersionIds(target.version, '1.21.120') < 0 && await hasBedrockPbr(targetStore)) {
+        addIssue({ severity: 'error', code: 'bedrock.pbr-version', message: 'Vibrant Visuals 材质包需要基岩版 1.21.120 或更高版本' });
+      }
       if (!countedDirectRoots.has(rootKey)) {
         countedDirectRoots.add(rootKey);
         const count = targetStore.listFiles().length;
@@ -2329,11 +2343,15 @@ export async function runExport(
       throw new Error('基岩工作模式不能导出 Java 包，请先切换回 Java 工作模式');
     }
     const fileCount = store.listFiles().length;
+    const pbr = await hasBedrockPbr(store);
+    if (pbr && compareVersionIds(request.target.version, '1.21.120') < 0) {
+      throw new Error('Vibrant Visuals 材质包需要基岩版 1.21.120 或更高版本');
+    }
     onProgress?.({ done: 0, total: fileCount, message: `正在打包基岩资源包（${fileCount} 个文件）…` });
     // 派生工作目录的 manifest 是转换时生成的；本次导出目标版本可能不同，
     // 只在内存里替换 manifest，不修改工作目录文件。
     const manifestOverride = store.config.modePairPath
-      ? buildBedrockManifest(store, versions, request.target.version).data
+      ? buildBedrockManifest(store, versions, request.target.version, pbr).data
       : undefined;
     const result = await runDirectPackExport(
       store,

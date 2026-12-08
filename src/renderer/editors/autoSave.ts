@@ -8,6 +8,7 @@ import type { WorkspaceEditor } from '../store/uiStore'
 import { useModelSession } from './model/session'
 import { useTextureEditorStore } from './texture/state/editorStore'
 import { saveTexture } from './texture/state/loadSave'
+import { isMapEditor } from './materialMaps/maps'
 
 /** 上一个编辑器是否有需要自动保存的修改。 */
 export function shouldSaveBeforeSwitch(prev: WorkspaceEditor | null): boolean {
@@ -16,7 +17,7 @@ export function shouldSaveBeforeSwitch(prev: WorkspaceEditor | null): boolean {
     const session = useModelSession.getState()
     return session.dirty && !session.saving
   }
-  if (prev === 'texture' || prev === 'animation') {
+  if (prev === 'texture' || prev === 'animation' || isMapEditor(prev)) {
     return useTextureEditorStore.getState().doc?.dirty === true
   }
   return false

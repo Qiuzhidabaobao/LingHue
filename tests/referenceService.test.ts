@@ -53,6 +53,24 @@ afterEach(async () => {
 });
 
 describe('referenceService (M5 §4.5 原版包导入)', () => {
+  it('enforces the shared 500 MB archive ceiling', () => {
+    expect(MAX_REFERENCE_BYTES).toBe(500_000_000);
+  });
+
+  it('rejects an unsafe reference archive without replacing the current reference', async () => {
+    const current = await newStore();
+    const filename = 'assets/minecraft/textures/block/stone.png';
+    const normal = await writeZip('normal.zip', [{ path: filename, data: bytes([1, 2, 3]) }]);
+    await importReference(current, 'zip', normal);
+    const unsafe = await writeZip('unsafe.zip', [
+      { path: filename, data: bytes([4, 5, 6]) },
+      { path: 'assets/minecraft/textures/setup.ps1', data: bytes([1]) },
+    ]);
+
+    await expect(importReference(current, 'zip', unsafe)).rejects.toThrow('setup.ps1');
+    expect(await readReferenceFile(current, filename)).toEqual(bytes([1, 2, 3]));
+  });
+
   it('indexes every non-sound asset, root pack files and normalises paths', async () => {
     const current = await newStore();
     const jarPath = await writeZip('vanilla.jar', [

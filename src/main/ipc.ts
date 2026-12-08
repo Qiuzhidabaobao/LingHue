@@ -40,6 +40,10 @@ import {
   switchProjectWorkMode,
 } from './services/workMode';
 import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
+import { isTrustedRenderer } from './window';
+import { assertPackFile } from './services/packSecurity';
+import { planResourceRename } from './services/resourceRename';
+import type { ResourceEdit } from '@shared/resourceTools';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
 import { VersionService } from './services/versionService';
@@ -247,7 +251,7 @@ export async function runStartupUpdateCheck(): Promise<void> {
           `发现本地新版本安装包 v${local.version}`,
           local.filePath,
         );
-        updateService.install(local.filePath);
+        await updateService.install(local.filePath);
         setTimeout(() => app.quit(), 900);
         return;
       }
@@ -273,6 +277,11 @@ export async function runStartupUpdateCheck(): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     getLogService().warn('update', '启动时检查更新失败（已忽略）', message);
   }
+}
+
+function reportPackWarning(message: string): void {
+  getLogService().warn('project', '材质包安全提醒', message);
+  emit({ type: 'pack:security-warning', message });
 }
 
 function emit(event: AppEvent): void {
@@ -468,17 +477,33 @@ async function resolveExportStores(
   };
 }
 
-const wrap = <T>(fn: (...args: never[]) => Promise<T>) => {
-  return async (_event: Electron.IpcMainInvokeEvent, ...args: unknown[]): Promise<T> => {
-    try {
+const activeInvocations = new Set<Promise<unknown>>();
+let exclusiveInvocation: Promise<unknown> | null = null;
+
+const wrap = <T>(fn: (...args: never[]) => Promise<T>, exclusive = false) => {
+  return async (event: Electron.IpcMainInvokeEvent, ...args: unknown[]): Promise<T> => {
+    if (!isTrustedRenderer(event, getWindow())) throw new Error('调用来源未经授权');
+    while (exclusiveInvocation) await exclusiveInvocation.catch(() => undefined);
+
+    const run = async (): Promise<T> => {
+      if (!isTrustedRenderer(event, getWindow())) throw new Error('调用来源未经授权');
       updateWindowTitle(store);
-      return await (fn as unknown as (...a: unknown[]) => Promise<T>)(...args);
+      return (fn as unknown as (...a: unknown[]) => Promise<T>)(...args);
+    };
+    const invocation = exclusive ? Promise.allSettled(activeInvocations).then(run) : run();
+    if (exclusive) exclusiveInvocation = invocation;
+    else activeInvocations.add(invocation);
+    try {
+      return await invocation;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Optional files (e.g. `*.png.mcmeta`) are probed with read-file; ENOENT is
       // a normal answer for those, so keep the log clean.
       if (!/ENOENT/.test(message)) console.error('[ipc]', message);
       throw new Error(message);
+    } finally {
+      if (exclusiveInvocation === invocation) exclusiveInvocation = null;
+      activeInvocations.delete(invocation);
     }
   };
 };
@@ -548,8 +573,11 @@ function scheduleMinecraftReference(target: ProjectStore): void {
           undefined,
           { source, env: process.env },
         );
+        while (exclusiveInvocation) await exclusiveInvocation.catch(() => undefined);
         if (token !== autoReferenceToken || store !== target) return;
-        const summary = await reference.importReference(target, 'jar', jar.jarPath);
+        const importing = reference.importReference(target, 'jar', jar.jarPath, reportPackWarning);
+        activeInvocations.add(importing);
+        const summary = await importing.finally(() => activeInvocations.delete(importing));
         if (token !== autoReferenceToken || store !== target) return;
         getLogService().info(
           'reference',
@@ -829,7 +857,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.projectOpen,
     wrap(async (dirPath: string) => {
       await closeCurrent();
-      store = await ProjectStore.open(dirPath);
+      store = await ProjectStore.open(dirPath, { onPackWarning: reportPackWarning });
       await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
@@ -878,7 +906,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       await closeCurrent();
       store = await importPack(request, (progress) => {
         emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
-      });
+      }, reportPackWarning);
       await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
@@ -985,6 +1013,25 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (from: string, to: string) => requireStore().renameFile(from, to)),
   );
 
+  ipcMain.handle(IPC.projectResourceEdits, wrap(async (root: string, edits: ResourceEdit[]) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    await current.applyResourceEdits(edits);
+  }, true));
+  ipcMain.handle(IPC.projectResourceRenamePreview, wrap(async (root: string, from: string, name: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    return (await planResourceRename(current, from, name)).preview;
+  }));
+  ipcMain.handle(IPC.projectResourceRename, wrap(async (root: string, from: string, name: string, revision: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    const { preview, edits } = await planResourceRename(current, from, name);
+    if (preview.revision !== revision || preview.warnings.length) throw new Error('引用或目标文件已变化，请重新检查');
+    await current.applyResourceEdits(edits, preview.moves);
+    return preview.to;
+  }, true));
+
   ipcMain.handle(
     IPC.projectUpdateConfig,
     wrap(async (patch: Partial<ProjectConfig>) => {
@@ -1066,7 +1113,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       await snapshots.restoreAll(current, snapshotId);
       updateWindowTitle(current);
       return current.sessionInfo();
-    }),
+    }, true),
   );
 
   ipcMain.handle(
@@ -1347,7 +1394,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         getLogService().info(
           'update',
           `更新包下载完成：${result.filePath}`,
-          `SHA-256 ${result.sha256}${result.checksumVerified ? '（已与 SHA256SUMS 核对）' : '（发布页没有校验文件）'}`,
+          `SHA-256 ${result.sha256}（发布签名和文件摘要已验证）`,
         );
         emit({ type: 'update:downloaded', result });
         return result;
@@ -1364,7 +1411,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.updateInstall,
     wrap(async (filePath: string) => {
       getLogService().info('update', '启动安装程序', filePath);
-      getUpdateService().install(filePath);
+      await getUpdateService().install(filePath);
       // Give the installer a moment to start before closing the current app.
       setTimeout(() => app.quit(), 900);
       return true;
@@ -1385,7 +1432,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.referenceImport,
     wrap(async (kind: ReferenceSourceKind, sourcePath: string) => {
       const current = requireStore();
-      await reference.importReference(current, kind, sourcePath);
+      await reference.importReference(current, kind, sourcePath, reportPackWarning);
       return current.sessionInfo();
     }),
   );
@@ -1453,6 +1500,13 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.shellOpenPath,
     wrap(async (target: string) => {
+      const stat = await fs.promises.lstat(target);
+      if (!stat.isDirectory()) {
+        if (!stat.isFile() || !/.txt$/i.test(target)) {
+          throw new Error('材质包安全检查已阻止系统打开：仅支持目录和 TXT 报告');
+        }
+        assertPackFile(path.basename(target), await fs.promises.readFile(target));
+      }
       await shell.openPath(target);
     }),
   );

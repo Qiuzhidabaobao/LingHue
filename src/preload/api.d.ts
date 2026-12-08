@@ -1,3 +1,4 @@
+import type { ResourceEdit, ResourceRenamePreview } from '@shared/resourceTools';
 import type {
   AppEvent,
   AppInfo,
@@ -94,6 +95,9 @@ export interface LingHueApi {
     importFile(sourcePath: string, targetPath: string): Promise<FileEntry>;
     deleteFile(path: string): Promise<void>;
     renameFile(from: string, to: string): Promise<FileEntry>;
+    applyResourceEdits(root: string, edits: ResourceEdit[]): Promise<void>;
+    previewResourceRename(root: string, from: string, name: string): Promise<ResourceRenamePreview>;
+    applyResourceRename(root: string, from: string, name: string, revision: string): Promise<string>;
     updateConfig(patch: Partial<ProjectConfig>): Promise<ProjectConfig>;
     /** Persist an edited pack.mcmeta (multi-version support / overlays / description). */
     updatePackMeta(meta: PackMeta): Promise<ProjectSessionInfo>;

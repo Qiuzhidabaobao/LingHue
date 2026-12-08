@@ -142,6 +142,7 @@ const BEDROCK_RAW: Array<{ id: string; version: [number, number, number]; minEng
   { id: '1.21.70', version: [1, 21, 70], minEngine: [1, 21, 70] },
   { id: '1.21.80', version: [1, 21, 80], minEngine: [1, 21, 80] },
   { id: '1.21.90', version: [1, 21, 90], minEngine: [1, 21, 90] },
+  { id: '1.21.120', version: [1, 21, 120], minEngine: [1, 21, 120] },
 ];
 
 const JAVA_ORDER = new Map<string, number>(JAVA_RAW.map((v, i) => [v.id, i + 1]));

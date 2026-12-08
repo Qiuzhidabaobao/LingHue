@@ -7,7 +7,6 @@ import { EditorToolbar } from './components/EditorToolbar';
 import { FrameStrip } from './components/FrameStrip';
 import { useTextureShortcuts } from './hooks/useTextureShortcuts';
 import {
-  importAnimationMetaFromDisk,
   loadTexture,
   refreshReferenceForActive,
   stashCurrentDraft,
@@ -22,31 +21,20 @@ export interface TextureEditorProps {
    * animation properties are one click away.
    */
   focus?: 'paint' | 'animation';
+  materialPreview?: React.ReactNode;
+  showDrawing?: boolean;
+  toggleDrawing?(): void;
 }
 
 /** Prompt shown above the canvas when 动画 is opened for a still texture. */
 function AnimationEmptyBar(): React.ReactElement {
-  const notify = useUiStore((s) => s.notify);
   const state = useTextureEditorStore.getState;
 
   return (
     <div className="lh-tex-anim-bar">
       <span className="lh-tex-anim-bar-title">当前贴图还没有动画</span>
       <button className="lh-btn sm" onClick={() => state().createAnimation()}>
-        从当前贴图创建
-      </button>
-      <button
-        className="lh-btn sm ghost"
-        title="读取同名 .mcmeta 的 animation 字段"
-        onClick={() => {
-          void (async () => {
-            const result = await importAnimationMetaFromDisk();
-            if (result.ok) notify('success', '已从文件中创建动画', '来自同名 .mcmeta');
-            else notify('error', '从文件中创建动画失败', result.error);
-          })();
-        }}
-      >
-        从文件中创建动画
+        创建动画
       </button>
       <span className="lh-hint">创建后会写入 .mcmeta，并在「写回项目」时一并保存。</span>
     </div>
@@ -54,7 +42,7 @@ function AnimationEmptyBar(): React.ReactElement {
 }
 
 /** §4.3 pixel editor: layers, tools, undo, palette, symmetry, animation. */
-export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.ReactElement {
+export function TextureEditor({ focus = 'paint', materialPreview, showDrawing, toggleDrawing }: TextureEditorProps): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const activeSource = useProjectStore((s) => s.activeSource);
   const projectPath = useProjectStore((s) => s.info?.filePath ?? null);
@@ -67,7 +55,7 @@ export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.Re
   const setSidebarTab = useWorkspaceSidebarStore((s) => s.setTab);
   const setStatus = useUiStore((s) => s.setStatus);
   const projectRef = useRef<string | null>(null);
-  useTextureShortcuts();
+  useTextureShortcuts(Boolean(materialPreview && showDrawing));
 
   useEffect(() => {
     if (focus !== 'animation') return;
@@ -121,6 +109,8 @@ export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.Re
     setStatus({ coords: '—' });
   }, [doc?.path, setStatus]);
 
+  if (!doc && materialPreview) return <div className="lh-panel lh-tex-editor">{materialPreview}</div>;
+
   if (!doc) {
     if (!activePath || !/\.png$/i.test(activePath)) {
       return (
@@ -168,8 +158,16 @@ export function TextureEditor({ focus = 'paint' }: TextureEditorProps): React.Re
       <div className="lh-tex-shell">
         <EditorToolbar />
         <div className="lh-tex-main">
-          <CanvasStage />
-          {doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null}
+          {materialPreview && (
+            <div className="lh-tex-anim-bar" role="group" aria-label="贴图画布">
+              <button type="button" className="lh-btn ghost sm" onClick={toggleDrawing}>
+                {showDrawing ? '返回生成预览' : '绘制原图'}
+              </button>
+            </div>
+          )}
+          {(!materialPreview || showDrawing) && <CanvasStage />}
+          {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
+          {materialPreview && <div className="lh-map-preview-slot" hidden={showDrawing}>{materialPreview}</div>}
         </div>
       </div>
     </div>

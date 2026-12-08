@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileEntry, ProgressState } from '@shared/types';
+import { overlayDirectories } from '@shared/packmeta';
+import { javaAsset, type ResourceRenamePreview } from '@shared/resourceTools';
 import { Modal } from './ui/Modal';
 import {
   createProjectFile,
@@ -371,11 +373,18 @@ export function RenameDialog({
   onClose(): void;
 }): React.ReactElement {
   const [value, setValue] = useState(path);
+  const [plan, setPlan] = useState<ResourceRenamePreview>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refresh = useProjectStore((s) => s.refresh);
   const setActivePath = useProjectStore((s) => s.setActivePath);
   const notify = useUiStore((s) => s.notify);
+  const info = useProjectStore((s) => s.info);
+  const asset = info && info.config.workMode !== 'bedrock' ? javaAsset(path, overlayDirectories(info.packMeta)) : null;
+  const candidate = value.trim();
+  const supportsPreview = asset && asset.kind !== 'blockstate' && /^(?:block|blocks)\//.test(asset.asset) &&
+    candidate.slice(0, candidate.lastIndexOf('/') + 1) === path.slice(0, path.lastIndexOf('/') + 1) &&
+    candidate.endsWith('.' + asset.extension);
 
   const doRename = async (): Promise<void> => {
     const target = value.trim().replace(/\\/g, '/');
@@ -386,13 +395,25 @@ export function RenameDialog({
     setBusy(true);
     setError(null);
     try {
-      const result = await renameProjectFile(files, path, target);
+      let updates = 0;
+      if (supportsPreview && info) {
+        const name = target.slice(target.lastIndexOf('/') + 1, -(asset.extension.length + 1));
+        if (!plan || plan.to !== target) {
+          setPlan(await api.project.previewResourceRename(info.filePath, path, name));
+          return;
+        }
+        if (plan.warnings.length) return;
+        await api.project.applyResourceRename(info.filePath, path, name, plan.revision);
+        updates = plan.references.length;
+      } else {
+        updates = (await renameProjectFile(files, path, target)).updated.length;
+      }
       await refresh();
       setActivePath(target);
       notify(
         'success',
         '已重命名',
-        result.updated.length > 0 ? `同时更新了 ${result.updated.length} 处引用` : '没有需要更新的引用',
+        updates > 0 ? `同时更新了 ${updates} 个引用文件` : '没有需要更新的引用',
       );
       onClose();
     } catch (err) {
@@ -412,8 +433,8 @@ export function RenameDialog({
           <button className="lh-btn ghost" onClick={onClose}>
             取消
           </button>
-          <button className="lh-btn primary" disabled={busy} onClick={() => void doRename()}>
-            重命名
+          <button className="lh-btn primary" disabled={busy || !!plan?.warnings.length} onClick={() => void doRename()}>
+            {supportsPreview && !plan ? '预览引用' : '重命名'}
           </button>
         </>
       }
@@ -424,7 +445,7 @@ export function RenameDialog({
           autoFocus
           className="lh-mono"
           value={value}
-          onChange={(e) => setValue(e.target.value.replace(/\\/g, '/'))}
+          onChange={(e) => { setValue(e.target.value.replace(/\\/g, '/')); setPlan(undefined); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') void doRename();
           }}
@@ -433,6 +454,13 @@ export function RenameDialog({
       <div className="lh-hint">
         重命名贴图或模型时，会自动改写引用它的模型 `textures` 槽、`parent` 链与 blockstate 的模型引用（§4.7）。
       </div>
+      {plan && (
+        <div className="lh-resource-list">
+          {plan.moves.map(({ from, to }) => <div key={from}>{from} → {to}</div>)}
+          {plan.references.map(({ path: reference, count }) => <div key={reference}>{reference} · {count} 处引用</div>)}
+          {plan.warnings.map((warning) => <div role="alert" key={warning}>{warning}</div>)}
+        </div>
+      )}
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
   );

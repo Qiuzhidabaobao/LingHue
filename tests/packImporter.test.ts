@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { packZip } from '@main/utils/zip';
+import { MAX_ARCHIVE_BYTES, packZip } from '@main/utils/zip';
 import { importPack } from '@main/services/packImporter';
 
 let tempRoot: string;
@@ -35,6 +35,17 @@ function resourcePackZipExtras(): Array<{ path: string; data: Uint8Array }> {
 }
 
 describe('packImporter（导入已有材质包 / 目录即包）', () => {
+  it('rejects archives whose total unpacked size exceeds 500 MB before creating the destination', async () => {
+    const zip = Buffer.from(packZip(resourcePackZipExtras()));
+    const centralDirectory = zip.readUInt32LE(zip.length - 6);
+    zip.writeUInt32LE(MAX_ARCHIVE_BYTES, centralDirectory + 24);
+    const file = path.join(tempRoot, 'oversized.zip');
+    await fs.writeFile(file, zip);
+
+    await expect(importPack({ sourcePath: file, kind: 'zip' })).rejects.toThrow('500 MB');
+    expect(await fs.readdir(tempRoot)).toEqual(['oversized.zip']);
+  });
+
   it('opens an existing pack folder in place', async () => {
     const packDir = path.join(tempRoot, 'MyExistingPack');
     await fs.mkdir(path.join(packDir, 'assets', 'minecraft', 'textures', 'block'), { recursive: true });
@@ -52,6 +63,49 @@ describe('packImporter（导入已有材质包 / 目录即包）', () => {
     // Files outside LingHue's editable categories are preserved on folder import.
     expect(paths).toContain('assets/minecraft/sounds/custom.ogg');
     expect(await fs.readdir(path.join(packDir, '.linghue'))).toContain('project.json');
+  });
+
+  it('warns about unfamiliar file types and keeps ordinary pack metadata', async () => {
+    const zipPath = path.join(tempRoot, 'unusual.zip');
+    await fs.writeFile(zipPath, packZip([
+      ...resourcePackZipExtras(),
+      { path: 'assets/minecraft/extra.custom', data: encoder.encode('notes') },
+    ]));
+    const warnings: string[] = [];
+    const store = await importPack({ sourcePath: zipPath, kind: 'zip' }, undefined, (warning) => warnings.push(warning));
+    stores.push(store);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('extra.custom');
+    expect(store.getFileEntry('assets/minecraft/extra.custom')).toBeDefined();
+  });
+
+  it.each([
+    ['assets/minecraft/textures/setup.CMD', encoder.encode('echo blocked')],
+    ['assets/minecraft/textures/stone.png', Uint8Array.of(0x7f, 0x45, 0x4c, 0x46)],
+    ['assets/minecraft/functions/example.mcfunction', encoder.encode('say blocked')],
+    ['manifest.json', encoder.encode('{"modules":[{"type":"script"}]}')],
+  ])('blocks unsafe archive entry %s before creating the project', async (file, data) => {
+    const zipPath = path.join(tempRoot, 'unsafe.zip');
+    await fs.writeFile(zipPath, packZip([
+      ...resourcePackZipExtras(),
+      { path: file, data },
+    ]));
+    await expect(importPack({ sourcePath: zipPath, kind: 'zip' })).rejects.toThrow('安全检查已阻止');
+    expect(await fs.readdir(tempRoot)).toEqual(['unsafe.zip']);
+  });
+
+  it('blocks linked directories in imported folders and in an already open project', async () => {
+    const folder = path.join(tempRoot, 'pack');
+    const outside = path.join(tempRoot, 'outside');
+    await fs.mkdir(folder);
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(folder, 'pack.mcmeta'), '{"pack":{"pack_format":15,"description":"pack"}}');
+    const store = await importPack({ sourcePath: folder, kind: 'folder' });
+    stores.push(store);
+    await fs.symlink(outside, path.join(folder, 'linked'), 'junction');
+    await expect(importPack({ sourcePath: folder, kind: 'folder' })).rejects.toThrow('目录联接');
+    await expect(store.writeFile('linked/escape.txt', encoder.encode('blocked'))).rejects.toThrow('目录联接');
+    expect(await fs.readdir(outside)).toEqual([]);
   });
 
   it('extracts a resource pack zip completely (sounds kept)', async () => {

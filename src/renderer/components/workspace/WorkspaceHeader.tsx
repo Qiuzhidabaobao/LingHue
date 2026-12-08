@@ -167,6 +167,7 @@ export function WorkspaceHeader(): React.ReactElement {
         { key: 'preview', label: '预览', run: () => openEditor('preview') },
         { key: 'diff', label: '文件对比', run: () => openEditor('diff') },
         { key: 'queue', label: '绘制队列', run: () => openEditor('queue') },
+        { key: 'resource-tools', label: '资源工具', run: () => openEditor('resource-tools') },
         { divider: true },
         { key: 'settings', label: '设置…', run: () => setDialog('settings', true) },
       ],
