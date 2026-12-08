@@ -155,12 +155,14 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* Only the element list / split panes scroll; the page itself never does. */
+  overflow: hidden;
 }
 
 .lh-mws-upper {
-  flex: 0 0 196px;
+  /* About 196px by content, but may shrink on short windows so the split
+     below still gets its minimum heights. */
+  flex: 0 1 196px;
   min-height: 150px;
   max-height: 230px;
   display: flex;
@@ -395,22 +397,18 @@
 
 /* ---------- face panel (元素 → 贴图 / 属性 → 面属性) ---------- */
 
+/* The draggable split divider draws the line; no extra border here. */
 .lh-mws-facepanel {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 10px 16px 14px;
-  border-bottom: 1px solid var(--mws-border);
 }
 
 .lh-mws-props-page .lh-mws-face-panel {
   flex: 0 0 auto;
   overflow: visible;
   padding: 0;
-}
-
-.lh-mws-props-page .lh-mws-facepanel {
-  border-bottom: 0;
 }
 
 .lh-mws-facepanel-head {
@@ -958,13 +956,13 @@
 
 /* ---------- texture slots ---------- */
 
+/* 贴图库 fills the lower split pane; the divider itself draws the top rule. */
 .lh-mws-slots {
-  flex: 0 0 auto;
-  max-height: 190px;
+  flex: 1 1 0;
   min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
-  border-top: 1px solid var(--mws-border);
   padding: 6px 0 8px;
 }
 
@@ -982,6 +980,15 @@
 
 .lh-mws-slot:hover {
   background: var(--lh-panel-2, #0b1a24);
+}
+
+/* Rows with a resolvable PNG can be dragged onto the UV area above. */
+.lh-mws-slot.is-draggable {
+  cursor: grab;
+}
+
+.lh-mws-slot.is-draggable:active {
+  cursor: grabbing;
 }
 
 .lh-mws-slot-ref {
@@ -1096,9 +1103,20 @@
 /* ---------- 属性 page ---------- */
 
 .lh-mws-props-page {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* The page itself scrolls only as a last resort: when the 异常 list expands
+     beyond the sidebar, the whole page scrolls instead of clipping the list. */
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+/* 父模型 / 环境光 / 模型信息 block: keeps its content height; the page scrolls
+   when an expanded issue list needs more room. */
+.lh-mws-props-meta {
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 .lh-mws-group {
@@ -1369,6 +1387,7 @@
 /* ---------- issues / status ---------- */
 
 .lh-mws-issue-row {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1507,6 +1526,7 @@
 }
 
 .lh-mws-ok-row {
+  flex: 0 0 auto;
   height: 28px;
   padding: 0 16px;
   display: flex;
@@ -1659,7 +1679,7 @@
 
 .lh-mws-face-table {
   padding: 10px 14px 12px;
-  border-bottom: 1px solid var(--mws-border);
+  /* The draggable split divider draws the boundary to the 贴图库 below. */
 }
 
 .lh-mws-face-table-head,

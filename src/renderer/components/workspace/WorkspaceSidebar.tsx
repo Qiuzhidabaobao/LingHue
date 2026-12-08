@@ -16,6 +16,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { formatBytes } from '../../utils/image';
 import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
+import { HorizontalSplit } from './HorizontalSplit';
 import { ModelWorkspaceSidebar, isModelWorkspacePath } from './ModelWorkspaceSidebar';
 import { ReferenceSidebar } from './ReferenceSidebar';
 import './workspaceSidebar.css';
@@ -1094,31 +1095,45 @@ export function WorkspaceSidebar(): React.ReactElement {
         <span className="lh-ws-tab-sep" aria-hidden="true" />
       </div>
 
-      <div className="lh-ws-body lh-scroll">
-        {!doc ? (
-          <div className="lh-ws-empty">
-            <div className="lh-ws-empty-mark">▧</div>
-            <div className="lh-ws-empty-title">
-              {loadState === 'loading'
-                ? '正在读取贴图…'
-                : activePath && !isTexture
-                  ? '当前文件不是贴图'
-                  : '未加载贴图'}
-            </div>
-            <div className="lh-ws-note">
-              {activePath && !isTexture
-                ? '模型 / blockstate / JSON 请使用顶部的「模型」「json表单」标签页。'
-                : '从左侧文件树选择一张 .png 贴图，画板、属性与图层会显示在这里。'}
-            </div>
+      {/*
+        The tabs stay pinned; everything below is one draggable split. The upper
+        pane keeps its own scroll area (board / properties) and the layers pane
+        fills whatever height is left, scrolling its own list.
+      */}
+      <HorizontalSplit
+        className="lh-ws-split"
+        storageKey="textureSidebar.layers"
+        label="调整画板与图层的高度"
+        defaultTop={380}
+        minTop={180}
+        minBottom={200}
+        top={
+          <div className="lh-ws-body lh-scroll">
+            {!doc ? (
+              <div className="lh-ws-empty">
+                <div className="lh-ws-empty-mark">▧</div>
+                <div className="lh-ws-empty-title">
+                  {loadState === 'loading'
+                    ? '正在读取贴图…'
+                    : activePath && !isTexture
+                      ? '当前文件不是贴图'
+                      : '未加载贴图'}
+                </div>
+                <div className="lh-ws-note">
+                  {activePath && !isTexture
+                    ? '模型 / blockstate / JSON 请使用顶部的「模型」「json表单」标签页。'
+                    : '从左侧文件树选择一张 .png 贴图，画板、属性与图层会显示在这里。'}
+                </div>
+              </div>
+            ) : tab === 'board' ? (
+              <BoardPanel />
+            ) : (
+              <PropsPanel doc={doc} />
+            )}
           </div>
-        ) : tab === 'board' ? (
-          <BoardPanel />
-        ) : (
-          <PropsPanel doc={doc} />
-        )}
-      </div>
-
-      <LayersSection doc={doc} />
+        }
+        bottom={<LayersSection doc={doc} />}
+      />
     </aside>
   );
 }

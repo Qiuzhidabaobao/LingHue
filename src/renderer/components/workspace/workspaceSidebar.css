@@ -87,8 +87,18 @@
 
 /* ---------- body ---------- */
 
+/* The split (see HorizontalSplit) is the only flexible child below the fixed
+   tabs, so it owns the sidebar's remaining height. */
+.lh-ws-sidebar .lh-ws-split {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+}
+
+/* Board / properties live in the split's upper pane: fill that pane and scroll
+   inside it instead of growing the sidebar. */
 .lh-ws-body {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -890,15 +900,17 @@
 
 /* ---------- bottom layers ---------- */
 
+/* The layers pane sits under the draggable divider and fills all remaining
+   height; the list inside scrolls. The divider already draws the rule, so no
+   border-top here (avoids a double line). */
 .lh-ws-layers {
-  flex: 0 0 auto;
-  height: 240px;
-  max-height: 42%;
-  min-height: 148px;
+  flex: 1 1 auto;
+  height: auto;
+  max-height: none;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-top: 1px solid var(--border);
   background: var(--bg-0);
 }
 
@@ -1207,10 +1219,6 @@
   .lh-ws-reference-frame {
     width: 150px;
     height: 150px;
-  }
-
-  .lh-ws-layers {
-    height: 176px;
   }
 
   .lh-ws-props {

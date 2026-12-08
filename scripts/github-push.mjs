@@ -10,7 +10,7 @@
  *   node scripts/github-push.mjs                     # 提交并推送，提交信息 = release: v<package.version>
  *   node scripts/github-push.mjs --dry-run           # 只列出会新增/修改/删除的文件（无需 token）
  *   node scripts/github-push.mjs --message "..."     # 自定义提交信息
- *   node scripts/github-push.mjs --token-file D:\...\token.txt
+ *   node scripts/github-push.mjs --token-file "%LOCALAPPDATA%\linghue-token.txt"
  *
  * 也可以用环境变量 GH_TOKEN 提供 token（优先级最高）。
  * token 只存在于本进程内存中，不会写进任何文件或提交。

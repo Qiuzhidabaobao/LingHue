@@ -24,6 +24,7 @@ import type {
   ReferenceSourceKind,
   SaveFileOptions,
   UpdatePreferences,
+  ValidationIssue,
   WorkModeSwitchResult,
 } from '@shared/types';
 import type { PackFormatRange, PackMeta } from '@shared/packmeta';
@@ -33,7 +34,11 @@ import * as snapshots from './services/snapshotService';
 import * as reference from './services/referenceService';
 import * as exportEngine from './services/exportEngine';
 import type { ExportContext } from './services/exportEngine';
-import { switchProjectWorkMode } from './services/workMode';
+import {
+  ensureWorkModeStore,
+  ensureWorkModeWorkspace,
+  switchProjectWorkMode,
+} from './services/workMode';
 import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
@@ -347,6 +352,120 @@ async function recordSession(target: ProjectStore): Promise<void> {
   } catch (err) {
     console.error('[home] 记录最近项目失败：', err);
   }
+}
+
+/**
+ * 打开 / 新建 / 导入 / 另存为时准备另一模式的工作目录。
+ *
+ * 只创建 `.linghue/work-modes/<target>` 目录、配置与转换记录，不转换内容；
+ * 失败仅记日志：工作目录建不出来不能阻止项目本身打开。
+ */
+async function prepareWorkModeWorkspace(target: ProjectStore): Promise<void> {
+  try {
+    const info = await ensureWorkModeWorkspace(target, getVersionService().data);
+    getLogService().info(
+      'work-mode',
+      `工作模式工作目录就绪：${info.target} ${info.record.status}`,
+      info.path,
+    );
+  } catch (error) {
+    getLogService().warn(
+      'work-mode',
+      '准备工作模式工作目录失败',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+interface ResolvedExportStore {
+  store: ProjectStore;
+  /** 为导出临时打开 / 转换出的派生 store；为 true 时调用方负责关闭。 */
+  owned: boolean;
+  /** 复用 / 转换产生的非致命提示（源已变化、D9 跳过等）。 */
+  warnings: string[];
+}
+
+/**
+ * 解析导出目标模式实际要用的 store。
+ *
+ * - 当前已是目标模式：直接用当前 store（不拥有，不关闭）；
+ * - 否则复用 / 转换目标模式工作目录，返回的 store 需要调用方关闭。
+ */
+async function resolveExportStore(
+  current: ProjectStore,
+  edition: Edition,
+  exportContext?: ExportContext,
+): Promise<ResolvedExportStore> {
+  if (current.workMode === edition) {
+    return { store: current, owned: false, warnings: [] };
+  }
+  const result = await ensureWorkModeStore(
+    current,
+    edition,
+    getVersionService().data,
+    exportContext,
+  );
+  const log = getLogService();
+  log.info(
+    'work-mode',
+    `导出${result.reused ? '复用' : '生成'} ${edition} 工作目录`,
+    result.store.filePath,
+  );
+  for (const warning of result.warnings) log.warn('work-mode', warning);
+  return { store: result.store, owned: result.store !== current, warnings: result.warnings };
+}
+
+interface ExportStoreResolution {
+  storeFor: (target: ExportTarget) => ProjectStore | undefined;
+  /** 关闭所有 owned 的派生 store；当前项目 store 永不关闭。 */
+  closeOwned: () => Promise<void>;
+  /** 所有目标模式解析时的提示（去重）。 */
+  warnings: string[];
+}
+
+/** 关闭导出过程中临时打开的工作目录 store（失败只记日志）。 */
+async function closeDerivedStores(stores: readonly ProjectStore[]): Promise<void> {
+  for (const derived of stores) {
+    try {
+      await derived.close();
+    } catch (error) {
+      getLogService().warn(
+        'work-mode',
+        '关闭导出用工作目录失败',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+}
+
+/**
+ * 为一次校验 / 批量导出预解析所有目标模式的 store：同一个 edition 只解析一次。
+ * 解析失败时先关闭已打开的派生 store，再把错误抛给 IPC / UI。
+ */
+async function resolveExportStores(
+  current: ProjectStore,
+  editions: readonly Edition[],
+  exportContext?: ExportContext,
+): Promise<ExportStoreResolution> {
+  const stores = new Map<Edition, ProjectStore>();
+  const owned: ProjectStore[] = [];
+  const warnings: string[] = [];
+  try {
+    for (const edition of new Set(editions)) {
+      const resolved = await resolveExportStore(current, edition, exportContext);
+      stores.set(edition, resolved.store);
+      if (resolved.owned) owned.push(resolved.store);
+      warnings.push(...resolved.warnings);
+    }
+  } catch (error) {
+    await closeDerivedStores(owned);
+    throw error;
+  }
+  return {
+    storeFor: (target) => stores.get(target.edition),
+    closeOwned: () => closeDerivedStores(owned),
+    warnings: [...new Set(warnings)],
+  };
 }
 
 const wrap = <T>(fn: (...args: never[]) => Promise<T>) => {
@@ -697,6 +816,8 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       }
 
       store.markClean();
+      // 导出目标已写入 config：现在准备另一模式的工作目录（失败不阻止新建）。
+      await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
       scheduleMinecraftReference(store);
@@ -709,6 +830,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (dirPath: string) => {
       await closeCurrent();
       store = await ProjectStore.open(dirPath);
+      await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
       scheduleMinecraftReference(store);
@@ -757,6 +879,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       store = await importPack(request, (progress) => {
         emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
       });
+      await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
       scheduleMinecraftReference(store);
@@ -799,6 +922,8 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (filePath: string) => {
       const current = requireStore();
       await current.saveAs(filePath);
+      // SaveAs 会清掉 work-modes：重新登记 pending 工作目录。
+      await prepareWorkModeWorkspace(current);
       updateWindowTitle(current);
       await recordSession(current);
       return current.sessionInfo();
@@ -980,15 +1105,38 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.exportValidate,
-    wrap(async (targets: ExportTarget[], mode: ExportMode) =>
-      exportEngine.validateExport(
-        requireStore(),
-        targets,
-        mode,
-        getVersionService().data,
-        await getBedrockExportContext(targets),
-      ),
-    ),
+    wrap(async (targets: ExportTarget[], mode: ExportMode) => {
+      const current = requireStore();
+      // 工作模式下导出到另一模式：按目标模式解析 store，校验语义与导出保持一致。
+      // 先取基岩原版索引，第一次生成工作目录时也能用上动态索引。
+      const context = await getBedrockExportContext(targets);
+      const resolution = await resolveExportStores(
+        current,
+        targets.map((target) => target.edition),
+        context,
+      );
+      try {
+        const validation = await exportEngine.validateExport(
+          current,
+          targets,
+          mode,
+          getVersionService().data,
+          context,
+          resolution.storeFor,
+        );
+        if (resolution.warnings.length > 0) {
+          const warnings: ValidationIssue[] = resolution.warnings.map((message) => ({
+            severity: 'warning',
+            code: 'work-mode.workspace',
+            message,
+          }));
+          validation.issues = [...validation.issues, ...warnings];
+        }
+        return validation;
+      } finally {
+        await resolution.closeOwned();
+      }
+    }),
   );
 
   ipcMain.handle(
@@ -1012,27 +1160,38 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         if (result.canceled || !result.filePath) throw new Error('已取消导出');
         outputPath = result.filePath;
       }
-      const result = await exportEngine.runExport(current, { ...request, outputPath }, getVersionService().data, (progress) => {
-        emit({
-          type: 'export:progress',
-          target: request.target,
-          done: progress.done,
-          total: progress.total,
-          message: progress.message,
-        });
-      }, await getBedrockExportContext([request.target]));
-      getLogService().info(
-        'export',
-        `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
-        `${result.fileCount} 个文件 · ${result.bytes} 字节`,
-      );
-      if (result.changeReportPath) {
-        getLogService().info('export', `变更说明已生成：${result.changeReportPath}`);
+      // 默认文件名仍沿用当前项目的名称 / 包版本；实际打包用目标模式的工作目录 store。
+      const context = await getBedrockExportContext([request.target]);
+      const resolved = await resolveExportStore(current, request.target.edition, context);
+      try {
+        const result = await exportEngine.runExport(resolved.store, { ...request, outputPath }, getVersionService().data, (progress) => {
+          emit({
+            type: 'export:progress',
+            target: request.target,
+            done: progress.done,
+            total: progress.total,
+            message: progress.message,
+          });
+        }, context);
+        getLogService().info(
+          'export',
+          `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
+          `${result.fileCount} 个文件 · ${result.bytes} 字节`,
+        );
+        if (result.changeReportPath) {
+          getLogService().info('export', `变更说明已生成：${result.changeReportPath}`);
+        }
+        if (result.changeReportError) {
+          getLogService().warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputPath);
+        }
+        for (const message of resolved.warnings) {
+          result.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
+        }
+        return result;
+      } finally {
+        // 只关闭为导出临时打开 / 转换出的派生 store；当前项目 store 永不关闭。
+        if (resolved.owned) await resolved.store.close().catch(() => undefined);
       }
-      if (result.changeReportError) {
-        getLogService().warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputPath);
-      }
-      return result;
     }),
   );
 
@@ -1046,38 +1205,55 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         `开始多版本导出：${request.targets.length} 个目标 → ${request.outputDir}`,
         request.targets.map((target) => `${target.edition} ${target.version}`).join('\n'),
       );
-      const result = await exportEngine.runBatchExport(
+      // 预解析每个目标模式的 store（同一模式只解析一次），变更说明仍由主 store 生成。
+      const context = await getBedrockExportContext(request.targets);
+      const resolution = await resolveExportStores(
         current,
-        request,
-        getVersionService().data,
-        (target, progress) => {
-          emit({
-            type: 'export:progress',
-            target,
-            done: progress.done,
-            total: progress.total,
-            message: progress.message,
-          });
-        },
-        await getBedrockExportContext(request.targets),
+        request.targets.map((target) => target.edition),
+        context,
       );
-      log.info(
-        'export',
-        `多版本导出完成：成功 ${result.results.length} / 失败 ${result.failures.length}`,
-        [
-          ...result.results.map(
-            (item) => `${item.target.edition} ${item.target.version} → ${item.outputPath}（${item.fileCount} 个文件）`,
-          ),
-          ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
-        ].join('\n'),
-      );
-      if (result.changeReportPath) {
-        log.info('export', `变更说明已生成：${result.changeReportPath}`);
+      try {
+        const result = await exportEngine.runBatchExport(
+          current,
+          request,
+          getVersionService().data,
+          (target, progress) => {
+            emit({
+              type: 'export:progress',
+              target,
+              done: progress.done,
+              total: progress.total,
+              message: progress.message,
+            });
+          },
+          context,
+          resolution.storeFor,
+        );
+        log.info(
+          'export',
+          `多版本导出完成：成功 ${result.results.length} / 失败 ${result.failures.length}`,
+          [
+            ...result.results.map(
+              (item) => `${item.target.edition} ${item.target.version} → ${item.outputPath}（${item.fileCount} 个文件）`,
+            ),
+            ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
+          ].join('\n'),
+        );
+        if (result.changeReportPath) {
+          log.info('export', `变更说明已生成：${result.changeReportPath}`);
+        }
+        if (result.changeReportError) {
+          log.warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputDir);
+        }
+        for (const message of resolution.warnings) {
+          for (const item of result.results) {
+            item.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
+          }
+        }
+        return result;
+      } finally {
+        await resolution.closeOwned();
       }
-      if (result.changeReportError) {
-        log.warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputDir);
-      }
-      return result;
     }),
   );
 
@@ -1301,6 +1477,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (targetPath: string) => {
       await closeCurrent();
       store = await ProjectStore.open(targetPath);
+      await prepareWorkModeWorkspace(store);
       attachStoreEvents(store);
       await recordSession(store);
       scheduleMinecraftReference(store);

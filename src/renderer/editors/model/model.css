@@ -1683,33 +1683,7 @@
   cursor: default;
 }
 
-/* 「删除选中」 next to 新建组 / 粘贴; destructive but still a normal button. */
-.lh-mws-add-row .lh-mws-delete-selected {
-  flex: 0 0 auto;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid rgba(226, 104, 108, 0.45);
-  border-radius: 3px;
-  background: transparent;
-  color: #e39a9d;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.lh-mws-add-row .lh-mws-delete-selected:hover:not(:disabled) {
-  border-color: rgba(226, 104, 108, 0.8);
-  background: rgba(226, 104, 108, 0.12);
-  color: #ffd0d2;
-}
-
-.lh-mws-add-row .lh-mws-delete-selected:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/* Five controls need a tighter gap than the default 10px on a 340px sidebar. */
+/* Four controls need a tighter gap than the default 10px on a 340px sidebar. */
 .lh-mws-elements-page .lh-mws-add-row {
   gap: 6px;
 }
@@ -1726,7 +1700,7 @@
    Round 4: 贴图区拖放目标（拖入 PNG 直接附着 / 替换当前面材质）
    =========================================================================== */
 
-/* Keeps the FacePanel / slots as direct flex children of the sidebar body. */
+/* Keeps the HorizontalSplit as a direct flex child of the sidebar page. */
 .lh-mws-texture-drop {
   display: contents;
 }
@@ -1755,5 +1729,11 @@
 
 .lh-mws-texture-drop.is-drop-target .lh-mws-face-chip {
   border-color: rgba(108, 192, 125, 0.55);
+}
+
+/* UV preview is a per-face drop target (`data-face-name`): make it obvious. */
+.lh-mws-texture-drop.is-drop-target .lh-mws-pick-frame {
+  outline: 2px dashed rgba(108, 192, 125, 0.85);
+  outline-offset: 2px;
 }
 

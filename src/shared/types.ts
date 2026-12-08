@@ -643,6 +643,61 @@ export interface ProjectSessionInfo {
 
 export type PackSourceKind = 'folder' | 'zip' | 'jar';
 
+// ---------------------------------------------------------------------------
+// Work-mode workspaces (derived project of the other edition)
+// ---------------------------------------------------------------------------
+
+/** Lifecycle of a derived work-mode workspace conversion. */
+export type WorkModeConversionStatus = 'pending' | 'complete' | 'failed';
+
+/** What happened to one source file while populating a work-mode workspace. */
+export type WorkModeConversionAction = 'copied' | 'converted' | 'generated' | 'skipped' | 'dropped';
+
+/**
+ * One entry of a conversion record. `source` is the source-project relative
+ * path (POSIX); generated files have no source. `target` is the workspace
+ * relative path and is null for skipped/dropped entries.
+ */
+export interface WorkModeConversionFile {
+  /** 源项目相对路径；generated 项为 null。 */
+  source: string | null;
+  /** 目标工作目录相对路径；skipped/dropped 为 null。 */
+  target: string | null;
+  action: WorkModeConversionAction;
+  reason?: string;
+}
+
+/**
+ * Persisted inside the workspace itself (`<workDir>/.linghue/conversion.json`),
+ * so the conversion is never repeated while the record stays complete and the
+ * workspace still has content.
+ */
+export interface WorkModeConversionRecord {
+  version: 1;
+  status: WorkModeConversionStatus;
+  sourceMode: Edition;
+  targetMode: Edition;
+  /** 源项目根（绝对路径），用于诊断项目移动。 */
+  sourceRoot: string;
+  /** 工作目录根（绝对路径）。 */
+  targetRoot: string;
+  /** 源模式的目标版本（Java/Bedrock 各取设置里的 exportTargets）。 */
+  sourceVersion: string;
+  targetVersion: string;
+  /** 源项目文件路径 + size + hash 的 sha256。 */
+  sourceFingerprint: string;
+  /** 实际写出的目标文件数。 */
+  fileCount: number;
+  bytes: number;
+  files: WorkModeConversionFile[];
+  warnings: string[];
+  error?: string;
+  /** 0.6.0.1 之前的旧镜像目录：有内容但从未写过记录。 */
+  legacy?: boolean;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
 /** Result of switching a project between Java and Bedrock authoring modes. */
 export interface WorkModeSwitchResult {
   /** Project folder the renderer should open after the switch. */

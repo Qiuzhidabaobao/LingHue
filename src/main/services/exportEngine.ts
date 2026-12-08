@@ -14,6 +14,7 @@ import type {
   ProjectConfig,
   ValidationIssue,
   VersionData,
+  WorkModeConversionFile,
 } from '@shared/types';
 import { parseJsonText } from '@shared/jsonText';
 import {
@@ -1964,8 +1965,12 @@ function uniqueStrings(values: string[]): string[] {
 // ---------------------------------------------------------------------------
 
 /**
- * Validates one or more export targets without writing anything. Counts follow
+ * Validates one or more export targets without writing an archive. Counts follow
  * the first target (the IPC layer normally runs one target per export).
+ *
+ * `resolveStore` 让工作模式切换后的导出按目标模式选 store：基岩 store 只允许
+ * bedrock 目标，Java store 仍走 `buildPlan` 的转换计划。调用方首次解析另一个
+ * 模式的工作目录时可能触发实际转换（不是导出归档）。
  */
 export async function validateExport(
   store: ProjectStore,
@@ -1973,6 +1978,7 @@ export async function validateExport(
   mode: ExportMode,
   versions: VersionData,
   exportContext?: ExportContext,
+  resolveStore?: (target: ExportTarget) => ProjectStore | undefined,
 ): Promise<ExportValidation> {
   if (!targets || targets.length === 0) {
     const issues: ValidationIssue[] = [
@@ -1981,43 +1987,37 @@ export async function validateExport(
     return { issues, dropped: [], skipped: [], autoIncluded: [], canExport: false, counts: { included: 0, total: 0 } };
   }
 
-  // 基岩工作模式：项目根就是基岩包，校验与直接打包保持一致（不做 Java→基岩转换）。
-  if (store.workMode === 'bedrock') {
-    const javaTargets = targets.filter((target) => target.edition !== 'bedrock');
-    const issues: ValidationIssue[] = javaTargets.length
-      ? [
-          {
-            severity: 'error',
-            code: 'export.work-mode-java',
-            message: '基岩工作模式不能导出 Java 包，请先切换回 Java 工作模式',
-          },
-        ]
-      : [];
-    const count = store.listFiles().length;
-    return {
-      issues,
-      dropped: [],
-      skipped: [],
-      autoIncluded: [],
-      canExport: issues.length === 0,
-      counts: { included: count, total: count },
-    };
-  }
-
+  const { issues, addIssue } = createIssueCollector();
   const plans: ExportPlan[] = [];
-  for (const target of targets) {
-    plans.push(await buildPlan(store, target, mode, versions, { includeData: false, exportContext }));
-  }
+  const counts = { included: 0, total: 0 };
+  // 同一个基岩包被多个目标引用时只统计一次。
+  const countedDirectRoots = new Set<string>();
 
-  const issues: ValidationIssue[] = [];
-  const keys = new Set<string>();
-  for (const plan of plans) {
-    for (const issue of plan.issues) {
-      const key = `${issue.severity}\u0000${issue.code}\u0000${issue.path ?? ''}\u0000${issue.message}`;
-      if (keys.has(key)) continue;
-      keys.add(key);
-      issues.push(issue);
+  for (const target of targets) {
+    const targetStore = resolveStore?.(target) ?? store;
+    // 基岩工作模式：项目根就是基岩包，校验与直接打包保持一致（不做 Java→基岩转换）。
+    if (targetStore.workMode === 'bedrock') {
+      if (target.edition !== 'bedrock') {
+        addIssue({
+          severity: 'error',
+          code: 'export.work-mode-java',
+          message: '基岩工作模式不能导出 Java 包，请先切换回 Java 工作模式',
+        });
+        continue;
+      }
+      const rootKey = path.resolve(targetStore.root);
+      if (!countedDirectRoots.has(rootKey)) {
+        countedDirectRoots.add(rootKey);
+        const count = targetStore.listFiles().length;
+        counts.included += count;
+        counts.total += count;
+      }
+      continue;
     }
+
+    const plan = await buildPlan(targetStore, target, mode, versions, { includeData: false, exportContext });
+    plans.push(plan);
+    for (const issue of plan.issues) addIssue(issue);
   }
 
   return {
@@ -2033,7 +2033,7 @@ export async function validateExport(
         included: sum.included + plan.counts.included,
         total: sum.total + plan.counts.total,
       }),
-      { included: 0, total: 0 },
+      counts,
     ),
   };
 }
@@ -2132,15 +2132,39 @@ function planWarnings(plan: ExportPlan): string[] {
   return warnings;
 }
 
+/** 工作目录转换记录里的文件清单保持稳定顺序（source → target → action）。 */
+function sortConversionFiles(files: WorkModeConversionFile[]): WorkModeConversionFile[] {
+  return [...files].sort((a, b) => {
+    const sourceA = a.source ?? '';
+    const sourceB = b.source ?? '';
+    if (sourceA !== sourceB) return sourceA < sourceB ? -1 : 1;
+    const targetA = a.target ?? '';
+    const targetB = b.target ?? '';
+    if (targetA !== targetB) return targetA < targetB ? -1 : 1;
+    if (a.action !== b.action) return a.action < b.action ? -1 : 1;
+    const reasonA = a.reason ?? '';
+    const reasonB = b.reason ?? '';
+    return reasonA === reasonB ? 0 : reasonA < reasonB ? -1 : 1;
+  });
+}
+
+/** materializeExportToFolder 的落盘结果（供工作目录转换记录使用）。 */
+export interface MaterializeExportResult {
+  warnings: string[];
+  files: WorkModeConversionFile[];
+  fileCount: number;
+  bytes: number;
+}
+
 /**
  * 把一次导出「落盘」到文件夹，而不是打包成 ZIP。
  *
- * 工作模式镜像用它生成另一个版本的完整项目：
+ * 工作模式工作目录用它生成另一个版本的完整项目：
  *  - `plan.generated`（pack.mcmeta / manifest.json / 图集 …）直接按路径写出；
  *  - `plan.selected`（已转换内容的贴图 / 语言 / 模型）按 `outputPath` 写出。
  *
  * 路径必须通过 `assertSafeRelativePath`，且解析后位于 `outputDir` 内。
- * 返回 `plan.dropped` / `plan.skipped` / warning·error issue 的文本。
+ * 返回值除 warning 文本外，还给出实际写出的文件清单 / 数量 / 字节数。
  */
 export async function materializeExportToFolder(
   store: ProjectStore,
@@ -2148,7 +2172,7 @@ export async function materializeExportToFolder(
   versions: VersionData,
   outputDir: string,
   exportContext?: ExportContext,
-): Promise<{ warnings: string[] }> {
+): Promise<MaterializeExportResult> {
   const root = path.resolve(outputDir);
   await ensureDir(root);
   const plan = await buildPlan(store, target, 'full', versions, {
@@ -2157,7 +2181,14 @@ export async function materializeExportToFolder(
   });
 
   const written = new Set<string>();
-  const writeEntry = async (relativePath: string, data: Uint8Array): Promise<void> => {
+  const files: WorkModeConversionFile[] = [];
+  let fileCount = 0;
+  let bytes = 0;
+  const writeEntry = async (
+    relativePath: string,
+    data: Uint8Array,
+    record: WorkModeConversionFile,
+  ): Promise<void> => {
     const safe = assertSafeRelativePath(relativePath);
     // 同一路径生成文件与源文件冲突时，生成文件（manifest / 图集）优先。
     const key = safe.toLowerCase();
@@ -2166,14 +2197,43 @@ export async function materializeExportToFolder(
     const absolute = resolveWithin(root, safe);
     await ensureDir(path.dirname(absolute));
     await writeFileAtomic(absolute, data);
+    fileCount += 1;
+    bytes += data.byteLength;
+    files.push({ ...record, target: safe });
   };
 
   for (const generated of plan.generated) {
-    await writeEntry(generated.path, generated.data);
+    await writeEntry(generated.path, generated.data, {
+      source: null,
+      target: generated.path,
+      action: 'generated',
+    });
   }
   for (const entry of plan.selected) {
     const data = entry.data ?? (await store.readFile(entry.file.path));
-    await writeEntry(entry.outputPath, data);
+    const source = entry.file.path.replace(/\\/g, '/');
+    const output = entry.outputPath.replace(/\\/g, '/');
+    await writeEntry(entry.outputPath, data, {
+      source: entry.file.path,
+      target: entry.outputPath,
+      action: entry.data || source !== output ? 'converted' : 'copied',
+    });
+  }
+  for (const dropped of plan.dropped) {
+    files.push({
+      source: dropped,
+      target: null,
+      action: 'dropped',
+      reason: '目标版本不支持，已丢弃',
+    });
+  }
+  for (const skipped of plan.skipped) {
+    files.push({
+      source: skipped,
+      target: null,
+      action: 'skipped',
+      reason: '目标版本不支持，已跳过',
+    });
   }
 
   const warnings = planWarnings(plan);
@@ -2183,7 +2243,7 @@ export async function materializeExportToFolder(
   for (const skipped of plan.skipped) {
     warnings.push(`已跳过（目标版本不支持）：${skipped}`);
   }
-  return { warnings };
+  return { warnings, files: sortConversionFiles(files), fileCount, bytes };
 }
 
 /**
@@ -2197,6 +2257,12 @@ export async function runDirectPackExport(
   outputPath: string,
   includeChangeReport?: boolean,
   baseline?: ChangeReportBaseline,
+  /**
+   * Optional `manifest.json` bytes used instead of the file on disk. The
+   * derived Bedrock work dir keeps its conversion-time manifest, but an export
+   * for another target version must write the version selected in the dialog.
+   */
+  manifestOverride?: Uint8Array,
 ): Promise<ExportResult> {
   if (!outputPath) throw new Error('未指定导出路径');
   const entries: Array<{ path: string; data: Uint8Array; sourcePath: string }> = [];
@@ -2204,7 +2270,10 @@ export async function runDirectPackExport(
     assertSafeRelativePath(file.path);
     entries.push({
       path: file.path,
-      data: await store.readFile(file.path),
+      data:
+        file.path === 'manifest.json' && manifestOverride
+          ? manifestOverride
+          : await store.readFile(file.path),
       sourcePath: file.path,
     });
   }
@@ -2261,12 +2330,19 @@ export async function runExport(
     }
     const fileCount = store.listFiles().length;
     onProgress?.({ done: 0, total: fileCount, message: `正在打包基岩资源包（${fileCount} 个文件）…` });
+    // 派生工作目录的 manifest 是转换时生成的；本次导出目标版本可能不同，
+    // 只在内存里替换 manifest，不修改工作目录文件。
+    const manifestOverride = store.config.modePairPath
+      ? buildBedrockManifest(store, versions, request.target.version).data
+      : undefined;
     const result = await runDirectPackExport(
       store,
       request.outputPath,
       request.includeChangeReport,
       request.changeReportBaseline,
+      manifestOverride,
     );
+    result.target = request.target;
     onProgress?.({ done: result.fileCount, total: result.fileCount, message: '导出完成' });
     return result;
   }
@@ -2391,6 +2467,7 @@ export async function runBatchExport(
   versions: VersionData,
   onProgress?: (target: ExportTarget, progress: ExportProgress) => void,
   exportContext?: ExportContext,
+  resolveStore?: (target: ExportTarget) => ProjectStore | undefined,
 ): Promise<BatchExportResult> {
   if (!request.outputDir || !request.outputDir.trim()) throw new Error('未指定多版本导出文件夹');
   const targets = request.targets.filter(
@@ -2401,15 +2478,19 @@ export async function runBatchExport(
 
   const outputDir = path.resolve(request.outputDir);
   await ensureDir(outputDir);
+  // 文件名始终按主项目名称 / 包版本生成；目标模式 store 只决定打包内容，
+  // 避免工作目录里较旧的 config 让同一批导出出现不同的文件名。
   const prefix = request.namePrefix?.trim() || store.config.name || 'LingHue';
+  const packVersion = store.config.packVersion;
   const results: ExportResult[] = [];
   const failures: BatchExportResult['failures'] = [];
 
   for (const target of targets) {
     try {
-      const outputPath = await uniqueOutputPath(outputDir, prefix, store.config.packVersion, target);
+      const targetStore = resolveStore?.(target) ?? store;
+      const outputPath = await uniqueOutputPath(outputDir, prefix, packVersion, target);
       const result = await runExport(
-        store,
+        targetStore,
         {
           target,
           mode: request.mode,

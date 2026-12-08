@@ -51,6 +51,8 @@ import {
   writeModelGroups,
 } from '../../editors/model/elementGroups';
 import { applyRangeSelection } from '../../utils/rangeSelection';
+import { assetDragPayload, setAssetDragData } from '../../utils/assetTransfer';
+import { HorizontalSplit } from './HorizontalSplit';
 import {
   TextureSlotThumb,
 } from '../../editors/model/components/FaceTexturePreview';
@@ -388,7 +390,6 @@ function ElementsPage({
   const textureEpoch = useModelSession((s) => s.textureEpoch);
   const selectElement = useModelSession((s) => s.selectElement);
   const mutateModel = useModelSession((s) => s.mutateModel);
-  const deleteElements = useModelSession((s) => s.deleteElements);
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
   const toggleElementVisibility = useModelWorkspaceStore((s) => s.toggleElementVisibility);
   const selectedElements = useModelWorkspaceStore((s) => s.selectedElements);
@@ -405,7 +406,7 @@ function ElementsPage({
 
   const elements = model?.elements ?? NO_ELEMENTS;
   // Multi-selection wins; an empty multi-selection falls back to the primary
-  // element. Used by 新建组 / 组行「＋」 / 删除选中 so all three agree.
+  // element. Used by 新建组 / 组行「＋」 so both target the same elements.
   const selectionMembers = useMemo(
     () => groupMembersFromSelection(selectedElements, selectedElement, elements.length),
     [selectedElements, selectedElement, elements.length],
@@ -559,17 +560,6 @@ function ElementsPage({
     const first = selectionMembers[0];
     if (first !== undefined) selectElement(first);
     selectGroup(created.group.id);
-  };
-
-  const deleteSelectedElements = (): void => {
-    if (selectionMembers.length === 0) return;
-    if (selectionMembers.length > 1) {
-      const ok = window.confirm(
-        `删除选中的 ${selectionMembers.length} 个元素？\n删除后可在模型编辑器按 Ctrl+Z 撤销。`,
-      );
-      if (!ok) return;
-    }
-    deleteElements(selectionMembers);
   };
 
   const renderElementRow = (index: number, group?: ModelElementGroup): React.ReactElement => {
@@ -848,19 +838,6 @@ function ElementsPage({
           </button>
           <button
             type="button"
-            className="lh-mws-delete-selected"
-            disabled={selectionMembers.length === 0}
-            title={
-              selectionMembers.length === 0
-                ? '删除选中：先在元素列表选择元素'
-                : `删除选中的 ${selectionMembers.length} 个元素（可 Ctrl+Z 撤销）`
-            }
-            onClick={deleteSelectedElements}
-          >
-            删除选中
-          </button>
-          <button
-            type="button"
             className="lh-mws-paste"
             onClick={() => pasteModelElement()}
             disabled={!canPasteElement}
@@ -874,11 +851,20 @@ function ElementsPage({
       <FaceSubtabs sub={sub} onChange={setSub} />
       <TextureDropZone active={textureDropActive}>
         <TextureArea>
-          {sub === 'texture' ? <FacePanel /> : <FacePropertyTable />}
-
-          <TextureSlots
-            epoch={textureEpoch}
-            emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
+          {/* Top: UV preview / 面属性; bottom: 贴图库 fills the rest. */}
+          <HorizontalSplit
+            storageKey="modelSidebar.texture.elements"
+            label="调整贴图预览与贴图库的高度"
+            className="lh-mws-texture-split"
+            minTop={160}
+            minBottom={140}
+            top={sub === 'texture' ? <FacePanel /> : <FacePropertyTable />}
+            bottom={
+              <TextureSlots
+                epoch={textureEpoch}
+                emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
+              />
+            }
           />
         </TextureArea>
       </TextureDropZone>
@@ -937,78 +923,81 @@ function PropertiesPage({
 
   return (
     <div className="lh-mws-body lh-mws-page lh-mws-props-page">
-      <div className="lh-mws-group">
-        <div className="lh-mws-field">
-          <label className="lh-mws-field-label" htmlFor="lh-mws-parent">
-            父模型
-          </label>
-          <input
-            id="lh-mws-parent"
-            className="lh-mws-input lh-mono"
-            value={model.parent ?? ''}
-            placeholder="如 block/cube_all"
-            title="parent 可留空；指向原版或项目内模型"
-            onChange={(event) => {
-              const value = event.target.value;
-              mutateModel((draft) => {
-                if (value.trim()) draft.parent = value;
-                else delete draft.parent;
-              }, 'sidebar-parent');
-            }}
-          />
-          <span className="lh-mws-field-hint">可留空</span>
-        </div>
-
-        <div className="lh-mws-toggle-row">
-          <label className="lh-mws-toggle" title="ambientocclusion（默认开启）">
+      {/* Model metadata scrolls on its own so the split below always keeps room. */}
+      <div className="lh-mws-props-meta">
+        <div className="lh-mws-group">
+          <div className="lh-mws-field">
+            <label className="lh-mws-field-label" htmlFor="lh-mws-parent">
+              父模型
+            </label>
             <input
-              type="checkbox"
-              checked={model.ambientocclusion !== false}
+              id="lh-mws-parent"
+              className="lh-mws-input lh-mono"
+              value={model.parent ?? ''}
+              placeholder="如 block/cube_all"
+              title="parent 可留空；指向原版或项目内模型"
               onChange={(event) => {
-                const checked = event.target.checked;
+                const value = event.target.value;
                 mutateModel((draft) => {
-                  draft.ambientocclusion = checked;
-                }, 'sidebar-ao');
+                  if (value.trim()) draft.parent = value;
+                  else delete draft.parent;
+                }, 'sidebar-parent');
               }}
             />
-            环境光遮蔽
-          </label>
-          <label
-            className={`lh-mws-toggle${element ? '' : ' is-disabled'}`}
-            title={element ? `${elementLabel(element, selectedElement)} 的 element.shade` : '先在元素列表选择元素'}
-          >
-            <input
-              type="checkbox"
-              checked={shade}
-              disabled={!element}
-              onChange={(event) => {
-                const checked = event.target.checked;
-                patchSelectedElement((target) => {
-                  target.shade = checked;
-                }, 'sidebar-shade');
-              }}
-            />
-            阴影
-          </label>
-        </div>
-      </div>
+            <span className="lh-mws-field-hint">可留空</span>
+          </div>
 
-      <div className="lh-mws-info">
-        <div className="lh-mws-info-row">
-          <span className="lh-mws-info-key">项目</span>
-          <span className="lh-mws-info-val" title={projectPath}>
-            {projectPath}
-          </span>
+          <div className="lh-mws-toggle-row">
+            <label className="lh-mws-toggle" title="ambientocclusion（默认开启）">
+              <input
+                type="checkbox"
+                checked={model.ambientocclusion !== false}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  mutateModel((draft) => {
+                    draft.ambientocclusion = checked;
+                  }, 'sidebar-ao');
+                }}
+              />
+              环境光遮蔽
+            </label>
+            <label
+              className={`lh-mws-toggle${element ? '' : ' is-disabled'}`}
+              title={element ? `${elementLabel(element, selectedElement)} 的 element.shade` : '先在元素列表选择元素'}
+            >
+              <input
+                type="checkbox"
+                checked={shade}
+                disabled={!element}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  patchSelectedElement((target) => {
+                    target.shade = checked;
+                  }, 'sidebar-shade');
+                }}
+              />
+              阴影
+            </label>
+          </div>
         </div>
-        <div className="lh-mws-info-row">
-          <span className="lh-mws-info-key">模型</span>
-          <span className="lh-mws-info-val" title={path}>
-            {path}
-          </span>
-        </div>
-        <div className="lh-mws-info-row">
-          <span className="lh-mws-info-key">模型版本</span>
-          <span className="lh-mws-info-val">{javaVersion}</span>
+
+        <div className="lh-mws-info">
+          <div className="lh-mws-info-row">
+            <span className="lh-mws-info-key">项目</span>
+            <span className="lh-mws-info-val" title={projectPath}>
+              {projectPath}
+            </span>
+          </div>
+          <div className="lh-mws-info-row">
+            <span className="lh-mws-info-key">模型</span>
+            <span className="lh-mws-info-val" title={path}>
+              {path}
+            </span>
+          </div>
+          <div className="lh-mws-info-row">
+            <span className="lh-mws-info-key">模型版本</span>
+            <span className="lh-mws-info-val">{javaVersion}</span>
+          </div>
         </div>
       </div>
 
@@ -1016,15 +1005,28 @@ function PropertiesPage({
 
       <TextureDropZone active={textureDropActive}>
         <TextureArea>
-          {sub === 'face' ? (
-            <div className="lh-mws-face-panel">
-              <FacePropertyTable />
-            </div>
-          ) : (
-            <FacePanel />
-          )}
-
-          <TextureSlots epoch={textureEpoch} emptyNote="当前模型没有贴图槽位（父模型可能提供）。" />
+          <HorizontalSplit
+            storageKey="modelSidebar.texture.props"
+            label="调整贴图预览与贴图库的高度"
+            className="lh-mws-texture-split"
+            minTop={160}
+            minBottom={140}
+            top={
+              sub === 'face' ? (
+                <div className="lh-mws-face-panel">
+                  <FacePropertyTable />
+                </div>
+              ) : (
+                <FacePanel />
+              )
+            }
+            bottom={
+              <TextureSlots
+                epoch={textureEpoch}
+                emptyNote="当前模型没有贴图槽位（父模型可能提供）。"
+              />
+            }
+          />
         </TextureArea>
       </TextureDropZone>
 
@@ -1095,6 +1097,11 @@ function TextureSlots(props: {
    *  4. persist the model and report file/slot counts.
    */
   const deletingRef = useRef(false);
+  /**
+   * Set on mousedown when the gesture starts on a row button, so pressing
+   * 选中 / ✕ never turns into an HTML5 drag of the row.
+   */
+  const dragBlockedRef = useRef(false);
   const deleteSlot = async (slot: string, ref: string): Promise<void> => {
     if (deletingRef.current) return;
     const session = useModelSession.getState();
@@ -1202,12 +1209,49 @@ function TextureSlots(props: {
       {entries.map(([slot, ref]) => {
         const resolved = resolveFaceTexture(ref, effectiveTextures) ?? ref;
         const thumbRef = resolved.startsWith('#') ? null : resolved;
+        // Real pack PNG behind the slot (null for `#alias` chains that never
+        // reach a texture). It is what the drag payload carries, so dropping it
+        // on the UV area re-binds this exact texture.
+        const dragPath = thumbRef ? textureRefToPath(thumbRef) : null;
+        const dragPayload = dragPath ? assetDragPayload(dragPath) : null;
         const selected = ownParticle === `#${slot}` || ownParticle === ref;
         return (
           <div
-            className={`lh-mws-slot${selected ? ' is-particle' : ''}`}
+            className={`lh-mws-slot${selected ? ' is-particle' : ''}${
+              dragPayload ? ' is-draggable' : ''
+            }`}
             key={slot}
-            title={`#${slot} → ${ref} · 双击打开贴图绘制`}
+            draggable={Boolean(dragPayload)}
+            title={
+              dragPayload
+                ? `#${slot} → ${ref} · 拖到上方 UV 区域可附着到该面 · 双击打开贴图绘制`
+                : `#${slot} → ${ref} · 双击打开贴图绘制`
+            }
+            onMouseDown={(event) => {
+              dragBlockedRef.current =
+                event.target instanceof Element && Boolean(event.target.closest('button'));
+            }}
+            onDragStart={(event) => {
+              // Some browsers fire dragstart on the draggable row even when the
+              // gesture began on a child button: check both the recorded origin
+              // and the native event target.
+              const origin = event.nativeEvent.target;
+              if (
+                dragBlockedRef.current ||
+                (origin instanceof Element && Boolean(origin.closest('button')))
+              ) {
+                event.preventDefault();
+                return;
+              }
+              if (!dragPayload) {
+                event.preventDefault();
+                return;
+              }
+              setAssetDragData(event.dataTransfer, dragPayload);
+            }}
+            onDragEnd={() => {
+              dragBlockedRef.current = false;
+            }}
             onDoubleClick={() => {
               if (thumbRef) openTextureInEditor(thumbRef);
             }}

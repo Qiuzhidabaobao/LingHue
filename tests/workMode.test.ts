@@ -105,7 +105,7 @@ describe('workMode — Java 项目切到基岩镜像', () => {
     expect(result.store.config.uiState?.activePath).toBe('textures/blocks/demo_block.png');
   });
 
-  it('切回 Java：打开原项目并把镜像里的贴图 / 语言同步回去', async () => {
+  it('切回 Java：只打开原项目，绝不把工作目录内容写回根目录', async () => {
     const dir = await tempDir();
     const root = path.join(dir, 'java-pack');
     const javaStore = await track(await ProjectStore.create(root, 'Sync Pack', 46));
@@ -124,7 +124,7 @@ describe('workMode — Java 项目切到基岩镜像', () => {
     await track(mirror.store);
     expect(mirror.store.workMode).toBe('bedrock');
 
-    // 在镜像里改贴图与语言，切回时应同步回原项目。
+    // 在镜像里改贴图与语言：这些修改只属于工作目录。
     const editedPng = new Uint8Array([...PNG_1X1, 7, 7, 7]);
     await mirror.store.writeFile('textures/blocks/sync_me.png', editedPng);
     await mirror.store.writeFile(
@@ -143,15 +143,29 @@ describe('workMode — Java 项目切到基岩镜像', () => {
     expect(back.store.workMode).toBe('java');
     expect(path.resolve(back.store.filePath)).toBe(path.resolve(root));
     expect(back.store.config.modePairPath).toBeUndefined();
-    // 原项目文件已被同步（不重新生成原项目）。
-    const syncedPng = new Uint8Array(
+    // 根目录包文件绝不被改写：仍然是原来的贴图 / 语言。
+    const rootPng = new Uint8Array(
       await fs.readFile(path.join(root, 'assets', 'minecraft', 'textures', 'block', 'sync_me.png')),
     );
-    expect(Buffer.from(syncedPng).equals(Buffer.from(editedPng))).toBe(true);
-    const syncedLang = await readJson<Record<string, string>>(
+    expect(Buffer.from(rootPng).equals(Buffer.from(PNG_1X1))).toBe(true);
+    const rootLang = await readJson<Record<string, string>>(
       path.join(root, 'assets', 'minecraft', 'lang', 'en_us.json'),
     );
-    expect(syncedLang['block.sync']).toBe('Sync Updated');
+    expect(rootLang['block.sync']).toBe('Sync');
+    // 工作目录里的修改保留在工作目录中。
+    const workspacePng = new Uint8Array(
+      await fs.readFile(
+        path.join(root, '.linghue', 'work-modes', 'bedrock', 'textures', 'blocks', 'sync_me.png'),
+      ),
+    );
+    expect(Buffer.from(workspacePng).equals(Buffer.from(editedPng))).toBe(true);
+    expect(
+      await fs.readFile(
+        path.join(root, '.linghue', 'work-modes', 'bedrock', 'texts', 'en_US.lang'),
+        'utf8',
+      ),
+    ).toContain('block.sync=Sync Updated');
+    expect(back.warnings.join('\n')).toContain('不会写回根目录');
     // 文件树位置按路径映射保持。
     expect(back.store.config.uiState?.activePath).toBe(
       'assets/minecraft/textures/block/sync_me.png',

@@ -472,6 +472,13 @@ export function FaceTexturePicker(): React.ReactElement {
       <div className={`lh-mws-pick-stage${url ? ' is-ready' : ''}`}>
         <div
           className="lh-mws-pick-frame"
+          // Drop marker: `useModelAssetDrop` reads the closest `[data-face-name]`
+          // and binds the dropped texture to exactly this displayed face. With a
+          // multi-face selection the UV area edits every selected face, so the
+          // marker is omitted and the drop applies to the whole selection.
+          data-face-name={
+            selectedFaces.length === 1 && primaryEntry ? primaryEntry.name : undefined
+          }
           style={{ ...frameStyle, cursor }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}

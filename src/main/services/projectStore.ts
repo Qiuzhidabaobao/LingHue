@@ -589,7 +589,18 @@ export class ProjectStore {
     await fs.cp(this.rootPathValue, target, { recursive: true, force: false, errorOnExist: false });
     // 工作模式镜像只是派生视图，不随“另存为”复制（否则副本会多占一份完整项目）。
     await removeDir(path.join(target, PROJECT_INTERNAL_DIR, 'work-modes'));
+    // 工作目录自身的转换记录也不属于新的独立项目。
+    await fs.rm(path.join(target, PROJECT_INTERNAL_DIR, 'conversion.json'), { force: true });
     this.rootPathValue = target;
+    // 另存为一个工作目录时，副本应成为独立项目，而不是继续指回原项目的工作目录。
+    if (this.configValue.modePairPath) {
+      this.configValue = {
+        ...this.configValue,
+        modePairPath: undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.persistConfig();
+    }
     await this.rebuildIndex();
     this.emit('saved');
   }
