@@ -35,6 +35,7 @@ import {
 import {
   buildSelection,
   isSelectionTool,
+  selectionContains,
   selectionBoundarySegments,
   type SelectionKind,
   type SelectionMode,
@@ -99,6 +100,43 @@ interface BrushCursorArt {
   canvas: HTMLCanvasElement;
   /** Cell-edge outline in mask coordinates. */
   segments: Array<[number, number, number, number]>;
+}
+
+function strokeDrawingOutline(ctx: CanvasRenderingContext2D): void {
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,0,0,0.78)';
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.98)';
+  ctx.stroke();
+}
+
+const PIXEL_EDGES = [
+  [0, -1, 0, 0, 1, 0],
+  [1, 0, 1, 0, 1, 1],
+  [0, 1, 1, 1, 0, 1],
+  [-1, 0, 0, 1, 0, 0],
+] as const;
+
+function strokeShapeOutline(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Point[],
+  width: number,
+  originX: number,
+  originY: number,
+  scale: number,
+): void {
+  const occupied = new Set(points.map(({ x, y }) => y * width + x));
+  ctx.beginPath();
+  for (const { x, y } of points) {
+    for (const [dx, dy, x0, y0, x1, y1] of PIXEL_EDGES) {
+      const neighborX = x + dx;
+      if (neighborX >= 0 && neighborX < width && occupied.has((y + dy) * width + neighborX)) continue;
+      ctx.moveTo(originX + (x + x0) * scale, originY + (y + y0) * scale);
+      ctx.lineTo(originX + (x + x1) * scale, originY + (y + y1) * scale);
+    }
+  }
+  strokeDrawingOutline(ctx);
 }
 
 /** Cached by alpha array: a custom brush edit creates a fresh definition/alpha. */
@@ -305,13 +343,13 @@ function stageGeometry(
   });
 }
 
-export function CanvasStage(): React.ReactElement {
+export function CanvasStage({ showReference = true }: { showReference?: boolean } = {}): React.ReactElement {
   const doc = useTextureEditorStore((s) => s.doc);
   const canvasTick = useTextureEditorStore((s) => s.canvasTick);
   const revision = useTextureEditorStore((s) => s.revision);
   const fitRequest = useTextureEditorStore((s) => s.fitRequest);
   const reference = useTextureEditorStore((s) => s.reference);
-  const compareEnabled = useTextureEditorStore((s) => s.compareEnabled);
+  const compareEnabled = useTextureEditorStore((s) => s.compareEnabled) && showReference;
   const compareMode = useTextureEditorStore((s) => s.compareMode);
   const compareScale = useTextureEditorStore((s) => s.compareScale);
   const compareOpacity = useTextureEditorStore((s) => s.compareOpacity);
@@ -387,7 +425,7 @@ export function CanvasStage(): React.ReactElement {
     const geometry = stageGeometry(
       current,
       state.reference,
-      state.compareEnabled,
+      state.compareEnabled && showReference,
       state.compareMode,
       1,
       state.compareScale,
@@ -405,6 +443,7 @@ export function CanvasStage(): React.ReactElement {
     stage.w,
     stage.h,
     fitRequest,
+    showReference,
     doc?.path,
     doc?.width,
     doc?.height,
@@ -435,7 +474,7 @@ export function CanvasStage(): React.ReactElement {
       const geometry = stageGeometry(
         current,
         state.reference,
-        state.compareEnabled,
+        state.compareEnabled && showReference,
         state.compareMode,
         nextScale,
         state.compareScale,
@@ -449,7 +488,7 @@ export function CanvasStage(): React.ReactElement {
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [showReference]);
 
   const requestDraw = useCallback(() => {
     if (rafRef.current) return;
@@ -546,7 +585,7 @@ export function CanvasStage(): React.ReactElement {
       const layout = layoutRef.current;
       if (!canvas || !layout?.ref) return false;
       const state = useTextureEditorStore.getState();
-      if (!state.compareEnabled || state.compareMode !== 'side-by-side') return false;
+      if (!showReference || !state.compareEnabled || state.compareMode !== 'side-by-side') return false;
       const referenceImage = state.reference;
       if (!referenceImage) return false;
       const rect = canvas.getBoundingClientRect();
@@ -564,7 +603,7 @@ export function CanvasStage(): React.ReactElement {
       state.useColor(rgbaToHex(pixel[0], pixel[1], pixel[2]));
       return true;
     },
-    [],
+    [showReference],
   );
 
   const cancelInteraction = useCallback(() => {
@@ -623,6 +662,11 @@ export function CanvasStage(): React.ReactElement {
     const selectionKind = selectionKindFor(tool);
     if (selectionKind) {
       const mode = selectionModeFrom(event);
+      if (mode === 'replace' && state.selection && selectionContains(state.selection, point.x, point.y)) {
+        state.moveBegin();
+        interactionRef.current = { type: 'move', from: point };
+        return;
+      }
       const interaction: SelectionInteraction = {
         type: 'selection',
         kind: selectionKind,
@@ -754,6 +798,11 @@ export function CanvasStage(): React.ReactElement {
       requestDraw();
       return;
     }
+    if (interaction.type === 'move') {
+      const position = framePointAt(event);
+      if (position) useTextureEditorStore.getState().moveTo(position.x - interaction.from.x, position.y - interaction.from.y);
+      return;
+    }
     if (!point) return;
     const state = useTextureEditorStore.getState();
     switch (interaction.type) {
@@ -777,9 +826,6 @@ export function CanvasStage(): React.ReactElement {
         requestDraw();
         break;
       }
-      case 'move':
-        state.moveTo(point.x - interaction.from.x, point.y - interaction.from.y);
-        break;
       default:
         break;
     }
@@ -995,7 +1041,7 @@ export function CanvasStage(): React.ReactElement {
     const geometry = stageGeometry(
       current,
       state.reference,
-      state.compareEnabled,
+      state.compareEnabled && showReference,
       state.compareMode,
       state.zoom,
       state.compareScale,
@@ -1344,6 +1390,12 @@ export function CanvasStage(): React.ReactElement {
         const point = points[i];
         ctx.fillRect(editX + point.x * scale, editY + (point.y - frameY) * scale, scale, scale);
       }
+      if (preview.kind !== 'line') {
+        ctx.beginPath();
+        ctx.rect(editX, editY, tileW, tileH);
+        ctx.clip();
+        strokeShapeOutline(ctx, points.slice(0, limit), current.width, editX, editY - frameY * scale, scale);
+      }
       ctx.restore();
     }
 
@@ -1446,12 +1498,7 @@ export function CanvasStage(): React.ReactElement {
         ctx.moveTo(cursorX + x0 * scale, cursorY + y0 * scale);
         ctx.lineTo(cursorX + x1 * scale, cursorY + y1 * scale);
       }
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.78)';
-      ctx.stroke();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.98)';
-      ctx.stroke();
+      strokeDrawingOutline(ctx);
       ctx.restore();
     }
   };

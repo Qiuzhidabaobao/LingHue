@@ -317,3 +317,21 @@ describe('HomeService — 损坏文件与 available', () => {
     expect(entryAt(state, 'Alive')?.available).toBe(false);
   });
 });
+
+it('recovers the old profile list and keeps intentional removal on the next launch', async () => {
+  const oldDir = path.join(tempRoot, 'old-profile');
+  const newDir = path.join(tempRoot, 'new-profile');
+  const project = await makeProject('原来的项目');
+  const oldProfile = new HomeService(oldDir);
+  await oldProfile.record({ path: project, name: '原来的项目' });
+
+  const migrated = new HomeService(newDir, [oldDir]);
+  await migrated.load();
+  expect(migrated.state().recents).toMatchObject([{ path: project, available: true }]);
+  await migrated.clearRecents();
+
+  const restarted = new HomeService(newDir, [oldDir]);
+  await restarted.load();
+  expect(restarted.state().recents).toEqual([]);
+  expect(oldProfile.state().recents).toHaveLength(1);
+});

@@ -26,14 +26,14 @@ import {
   rgbaToHex,
   rotateFrameRegion,
   scaleFrameRegion,
-  shiftBandInto,
-  shiftPixelsInto,
+  moveFramePixelsInto,
   writeRegion,
 } from '../core/pixels';
 import {
   createSelection,
   invertSelection as invertSelectionMask,
   isSelectionEmpty,
+  moveSelection,
   selectionBounds,
 } from '../core/selection';
 import {
@@ -279,6 +279,7 @@ export interface TextureEditorState {
 }
 
 const history = new HistoryStack(80, 192 * 1024 * 1024);
+let moveSelectionStart: SelectionMask | null = null;
 let strokeCapture: Map<string, Uint8ClampedArray> | null = null;
 
 function historyInfo(): HistoryStateSnapshot {
@@ -551,7 +552,7 @@ function applyStrokeRect(doc: TextureDoc, layer: EditorLayer, rect: Rect | null)
   doc.dirty = true;
 }
 
-function endStrokeInternal(label: string): void {
+function endStrokeInternal(label: string, selectionBefore?: SelectionMask): void {
   const state = useTextureEditorStore.getState();
   const doc = state.doc;
   const capture = strokeCapture;
@@ -580,7 +581,9 @@ function endStrokeInternal(label: string): void {
       after: copyRegion(layer.image, rect),
     });
   }
-  if (patches.length === 0) return;
+  const selectionAfter = state.selection;
+  const selectionMoved = selectionBefore !== undefined && selectionBefore !== selectionAfter;
+  if (patches.length === 0 && !selectionMoved) return;
   const apply = (which: 'before' | 'after'): void => {
     for (const patch of patches) {
       const layer = doc.layers.find((item) => item.id === patch.layerId);
@@ -589,7 +592,8 @@ function endStrokeInternal(label: string): void {
       markLayerPixels(layer, patch.rect);
       markCompositeRect(doc, patch.rect);
     }
-    doc.dirty = true;
+    if (selectionMoved) useTextureEditorStore.setState({ selection: which === 'before' ? selectionBefore : selectionAfter });
+    if (patches.length) doc.dirty = true;
   };
   const bytes = patches.reduce(
     (sum, patch) => sum + patch.before.byteLength + patch.after.byteLength,
@@ -597,7 +601,7 @@ function endStrokeInternal(label: string): void {
   );
   history.push({
     label,
-    bytes,
+    bytes: bytes + (selectionMoved ? selectionBefore.data.byteLength + (selectionAfter?.data.byteLength ?? 0) : 0),
     undo: () => apply('before'),
     redo: () => apply('after'),
   });
@@ -1054,39 +1058,36 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const doc = state.doc;
     if (!doc) return;
     const ids = commandLayerIds(doc, state.selectedLayerIds);
+    moveSelectionStart = state.selection;
     set({ selectedLayerIds: ids });
     state.beginStroke(ids);
   },
 
   moveTo(dx, dy) {
-    const doc = get().doc;
+    const { doc } = get();
     const capture = strokeCapture;
-    if (!doc || !capture) return;
-    if (dx === 0 && dy === 0) return;
-    const bandY = doc.animation ? doc.frameIndex * doc.frameHeight : 0;
-    const bandHeight = doc.animation ? doc.frameHeight : doc.height;
+    if (!doc || !capture || capture.size === 0) return;
+    const frame = activeFrameBounds(doc);
+    const selection = moveSelectionStart;
     for (const [id, source] of capture) {
       const layer = doc.layers.find((item) => item.id === id);
       if (!layer) continue;
-      if (doc.animation) {
-        shiftBandInto(source, layer.image.data, layer.image.width, bandY, bandHeight, dx, dy);
-      } else {
-        shiftPixelsInto(source, layer.image.data, layer.image.width, layer.image.height, dx, dy);
-      }
-      markLayerPixels(layer, {
-        x: 0,
-        y: bandY,
-        w: layer.image.width,
-        h: bandHeight,
-      });
+      moveFramePixelsInto(source, layer.image.data, frame, dx, dy, selection);
+      markLayerPixels(layer, frame);
     }
-    markCompositeRect(doc, { x: 0, y: bandY, w: doc.width, h: bandHeight });
-    doc.dirty = true;
+    if (selection) {
+      const moved = dx === 0 && dy === 0 ? selection : moveSelection(selection, frame, dx, dy);
+      set({ selection: isSelectionEmpty(moved) ? null : moved });
+    }
+    markCompositeRect(doc, frame);
+    if (dx !== 0 || dy !== 0) doc.dirty = true;
     bumpCanvas();
   },
 
   moveEnd() {
-    endStrokeInternal('移动图层');
+    const selection = moveSelectionStart;
+    moveSelectionStart = null;
+    endStrokeInternal(selection ? '移动选区' : '移动图层', selection ?? undefined);
   },
 
   transformBegin() {

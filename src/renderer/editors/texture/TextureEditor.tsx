@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useWorkspaceSidebarStore } from '../../components/workspace/WorkspaceSidebar';
+import { PreviewWorkspace } from '../preview/PreviewWorkspace';
 import { CanvasStage } from './components/CanvasStage';
 import { EditorToolbar } from './components/EditorToolbar';
 import { FrameStrip } from './components/FrameStrip';
@@ -21,6 +22,7 @@ export interface TextureEditorProps {
    * animation properties are one click away.
    */
   focus?: 'paint' | 'animation';
+  previewWorkspace?: boolean;
   materialPreview?: React.ReactNode;
   showDrawing?: boolean;
   toggleDrawing?(): void;
@@ -42,7 +44,7 @@ function AnimationEmptyBar(): React.ReactElement {
 }
 
 /** §4.3 pixel editor: layers, tools, undo, palette, symmetry, animation. */
-export function TextureEditor({ focus = 'paint', materialPreview, showDrawing, toggleDrawing }: TextureEditorProps): React.ReactElement {
+export function TextureEditor({ focus = 'paint', previewWorkspace, materialPreview, showDrawing, toggleDrawing }: TextureEditorProps): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const activeSource = useProjectStore((s) => s.activeSource);
   const projectPath = useProjectStore((s) => s.info?.filePath ?? null);
@@ -55,7 +57,7 @@ export function TextureEditor({ focus = 'paint', materialPreview, showDrawing, t
   const setSidebarTab = useWorkspaceSidebarStore((s) => s.setTab);
   const setStatus = useUiStore((s) => s.setStatus);
   const projectRef = useRef<string | null>(null);
-  useTextureShortcuts(Boolean(materialPreview && showDrawing));
+  useTextureShortcuts(Boolean(materialPreview && showDrawing), Boolean(previewWorkspace));
 
   useEffect(() => {
     if (focus !== 'animation') return;
@@ -165,7 +167,9 @@ export function TextureEditor({ focus = 'paint', materialPreview, showDrawing, t
               </button>
             </div>
           )}
-          {(!materialPreview || showDrawing) && <CanvasStage />}
+          {previewWorkspace ? (
+            <PreviewWorkspace key={doc.path} doc={doc} drawingCanvas={<CanvasStage showReference={false} />} />
+          ) : (!materialPreview || showDrawing) && <CanvasStage />}
           {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
           {materialPreview && <div className="lh-map-preview-slot" hidden={showDrawing}>{materialPreview}</div>}
         </div>

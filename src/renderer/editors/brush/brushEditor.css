@@ -1,6 +1,7 @@
 /* 画笔 workspace area: square, black-only brush bitmap editor. */
 
-.lh-brush-editor {
+.lh-brush-editor,
+.lh-brush-properties {
   --be-bg: var(--lh-app-bg, #07131d);
   --be-panel: var(--lh-panel-2, #08161f);
   --be-border: var(--lh-border, #243239);
@@ -8,7 +9,9 @@
   --be-dim: var(--lh-text-dim, #bdc0c3);
   --be-faint: var(--lh-text-weak, #7b8186);
   --be-accent: var(--lh-sage, #7b8f8c);
+}
 
+.lh-brush-editor {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -57,17 +60,6 @@
   display: flex;
   align-items: stretch;
   overflow: auto;
-}
-
-.lh-brush-editor-side {
-  flex: 0 0 250px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-right: 1px solid var(--be-border);
-  background: var(--be-panel);
-  overflow-y: auto;
 }
 
 .lh-brush-editor-field {
@@ -120,23 +112,8 @@
   color: var(--be-faint);
 }
 
-.lh-brush-editor-tools {
-  display: flex;
-  gap: 6px;
-}
-
-.lh-brush-editor .lh-ws-select {
+.lh-brush-properties .lh-ws-select {
   width: 100%;
-}
-
-.lh-brush-editor-note {
-  padding: 8px 9px;
-  border: 1px solid var(--be-border);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.02);
-  font-size: 10.8px;
-  line-height: 1.6;
-  color: var(--be-faint);
 }
 
 .lh-brush-editor-canvas-wrap {

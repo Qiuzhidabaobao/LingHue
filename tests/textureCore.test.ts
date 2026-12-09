@@ -12,6 +12,7 @@ import {
   insertBand,
   linePreviewPoints,
   nearestResample,
+  moveFramePixelsInto,
   paintLine,
   paintPoint,
   paintRect,
@@ -488,5 +489,25 @@ describe('animation helpers', () => {
   it('updates per-frame durations', () => {
     const times = setFrameDurationInSequence([0, 1, 0], [2, 2, 2], 0, 5);
     expect(times).toEqual([5, 2, 5]);
+  });
+});
+
+describe('moving texture pixels', () => {
+  it('leaves transparent edges instead of wrapping and preserves other animation frames', () => {
+    const source = Uint8ClampedArray.from([1,0,0,255, 2,0,0,255, 3,0,0,255, 4,0,0,255]);
+    const target = source.slice();
+    moveFramePixelsInto(source, target, { x: 0, y: 1, w: 2, h: 1 }, 1, 0, null);
+    expect([...target]).toEqual([1,0,0,255, 2,0,0,255, 0,0,0,0, 3,0,0,255]);
+  });
+
+  it('moves only selected pixels and restores the original when dragged back', () => {
+    const source = Uint8ClampedArray.from([1,0,0,255, 2,0,0,255, 3,0,0,255]);
+    const target = source.slice();
+    const frame = { x: 0, y: 0, w: 3, h: 1 };
+    const selection = { width: 3, height: 1, data: Uint8Array.from([0,255,0]) };
+    moveFramePixelsInto(source, target, frame, 1, 0, selection);
+    expect([...target]).toEqual([1,0,0,255, 0,0,0,0, 2,0,0,255]);
+    moveFramePixelsInto(source, target, frame, 0, 0, selection);
+    expect(target).toEqual(source);
   });
 });

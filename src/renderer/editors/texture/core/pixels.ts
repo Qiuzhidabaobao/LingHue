@@ -697,6 +697,41 @@ function cellsToPoints(cells: Set<number>, width: number, area: Rect): Point[] {
 // Whole-image transforms
 // ---------------------------------------------------------------------------
 
+/** Moves a frame or selected pixels within it, leaving exposed pixels transparent. */
+export function moveFramePixelsInto(
+  source: Uint8ClampedArray,
+  target: Uint8ClampedArray,
+  frame: Rect,
+  dx: number,
+  dy: number,
+  selection: SelectionMask | null,
+): void {
+  const { w: width, y: top, h: height } = frame;
+  const bottom = top + height;
+  if (dx === 0 && dy === 0) {
+    const start = top * width * 4;
+    target.set(source.subarray(start, bottom * width * 4), start);
+    return;
+  }
+  for (let y = top; y < bottom; y++) {
+    for (let x = 0; x < width; x++) {
+      const cell = y * width + x;
+      const offset = cell * 4;
+      const sx = x - dx;
+      const sy = y - dy;
+      if (sx >= 0 && sx < width && sy >= top && sy < bottom) {
+        const from = sy * width + sx;
+        if (!selection || (selection.data[from] && source[from * 4 + 3])) {
+          target.set(source.subarray(from * 4, from * 4 + 4), offset);
+          continue;
+        }
+      }
+      if (!selection || selection.data[cell]) target.fill(0, offset, offset + 4);
+      else target.set(source.subarray(offset, offset + 4), offset);
+    }
+  }
+}
+
 /** Copies a wrapped (tiled) shift of `source` into `target`. */
 export function shiftPixelsInto(
   source: Uint8ClampedArray,

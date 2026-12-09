@@ -41,7 +41,6 @@ export type ToolbarMode = (typeof TOOLBAR_MODES)[number];
 
 /** Extra editors are opened on demand and rendered as closable trailing tabs. */
 export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = [
-  'preview',
   'queue',
   'diff',
   'resource-tools',
@@ -127,7 +126,7 @@ interface UiState {
    */
   modelReturnPath: string | null;
   setModelReturnPath(path: string | null): void;
-  /** On-demand editors (preview / queue / diff) shown as extra tabs. */
+  /** On-demand editors (queue / diff) shown as extra tabs. */
   extraEditors: WorkspaceEditor[];
   /** Base editors switch directly; extra editors join `extraEditors` first. */
   openEditor(view: WorkspaceEditor): void;

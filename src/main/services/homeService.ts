@@ -109,14 +109,18 @@ function timestamp(entry: RecentProjectEntry): number {
  */
 export class HomeService {
   private readonly filePath: string;
+  private readonly legacyFilePaths: string[];
   private preferences: HomePreferences = { ...DEFAULT_HOME_PREFERENCES };
   private recents: RecentProjectEntry[] = [];
   private loaded = false;
   private loadPromise: Promise<void> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(userDataDir: string) {
+  constructor(userDataDir: string, legacyDataDirs: readonly string[] = []) {
     this.filePath = path.join(userDataDir, RECENT_PROJECTS_FILE);
+    this.legacyFilePaths = legacyDataDirs
+      .map((dir) => path.join(dir, RECENT_PROJECTS_FILE))
+      .filter((file) => pathKey(file) !== pathKey(this.filePath));
   }
 
   /** Absolute path of the JSON file (also used by tests/diagnostics). */
@@ -134,11 +138,10 @@ export class HomeService {
     return run;
   }
 
-  private async readFromDisk(): Promise<void> {
-    if (this.loaded) return;
+  private async readHomeFile(filePath: string): Promise<boolean> {
     try {
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
+      const raw = await fs.readFile(filePath, 'utf8');
+      const parsed: unknown = JSON.parse(raw.replace(/^﻿/, ''));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('recent-projects.json 根节点不是对象');
       }
@@ -156,13 +159,28 @@ export class HomeService {
         if (entries.length >= MAX_RECENT_PROJECTS) break;
       }
       this.recents = entries;
+      return true;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') {
         console.warn('[HomeService] recent-projects.json 读取失败，回退默认值：', err);
       }
-      this.preferences = { ...DEFAULT_HOME_PREFERENCES };
-      this.recents = [];
+      return false;
+    }
+  }
+
+  private async readFromDisk(): Promise<void> {
+    if (this.loaded) return;
+    if (!(await this.readHomeFile(this.filePath))) {
+      for (const legacyFile of this.legacyFilePaths) {
+        if (!(await this.readHomeFile(legacyFile))) continue;
+        try {
+          await this.persist();
+        } catch (error) {
+          console.warn('[HomeService] 旧版项目已读取，保存迁移记录失败：', error);
+        }
+        break;
+      }
     }
     this.loaded = true;
   }

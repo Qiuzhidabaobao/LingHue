@@ -58,16 +58,17 @@ export function clearModelTextureCache(): void {
 }
 
 /** Loads a project texture through `createImageBitmap` + `CanvasTexture`. */
-export function loadModelTexture(ref: string): Promise<THREE.Texture | null> {
+export function loadModelTexture(ref: string, projectPath?: string, useCache = true): Promise<THREE.Texture | null> {
   const path = textureRefToPath(ref);
   if (!path) return Promise.resolve(null);
-  const cached = textureCache.get(path);
+  const cacheKey = projectPath ?? path;
+  const cached = useCache ? textureCache.get(cacheKey) : undefined;
   if (cached) return cached;
   const task = (async () => {
     try {
       let bytes: Uint8Array;
       try {
-        bytes = toBytes(await api.project.readFile(path));
+        bytes = toBytes(await api.project.readFile(cacheKey));
       } catch {
         // Reference (vanilla) textures make parent-only models preview correctly.
         bytes = toBytes(await api.reference.readFile(path));
@@ -98,7 +99,7 @@ export function loadModelTexture(ref: string): Promise<THREE.Texture | null> {
       return null;
     }
   })();
-  textureCache.set(path, task);
+  if (useCache) textureCache.set(cacheKey, task);
   return task;
 }
 

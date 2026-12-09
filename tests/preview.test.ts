@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { parseModelJson, parseBlockstateJson } from '@shared/model/modelFormat';
+import { findPreviewModels, flattenPreviewModels } from '../src/renderer/editors/preview/previewModelChoices';
 import type { ParsedAnimation } from '@shared/animation';
 import {
   advanceCursor,
@@ -141,5 +143,64 @@ describe('animation timeline', () => {
     expect(interpolationAlpha(step, 250)).toBe(1);
     expect(interpolationAlpha(step, -10)).toBe(0);
     expect(interpolationAlpha(undefined, 50)).toBe(0);
+  });
+});
+
+describe('texture model preview resolution', () => {
+  it('renders inherited flower geometry and finds both matching blockstate models', () => {
+    const allium = 'assets/minecraft/models/block/allium.json';
+    const alternate = 'assets/minecraft/models/block/flower_alt.json';
+    const models = flattenPreviewModels(new Map([
+      [allium, parseModelJson({ parent: 'minecraft:block/cross', textures: { cross: 'minecraft:block/allium' } })],
+      [alternate, parseModelJson({ parent: 'minecraft:block/allium' })],
+      ['assets/minecraft/models/block/unused.json', parseModelJson({
+        parent: 'minecraft:block/cube_all', textures: { all: 'minecraft:block/stone', particle: 'minecraft:block/allium' },
+      })],
+    ]));
+    const states = new Map([['assets/minecraft/blockstates/allium.json', parseBlockstateJson({
+      variants: { '': [{ model: 'minecraft:block/allium' }, { model: 'block/flower_alt', y: 90 }] },
+    })]]);
+    const choices = findPreviewModels({ models, states }, 'assets/minecraft/textures/block/allium.png');
+    expect(choices.map(({ parts }) => parts[0].y)).toEqual([0, 90]);
+    expect(choices[0].parts[0].model.elements).toHaveLength(2);
+    expect(choices[0].parts[0].model.elements[0].faces.north?.texture).toBe('#cross');
+  });
+});
+
+describe('combined block model previews', () => {
+  const lower = 'assets/minecraft/models/block/test_lower.json';
+  const upper = 'assets/minecraft/models/block/test_upper.json';
+  const lowTexture = 'minecraft:block/test_lower';
+  const highTexture = 'minecraft:block/test_upper';
+  const models = flattenPreviewModels(new Map([
+    [lower, parseModelJson({ parent: 'block/cube_all', textures: { all: lowTexture } })],
+    [upper, parseModelJson({ parent: 'block/cube_all', textures: { all: highTexture } })],
+  ]));
+
+  it('pairs matching door states with rotation intact, regardless of key order or selected half', () => {
+    const states = new Map([['assets/minecraft/blockstates/test_door.json', parseBlockstateJson({
+      variants: {
+        'facing=east,half=lower,open=true': { model: 'block/test_lower', y: 90 },
+        'open=true,half=upper,facing=east': { model: 'block/test_upper', y: 90 },
+        'facing=east,half=upper,open=false': { model: 'block/test_upper', y: 180 },
+      },
+    })]]);
+    for (const half of ['lower', 'upper']) {
+      const choices = findPreviewModels({ models, states }, 'assets/minecraft/textures/block/test_' + half + '.png');
+      expect(choices[0].parts.map(({ y, offset }) => [y, offset])).toEqual([[90, undefined], [90, [0, 1, 0]]]);
+      expect(choices.filter((choice) => choice.parts.length === 2)).toHaveLength(1);
+    }
+  });
+
+  it('places the head of a bed one block towards its facing direction', () => {
+    const states = new Map([['assets/minecraft/blockstates/test_bed.json', parseBlockstateJson({
+      variants: {
+        'facing=west,part=foot,occupied=false': { model: 'block/test_lower' },
+        'facing=west,part=head,occupied=false': { model: 'block/test_upper' },
+      },
+    })]]);
+    const choices = findPreviewModels({ models, states }, 'assets/minecraft/textures/block/test_upper.png');
+    expect(choices).toHaveLength(1);
+    expect(choices[0].parts[1].offset).toEqual([-1, 0, 0]);
   });
 });

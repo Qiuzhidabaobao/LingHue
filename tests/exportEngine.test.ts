@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { strFromU8 } from 'fflate';
 import { ProjectStore } from '../src/main/services/projectStore';
+import { createSnapshot } from '../src/main/services/snapshotService';
 import { runBatchExport, runExport, validateExport } from '../src/main/services/exportEngine';
 import { BUILTIN_VERSION_DATA } from '../src/shared/data/versions';
 import { buildVanillaIndex } from '../src/shared/bedrock/vanillaIndex';
@@ -1407,6 +1408,29 @@ describe('exportEngine — 基岩版动态原版索引', () => {
 });
 
 describe('exportEngine — incremental mode', () => {
+  it('exports changes against the prior snapshot after creating the automatic snapshot', async () => {
+    const { store, dir } = await newProject();
+    const changed = 'assets/minecraft/textures/block/changed.png';
+    const unchanged = 'assets/minecraft/textures/block/unchanged.png';
+    await put(store, unchanged, PNG_1X1);
+    const baseline = await createSnapshot(store, 'previous');
+    await put(store, changed, PNG_1X1);
+    await createSnapshot(store, 'automatic');
+    const target = { edition: 'java' as const, version: '1.21.4' };
+    const out = outputPath(store, 'automatic-baseline.zip');
+    await runExport(store, { target, mode: 'incremental', outputPath: out, snapshotBaselineId: baseline.id }, BUILTIN_VERSION_DATA);
+    const zip = await readZip(out);
+    expect(zip.has(changed)).toBe(true);
+    expect(zip.has(unchanged)).toBe(false);
+
+    const batch = await runBatchExport(store, {
+      targets: [target, { edition: 'java', version: '1.21.5' }], mode: 'incremental',
+      outputDir: path.join(dir, 'batch'), snapshotBaselineId: baseline.id,
+    }, BUILTIN_VERSION_DATA);
+    expect(batch.failures).toEqual([]);
+    for (const result of batch.results) expect((await readZip(result.outputPath)).has(changed)).toBe(true);
+  });
+
   it('只导出标记 modified 的文件，并按 reference 哈希自动补入漏标文件', async () => {
     const { store } = await newProject();
     await seedProject(store);

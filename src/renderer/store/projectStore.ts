@@ -576,7 +576,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   async refreshSnapshots() {
     try {
-      set({ snapshots: await api.snapshot.list() });
+      const session = get().info?.filePath;
+      const snapshots = await api.snapshot.list();
+      set((state) => state.info?.filePath === session
+        ? { snapshots, info: state.info ? { ...state.info, snapshotCount: snapshots.length } : state.info }
+        : state);
     } catch (err) {
       console.error(err);
     }
@@ -592,7 +596,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (info) set({ info });
       notify(
         'success',
-        '快照已更新（仅保留最新一份）',
+        '快照已创建',
         `${meta.fileCount} 个文件 · ${meta.id}${meta.packVersion ? ` · 材质包版本 ${meta.packVersion}` : ''}`,
       );
       return meta;

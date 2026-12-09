@@ -261,3 +261,102 @@
     max-width: 100%;
   }
 }
+
+.lh-preview-quadrants {
+  display: grid;
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  gap: 1px;
+  background: var(--border);
+}
+
+.lh-preview-quadrant {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-0);
+}
+
+.lh-preview-quadrant > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 36px;
+  min-width: 0;
+  padding: 4px 8px;
+  gap: 4px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-preview-quadrant h3 {
+  margin: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lh-preview-quadrant-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+
+.lh-preview-quadrant > header .lh-seg {
+  flex-shrink: 0;
+}
+
+.lh-preview-model-select {
+  min-width: 0;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+
+.lh-preview-quadrant-content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lh-preview-three-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+}
+
+.lh-preview-three-grid > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.lh-preview-three-grid.is-painting {
+  cursor: crosshair;
+}
+
+.lh-preview-reference-tile {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 10px;
+  text-align: center;
+}
+
+.lh-preview-reference-tile > canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.lh-preview-grid-message {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  pointer-events: none;
+}

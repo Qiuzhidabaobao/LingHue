@@ -14,6 +14,7 @@ interface BaseTab {
 
 const BASE_TABS: BaseTab[] = [
   { id: 'texture', label: '贴图' },
+  { id: 'preview', label: '预览' },
   { id: 'animation', label: '动画' },
   { id: 'model', label: '模型' },
   { id: 'json', label: 'json表单' },
@@ -22,9 +23,8 @@ const BASE_TABS: BaseTab[] = [
 ];
 
 const EXTRA_LABELS: Record<string, string> = {
-  preview: '预览',
   queue: '绘制队列',
-  diff: '文件对比',
+  diff: '历史版本',
   'resource-tools': '资源工具',
   reference: '原版预览',
   brush: '画笔',
@@ -45,7 +45,7 @@ export function WorkspaceTabs(): React.ReactElement {
   const requestFit = useTextureEditorStore((s) => s.requestFit);
   const tabsRef = useRef<HTMLElement | null>(null);
 
-  // Keep the active tab visible when extra editors (preview / queue / diff)
+  // Keep the active tab visible when extra editors (queue / diff)
   // are opened and the tab strip has to scroll horizontally.
   useEffect(() => {
     const active = tabsRef.current?.querySelector<HTMLElement>(
@@ -152,8 +152,8 @@ export function WorkspaceTabs(): React.ReactElement {
                   type="button"
                   className="lh-workspace-extra-label"
                   aria-pressed={activeEditor === view}
-                  disabled={referenceMode && view !== 'reference'}
-                  title={referenceMode && view !== 'reference' ? '原版文件为只读预览' : undefined}
+                  disabled={referenceMode && view !== 'reference' && view !== 'queue'}
+                  title={referenceMode && view !== 'reference' && view !== 'queue' ? '原版文件为只读预览' : undefined}
                   onClick={() => openEditor(view)}
                 >
                   {EXTRA_LABELS[view] ?? view}

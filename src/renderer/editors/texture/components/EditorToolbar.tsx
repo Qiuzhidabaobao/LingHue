@@ -228,9 +228,7 @@ function estimateRailHeight(units: number, pinnedGroups: number): number {
 }
 
 /**
- * Folded group button: the rail shows the current mode icon, hovering for one
- * second opens a small flyout with every tool in the group. Clicking the main
- * button toggles the flyout immediately (touch / keyboard friendly).
+ * Left click activates the displayed tool. Right click opens the group menu.
  */
 function GroupToolButton({
   group,
@@ -248,25 +246,7 @@ function GroupToolButton({
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearHover = (): void => {
-    if (hoverTimer.current) {
-      clearTimeout(hoverTimer.current);
-      hoverTimer.current = null;
-    }
-  };
-  const clearClose = (): void => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-  };
-
   const openFlyout = (): void => {
-    clearHover();
-    clearClose();
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const width = 190;
@@ -277,17 +257,6 @@ function GroupToolButton({
     top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
     setPosition({ left, top });
     setOpen(true);
-  };
-
-  const closeFlyout = (): void => {
-    clearHover();
-    clearClose();
-    setOpen(false);
-  };
-
-  const scheduleClose = (): void => {
-    clearClose();
-    closeTimer.current = setTimeout(() => setOpen(false), 220);
   };
 
   useEffect(() => {
@@ -311,21 +280,15 @@ function GroupToolButton({
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', closeFlyout);
+    const onResize = (): void => setOpen(false);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', closeFlyout);
+      window.removeEventListener('resize', onResize);
     };
   }, [open]);
-
-  useEffect(() => {
-    return () => {
-      clearHover();
-      clearClose();
-    };
-  }, []);
 
   const current = toolForId(currentId);
   const groupActive = active ? 'active' : '';
@@ -336,25 +299,16 @@ function GroupToolButton({
         ref={buttonRef}
         type="button"
         className={`lh-tex-rail-btn lh-tex-rail-fold ${groupActive} ${open ? 'open' : ''}`}
-        title={`${group.label}：${current.label}。悬停 1 秒或点击展开折叠工具 (${group.tools
+        title={`${group.label}：${current.label}。左键启用，右键展开折叠工具 (${group.tools
           .map((tool) => tool.label)
           .join(' / ')})`}
         aria-label={`${group.label}：${current.label}`}
         aria-pressed={active}
         aria-haspopup="menu"
         aria-expanded={open}
-        onPointerEnter={() => {
-          clearHover();
-          if (open) return;
-          hoverTimer.current = setTimeout(openFlyout, 1000);
-        }}
-        onPointerLeave={() => {
-          clearHover();
-          if (open) scheduleClose();
-        }}
         onClick={() => {
-          if (open) closeFlyout();
-          else openFlyout();
+          onSelect(current.id);
+          setOpen(false);
         }}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -374,8 +328,6 @@ function GroupToolButton({
               style={{ left: position.left, top: position.top }}
               role="menu"
               aria-label={group.label}
-              onPointerEnter={clearClose}
-              onPointerLeave={scheduleClose}
             >
               <div className="lh-tex-tool-flyout-title">{group.label}</div>
               {group.tools.map((tool) => (
@@ -389,7 +341,7 @@ function GroupToolButton({
                   title={toolTitle(tool)}
                   onClick={() => {
                     onSelect(tool.id);
-                    closeFlyout();
+                    setOpen(false);
                   }}
                 >
                   <RailIcon>{TOOL_ICONS[tool.id]}</RailIcon>
@@ -735,3 +687,38 @@ export function EditorToolbar(): React.ReactElement {
     </div>
   );
 }
+
+export type BrushDrawingTool = 'pencil' | 'eraser' | 'fill' | 'line' | 'rect' | 'ellipse';
+
+export function BrushDrawingToolbar({ tool, onSelect }: {
+  tool: BrushDrawingTool;
+  onSelect(tool: BrushDrawingTool): void;
+}): React.ReactElement {
+  const toolbarMode = useUiStore((state) => state.toolbarMode);
+  const [shape, setShape] = useState<ShapeTool>('rect');
+  const select = (id: EditorTool): void => {
+    const next = id as BrushDrawingTool;
+    if (next === 'rect' || next === 'ellipse') setShape(next);
+    onSelect(next);
+  };
+  const button = (entry: ToolEntry): React.ReactElement => (
+    <button key={entry.id} type="button" className={`lh-tex-rail-btn ${tool === entry.id ? 'active' : ''}`}
+      title={entry.hint ?? entry.label} aria-label={entry.label} aria-pressed={tool === entry.id}
+      onClick={() => select(entry.id)}>
+      <RailIcon>{TOOL_ICONS[entry.id]}</RailIcon>
+    </button>
+  );
+
+  return (
+    <div className="lh-tex-rail" role="toolbar" aria-label="画笔绘制工具" aria-orientation="vertical">
+      <div className="lh-tex-rail-group">
+        {[PENCIL, ERASER, FILL, LINE].map(button)}
+        {toolbarMode === 'folded' ? (
+          <GroupToolButton group={SHAPE_GROUP} currentId={shape}
+            active={tool === 'rect' || tool === 'ellipse'} onSelect={select} />
+        ) : [RECT, ELLIPSE].map(button)}
+      </div>
+    </div>
+  );
+}
+type ShapeTool = 'rect' | 'ellipse';

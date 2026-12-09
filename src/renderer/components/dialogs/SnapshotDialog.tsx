@@ -27,7 +27,8 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const latest = snapshots[0] ?? null;
+  const [selectedId, setSelectedId] = useState(snapshots[0]?.id);
+  const selected = snapshots.find((snapshot) => snapshot.id === selectedId) ?? snapshots[0];
   const currentPackVersion = info?.config.packVersion ?? 'v1.0';
   const upcomingPackVersion = nextPackVersion(currentPackVersion);
 
@@ -40,18 +41,16 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
   };
 
   const handleDelete = async (): Promise<void> => {
-    if (!latest) return;
+    if (!selected) return;
     const confirmed =
       typeof window.confirm === 'function'
-        ? window.confirm('删除当前快照？删除后增量导出的对比基准会回到原版哈希；项目文件不会被删除。')
+        ? window.confirm('删除所选快照？其他快照和项目文件会保留。')
         : true;
     if (!confirmed) return;
     setBusy(true);
     try {
-      await api.snapshot.delete(latest.id);
+      await api.snapshot.delete(selected.id);
       await refreshSnapshots();
-      const current = useProjectStore.getState().info;
-      if (current) useProjectStore.setState({ info: { ...current, snapshotCount: 0 } });
       notify('info', '快照已删除');
     } catch (err) {
       notify('error', '删除快照失败', errorMessage(err));
@@ -62,7 +61,7 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
 
   return (
     <Modal
-      title="快照（仅保留最新）"
+      title="项目快照"
       width={640}
       onClose={onClose}
       footer={
@@ -71,18 +70,17 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
             取消
           </button>
           <button className="lh-btn primary" disabled={busy} onClick={() => void handleCreate()}>
-            {busy ? '处理中…' : latest ? '更新快照' : '创建快照'}
+            {busy ? '处理中…' : '创建快照'}
           </button>
         </>
       }
     >
       <div className="lh-dialog-note">
-        快照是增量导出与「文件对比」的基准。为控制磁盘占用，项目
-        <strong> 只保留最新一份快照</strong>：创建或更新时会用当前文件哈希清单替换旧快照，并自动回收旧内容块。
+        每次创建都会新增一份历史快照。增量导出使用最新快照作为基准。
       </div>
 
       <div className="lh-dialog-note">
-        当前材质包版本 <strong>{currentPackVersion}</strong>；创建或更新快照后自动升级为{' '}
+        当前材质包版本 <strong>{currentPackVersion}</strong>；创建快照后自动升级为{' '}
         <strong>{upcomingPackVersion}</strong>，并同步写入 <code>pack.mcmeta</code> 的{' '}
         <code>version</code> / <code>game_version</code> 字段。
       </div>
@@ -98,37 +96,40 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
             if (e.key === 'Enter') void handleCreate();
           }}
         />
-        <span className="lh-hint">
-          {latest
-            ? '更新后将用当前项目状态覆盖现有快照；如需保留旧状态，请先导出材质包。'
-            : '还没有快照。建议在导入项目或开始大改前先创建一份。'}
-        </span>
       </div>
 
       <div className="lh-section-title" style={{ padding: 0 }}>
-        当前快照
+        已保存的快照
       </div>
-      {!latest ? (
+      {!selected ? (
         <div className="lh-empty-note">还没有快照。</div>
       ) : (
         <div className="lh-dialog-note" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <select className="lh-select" aria-label="已保存的快照" value={selected.id}
+            disabled={busy} onChange={(event) => setSelectedId(event.target.value)}>
+            {snapshots.map((snapshot) => (
+              <option key={snapshot.id} value={snapshot.id}>
+                {snapshot.packVersion ?? ''} · {new Date(snapshot.createdAt).toLocaleString('zh-CN')} · {snapshot.note || '无备注'}
+              </option>
+            ))}
+          </select>
           <div className="lh-row" style={{ gap: 10, flexWrap: 'wrap' }}>
             <span className="lh-mono" style={{ color: 'var(--text)' }}>
-              {latest.id}
+              {selected.id}
             </span>
-            <span className="lh-hint">{new Date(latest.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
+            <span className="lh-hint">{new Date(selected.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
             <span className="lh-toolbar-spacer" />
             <span className="lh-hint">
-              {latest.fileCount} 个文件 · {formatBytes(latest.totalBytes)}
+              {selected.fileCount} 个文件 · {formatBytes(selected.totalBytes)}
             </span>
           </div>
-          <div className="lh-hint">备注：{latest.note || '—'}</div>
+          <div className="lh-hint">备注：{selected.note || '—'}</div>
           <div className="lh-row" style={{ gap: 8, marginTop: 2 }}>
             <button
               className="lh-btn ghost sm"
               onClick={() => {
                 onClose();
-                requestPanel('diff', { snapshotId: latest.id });
+                requestPanel('diff', { snapshotId: selected.id });
               }}
             >
               与当前项目对比

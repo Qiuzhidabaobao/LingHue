@@ -442,8 +442,7 @@ export interface ExportValidation {
 
 /**
  * Precomputed added/modified paths for the change report. The export dialog
- * fills this before it creates the "自动快照" (which replaces the rolling
- * baseline), so the TXT still describes what changed in this version.
+ * captures these paths before an automatic snapshot becomes the latest baseline.
  */
 export interface ChangeReportBaseline {
   added: string[];
@@ -463,6 +462,8 @@ export interface ExportRequest {
   includeChangeReport?: boolean;
   /** Overrides the snapshot-manifest comparison (see above). */
   changeReportBaseline?: ChangeReportBaseline;
+  /** Snapshot selected before the automatic snapshot. Null uses the original-pack baseline. */
+  snapshotBaselineId?: string | null;
 }
 
 /** One-click export of several game versions into the same folder. */
@@ -479,6 +480,8 @@ export interface BatchExportRequest {
   includeChangeReport?: boolean;
   /** Overrides the snapshot-manifest comparison (see above). */
   changeReportBaseline?: ChangeReportBaseline;
+  /** Snapshot selected before the automatic snapshot. Null uses the original-pack baseline. */
+  snapshotBaselineId?: string | null;
 }
 
 export interface BatchExportFailure {

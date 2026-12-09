@@ -119,6 +119,7 @@ interface ExportPlan {
 }
 
 interface PlanOptions {
+  snapshotBaselineId?: string | null;
   /** Load file contents (true for a real export, false for validation only). */
   includeData: boolean;
   onProgress?: (progress: ExportProgress) => void;
@@ -1550,13 +1551,17 @@ async function buildPlan(
   const referenceHashes = new Map<string, string>(
     (referenceManifest?.files ?? []).map((file) => [file.path, file.hash] as const),
   );
-  const snapshotManifest = mode === 'incremental' ? await store.loadSnapshotManifest() : null;
-  const latestSnapshot =
-    snapshotManifest && snapshotManifest.snapshots.length > 0
-      ? snapshotManifest.snapshots[snapshotManifest.snapshots.length - 1]
-      : null;
-  const snapshotHashes = latestSnapshot
-    ? new Map<string, string>(latestSnapshot.files.map((file) => [file.path, file.hash] as const))
+  const snapshotManifest = mode === 'incremental' && options.snapshotBaselineId !== null
+    ? await store.loadSnapshotManifest()
+    : null;
+  const baselineSnapshot = options.snapshotBaselineId
+    ? snapshotManifest?.snapshots.find((snapshot) => snapshot.id === options.snapshotBaselineId)
+    : snapshotManifest?.snapshots.at(-1);
+  if (mode === 'incremental' && options.snapshotBaselineId && !baselineSnapshot) {
+    throw new Error('增量导出的基准快照已不存在，请重新导出');
+  }
+  const snapshotHashes = baselineSnapshot
+    ? new Map(baselineSnapshot.files.map((file) => [file.path, file.hash] as const))
     : null;
   const progress = store.config.progress ?? {};
 
@@ -2366,6 +2371,7 @@ export async function runExport(
   }
   const mode = request.mode ?? store.config.settings.exportMode ?? 'full';
   const plan = await buildPlan(store, request.target, mode, versions, {
+    snapshotBaselineId: request.snapshotBaselineId,
     includeData: true,
     onProgress,
     exportContext,
@@ -2514,6 +2520,7 @@ export async function runBatchExport(
           mode: request.mode,
           outputPath,
           force: request.force,
+          snapshotBaselineId: targetStore === store ? request.snapshotBaselineId : undefined,
           // One report per folder, written after every archive succeeded.
           includeChangeReport: false,
         },

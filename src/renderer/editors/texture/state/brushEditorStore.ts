@@ -30,7 +30,31 @@ export type BrushSaveResult =
   | { ok: true; brush: BrushDefinition }
   | { ok: false; error: string };
 
+interface BrushLayer {
+  alpha: Uint8Array;
+  opacity: number;
+  visible: boolean;
+}
+
+export function compositeBrushLayers(layers: readonly BrushLayer[], size: number): Uint8Array {
+  const result = createEmptyBrushAlpha(size);
+  for (const layer of layers) {
+    if (!layer.visible) continue;
+    layer.alpha.forEach((alpha, index) => {
+      const source = alpha * layer.opacity;
+      result[index] = Math.round(source + result[index] * (1 - source / 255));
+    });
+  }
+  return result;
+}
+
 export interface BrushEditorState {
+  layers: BrushLayer[];
+  activeLayer: number;
+  addLayer(): void;
+  selectLayer(index: number): void;
+  setLayerOpacity(opacity: number): void;
+  toggleLayer(index: number): void;
   draft: BrushDraft | null;
   /** Bumped on every pixel/size/name change so canvases can repaint. */
   revision: number;
@@ -62,28 +86,29 @@ function nextDraftName(): string {
   return `画笔 ${index}`;
 }
 
-function cloneDraft(draft: BrushDraft): BrushDraft {
-  return { ...draft, alpha: new Uint8Array(draft.alpha) };
-}
-
 function validDraft(draft: BrushDraft): boolean {
   return draft.size >= BRUSH_MIN_SIZE && draft.alpha.length === draft.size * draft.size;
 }
 
 export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
   draft: null,
+  layers: [],
+  activeLayer: 0,
   revision: 0,
   dirty: false,
 
   openNew(size = DEFAULT_BRUSH_SIZE) {
     const edge = normalizeBrushSize(size);
+    const alpha = createEmptyBrushAlpha(edge);
     set((prev) => ({
       draft: {
         id: null,
         name: nextDraftName(),
         size: edge,
-        alpha: createEmptyBrushAlpha(edge),
+        alpha,
       },
+      layers: [{ alpha, opacity: 1, visible: true }],
+      activeLayer: 0,
       revision: prev.revision + 1,
       dirty: false,
     }));
@@ -105,11 +130,36 @@ export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
           size: brush.size,
           alpha: new Uint8Array(brush.alpha),
         };
-    set((prev) => ({ draft: copy, revision: prev.revision + 1, dirty: false }));
+    set((prev) => ({ draft: copy, layers: [{ alpha: copy.alpha, opacity: 1, visible: true }], activeLayer: 0, revision: prev.revision + 1, dirty: false }));
   },
 
   close() {
-    set((prev) => ({ draft: null, revision: prev.revision + 1, dirty: false }));
+    set((prev) => ({ draft: null, layers: [], activeLayer: 0, revision: prev.revision + 1, dirty: false }));
+  },
+
+  addLayer() {
+    const { draft, layers } = get();
+    if (!draft) return;
+    const alpha = createEmptyBrushAlpha(draft.size);
+    set({ draft: { ...draft, alpha }, layers: [...layers, { alpha, opacity: 1, visible: true }], activeLayer: layers.length });
+  },
+
+  selectLayer(index) {
+    const { draft, layers } = get();
+    if (draft && layers[index]) set({ draft: { ...draft, alpha: layers[index].alpha }, activeLayer: index });
+  },
+
+  setLayerOpacity(opacity) {
+    const { layers, activeLayer } = get();
+    if (!layers[activeLayer] || layers[activeLayer].opacity === opacity) return;
+    set({ layers: layers.map((layer, index) => index === activeLayer ? { ...layer, opacity } : layer), dirty: true });
+  },
+
+  toggleLayer(index) {
+    set(({ layers }) => ({
+      layers: layers.map((layer, i) => i === index ? { ...layer, visible: !layer.visible } : layer),
+      dirty: true,
+    }));
   },
 
   setPixel(x, y, on) {
@@ -179,10 +229,16 @@ export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
     if (!draft) return;
     const edge = normalizeBrushSize(size);
     if (edge === draft.size) return;
-    const alpha = resampleBrushAlpha(draft.alpha, draft.size, edge);
-    draft.size = edge;
-    draft.alpha = alpha;
-    set((prev) => ({ revision: prev.revision + 1, dirty: true }));
+    const { layers, activeLayer } = get();
+    const resized = layers.map((layer) => ({
+      ...layer, alpha: resampleBrushAlpha(layer.alpha, draft.size, edge),
+    }));
+    set((prev) => ({
+      draft: { ...draft, size: edge, alpha: resized[activeLayer].alpha },
+      layers: resized,
+      revision: prev.revision + 1,
+      dirty: true,
+    }));
   },
 
   setName(name) {
@@ -195,13 +251,14 @@ export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
   save() {
     const draft = get().draft;
     if (!draft || !validDraft(draft)) return { ok: false, error: '画笔数据无效' };
-    if (isBrushAlphaEmpty(draft.alpha)) return { ok: false, error: '画笔是空的，请先画一点内容' };
+    const alpha = compositeBrushLayers(get().layers, draft.size);
+    if (isBrushAlphaEmpty(alpha)) return { ok: false, error: '画笔是空的，请先画一点内容' };
     const name = draft.name.trim() || '未命名画笔';
     const store = useBrushStore.getState();
     if (draft.id) {
       const updated = store.updateBrush(draft.id, {
         name,
-        alpha: new Uint8Array(draft.alpha),
+        alpha,
       });
       if (!updated) return { ok: false, error: '无法更新画笔' };
       store.setActiveBrush(draft.id);
@@ -218,10 +275,10 @@ export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
       );
       return { ok: true, brush };
     }
-    const brush = store.addBrush(new Uint8Array(draft.alpha), name);
+    const brush = store.addBrush(alpha, name);
     if (!brush) return { ok: false, error: '无法创建画笔' };
     // The saved brush becomes the active one and its draft now edits that id.
-    set({ draft: { ...cloneDraft(draft), id: brush.id, name: brush.name }, dirty: false });
+    set({ draft: { ...draft, id: brush.id, name: brush.name }, dirty: false });
     set((prev) => ({ revision: prev.revision + 1 }));
     return { ok: true, brush };
   },

@@ -32,12 +32,12 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 /** Shortcuts only fire while the texture editor (or the neutral page body) owns focus. */
-function isEditorContext(materialDrawing: boolean): boolean {
+function isEditorContext(materialDrawing: boolean, previewDrawing: boolean): boolean {
   // The texture editor stays mounted (hidden) behind other workspaces so its
   // drafts survive; its shortcuts must not fire while the model / json / queue
   // editors are the visible one.
   const activeEditor = useUiStore.getState().activeEditor;
-  if (activeEditor !== 'texture' && activeEditor !== 'animation' && !(materialDrawing && isMapEditor(activeEditor))) return false;
+  if (activeEditor !== 'texture' && activeEditor !== 'animation' && !(materialDrawing && isMapEditor(activeEditor)) && !(previewDrawing && activeEditor === 'preview')) return false;
   const root = document.querySelector('.lh-tex-editor');
   if (!root) return false;
   const active = document.activeElement as HTMLElement | null;
@@ -50,12 +50,12 @@ function isEditorContext(materialDrawing: boolean): boolean {
  * the central registry, so Settings → 快捷键 changes take effect here without
  * touching this hook. Queue navigation is shared with the queue panel.
  */
-export function useTextureShortcuts(materialDrawing = false): void {
+export function useTextureShortcuts(materialDrawing = false, previewDrawing = false): void {
   useEffect(() => {
     const handler = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       if (isTyping(event.target)) return;
-      if (!isEditorContext(materialDrawing)) return;
+      if (!isEditorContext(materialDrawing, previewDrawing)) return;
 
       const state = useTextureEditorStore.getState();
 
@@ -161,5 +161,5 @@ export function useTextureShortcuts(materialDrawing = false): void {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [materialDrawing]);
+  }, [materialDrawing, previewDrawing]);
 }

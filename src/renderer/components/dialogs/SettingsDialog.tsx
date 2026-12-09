@@ -413,14 +413,14 @@ function AppearanceSection({
       </div>
       <div className="lh-hint">
         「工具折叠」把矩形/圆形绘制、矩形/弧形选择、填充/渐变填充分别折叠为一个按钮，按钮显示当前模式，
-        鼠标悬停 1 秒或点击后展开组内工具；「全部展开」始终显示所有工具按钮。
+        左键启用当前工具，右键展开组内工具；「全部展开」始终显示所有工具按钮。
         工具条会根据当前工具数量与窗口高度自动选择单列或双列（双排）布局。
       </div>
       <div className="lh-chip-row">
         <span
           className={`lh-chip ${toolbarMode === 'folded' ? 'active' : ''}`}
           onClick={() => setToolbarMode('folded')}
-          title="折叠同类工具，悬停 1 秒展开"
+          title="折叠同类工具，右键展开"
         >
           工具折叠
         </span>

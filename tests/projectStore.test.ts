@@ -188,7 +188,15 @@ describe('ProjectStore — 目录即材质包（M1）', () => {
     await store.updatePackMeta(meta);
     info = await store.sessionInfo();
     expect(info.directories).toContain('1.21.2/assets/minecraft');
-    expect(info.directories).toContain('1.21.2/assets/minecraft/textures');
+    expect(info.directories).toEqual(expect.arrayContaining([
+      '1.21.2/assets/minecraft/textures/block',
+      '1.21.2/assets/minecraft/textures/item',
+      '1.21.2/assets/minecraft/models/block',
+      '1.21.2/assets/minecraft/models/item',
+      '1.21.2/assets/minecraft/blockstates',
+      '1.21.2/assets/minecraft/lang',
+    ]));
+    expect(info.files.some((file) => file.path.startsWith('1.21.2/'))).toBe(false);
     expect(await fs.readdir(path.join(store.filePath, '1.21.2', 'assets'))).toContain('minecraft');
   });
 

@@ -18,7 +18,10 @@ async function readImage(path: string) {
     : readProjectTextureImage(path);
 }
 
-export function PbrProperties({ path }: { path: string }): React.ReactElement {
+export function PbrProperties({ path, onCreateAnimation }: {
+  path: string;
+  onCreateAnimation?: () => void;
+}): React.ReactElement {
   const info = useProjectStore((state) => state.info);
   const exists = Boolean(info?.config.materialGroups?.[path]);
   const [draft, setDraft] = useState(() => normalizePbrMaterial(info?.config.materialGroups?.[path]));
@@ -97,54 +100,65 @@ export function PbrProperties({ path }: { path: string }): React.ReactElement {
     </label>
   );
   return (
-    <section className="lh-ws-group lh-pbr-properties">
-      <h3 className="lh-ws-section-title">PBR 材质</h3>
-      {!exists ? (
-        <button type="button" className="lh-ws-wide" disabled={busy} onClick={() => void save(false)}>创建 PBR 贴图</button>
-      ) : (
-        <div className="lh-map-controls lh-pbr-fields">
-          <div className="lh-resource-actions" role="group" aria-label="PBR 贴图编辑页">
-            {MAP_TABS.map((tab) => <button type="button" key={tab.id} className="lh-btn sm ghost" onClick={() => openEditor(tab.id)}>{tab.label}</button>)}
-          </div>
-          {mode === 'bedrock' && (
-            <label>
-              表面贴图
-              <select value={draft.surface} onChange={(event) => setField('surface', event.currentTarget.value as PbrMaterial['surface'])}>
-                <option value="normal">法线图</option><option value="heightmap">高度图</option>
-              </select>
-            </label>
+    <>
+      {(onCreateAnimation || !exists) && (
+        <section className="lh-ws-group">
+          <h3 className="lh-ws-section-title">更多</h3>
+          {onCreateAnimation && (
+            <button type="button" className="lh-ws-wide" onClick={onCreateAnimation}>创建动画</button>
           )}
-          {(mode === 'java' || draft.surface === 'normal') && (
-            <>
-              {pickMap('法线贴图', 'normal', '自动选择已生成法线图或重新生成')}
+          {!exists && (
+            <button type="button" className="lh-ws-wide" disabled={busy} onClick={() => void save(false)}>创建 PBR 贴图</button>
+          )}
+        </section>
+      )}
+      {exists && (
+        <section className="lh-ws-group lh-pbr-properties">
+          <h3 className="lh-ws-section-title">PBR 材质</h3>
+          <div className="lh-map-controls lh-pbr-fields">
+            <div className="lh-resource-actions" role="group" aria-label="PBR 贴图编辑页">
+              {MAP_TABS.map((tab) => <button type="button" key={tab.id} className="lh-btn sm ghost" onClick={() => openEditor(tab.id)}>{tab.label}</button>)}
+            </div>
+            {mode === 'bedrock' && (
               <label>
-                输入法线方向
-                <select value={draft.normalY} onChange={(event) => setField('normalY', event.currentTarget.value as PbrMaterial['normalY'])}>
-                  <option value="opengl">OpenGL（+Y）</option><option value="directx">DirectX（−Y）</option>
+                表面贴图
+                <select value={draft.surface} onChange={(event) => setField('surface', event.currentTarget.value as PbrMaterial['surface'])}>
+                  <option value="normal">法线图</option><option value="heightmap">高度图</option>
                 </select>
               </label>
-            </>
-          )}
-          {pickMap('高度或视差贴图', 'height', '自动选择已生成图或使用亮度')}
-          {([
-            ['粗糙度', 'roughness', 'roughnessMap'],
-            ['金属度', 'metalness', 'metalnessMap'],
-            ['发光', 'emission', 'emissionMap'],
-          ] as const).map(([label, field, map]) => (
-            <div className="lh-pbr-channel" key={field}>
-              {pickMap(label + '通道', map, '使用统一数值')}
-              {!draft[map] && <label>{label}（0–255）
-                <input type="number" value={draft[field]} min={0} max={255} onChange={(event) => setField(field, Number(event.currentTarget.value))} />
-              </label>}
+            )}
+            {(mode === 'java' || draft.surface === 'normal') && (
+              <>
+                {pickMap('法线贴图', 'normal', '自动选择已生成法线图或重新生成')}
+                <label>
+                  输入法线方向
+                  <select value={draft.normalY} onChange={(event) => setField('normalY', event.currentTarget.value as PbrMaterial['normalY'])}>
+                    <option value="opengl">OpenGL（+Y）</option><option value="directx">DirectX（−Y）</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {pickMap('高度或视差贴图', 'height', '自动选择已生成图或使用亮度')}
+            {([
+              ['粗糙度', 'roughness', 'roughnessMap'],
+              ['金属度', 'metalness', 'metalnessMap'],
+              ['发光', 'emission', 'emissionMap'],
+            ] as const).map(([label, field, map]) => (
+              <div className="lh-pbr-channel" key={field}>
+                {pickMap(label + '通道', map, '使用统一数值')}
+                {!draft[map] && <label>{label}（0–255）
+                  <input type="number" value={draft[field]} min={0} max={255} onChange={(event) => setField(field, Number(event.currentTarget.value))} />
+                </label>}
+              </div>
+            ))}
+            <p className="lh-ws-note">{mode === 'java' ? 'Java · LabPBR 1.3（材质反光使用金属 / 非金属编码）' : '基岩 · Vibrant Visuals 1.21.120+'}</p>
+            <div className="lh-resource-actions">
+              <button type="button" className="lh-btn ghost sm" disabled={busy} onClick={() => void save(false)}>保存设置</button>
+              <button type="button" className="lh-btn primary sm" disabled={busy} onClick={() => void save(true)}>写入 PBR 材质</button>
             </div>
-          ))}
-          <p className="lh-ws-note">{mode === 'java' ? 'Java · LabPBR 1.3（材质反光使用金属 / 非金属编码）' : '基岩 · Vibrant Visuals 1.21.120+'}</p>
-          <div className="lh-resource-actions">
-            <button type="button" className="lh-btn ghost sm" disabled={busy} onClick={() => void save(false)}>保存设置</button>
-            <button type="button" className="lh-btn primary sm" disabled={busy} onClick={() => void save(true)}>写入 PBR 材质</button>
           </div>
-        </div>
+        </section>
       )}
-    </section>
+    </>
   );
 }

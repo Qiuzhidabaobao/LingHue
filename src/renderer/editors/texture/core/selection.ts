@@ -55,6 +55,21 @@ export function cloneSelection(selection: SelectionMask): SelectionMask {
   return { width: selection.width, height: selection.height, data: new Uint8Array(selection.data) };
 }
 
+/** Moves the selection boundary within the active frame. */
+export function moveSelection(selection: SelectionMask, frame: Rect, dx: number, dy: number): SelectionMask {
+  const moved = createSelection(selection.width, selection.height);
+  const bottom = frame.y + frame.h;
+  for (let y = frame.y; y < bottom; y++) {
+    for (let x = 0; x < frame.w; x++) {
+      const toX = x + dx;
+      const toY = y + dy;
+      if (toX < 0 || toX >= frame.w || toY < frame.y || toY >= bottom) continue;
+      moved.data[toY * moved.width + toX] = selection.data[y * selection.width + x];
+    }
+  }
+  return moved;
+}
+
 /** True when no cell is selected (255). */
 export function isSelectionEmpty(selection: SelectionMask): boolean {
   const { data } = selection;

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TextureEditor } from '../../editors/texture/TextureEditor';
 import { ModelEditor } from '../../editors/model/ModelEditor';
-import { PreviewPanelBody } from '../../editors/preview/PreviewPanelBody';
 import { QueueBoard } from '../queue/QueueBoard';
 import { DiffView } from '../diff/DiffView';
 import { useUiStore } from '../../store/uiStore';
@@ -42,12 +41,12 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
 
   const materialEditor = hasPbr && isMapEditor(activeEditor) ? activeEditor : null;
   const [showDrawing, setShowDrawing] = useState(false);
-  const textureVisible = activeEditor === 'texture' || activeEditor === 'animation' || isMapEditor(activeEditor);
+  const textureVisible = activeEditor === 'texture' || activeEditor === 'animation' || activeEditor === 'preview' || isMapEditor(activeEditor);
 
   // Vanilla/reference files are read-only and must never be routed through the
   // project editors (they read the project source tree). The texture editor
   // stays mounted but hidden so its module-level draft survives.
-  if (referenceMode) {
+  if (referenceMode && activeEditor !== 'queue') {
     return (
       <section className="lh-editor-host" aria-label="编辑器">
         <div className="lh-editor-host-layer is-hidden">
@@ -70,6 +69,7 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
       <div className={`lh-editor-host-layer${textureVisible ? '' : ' is-hidden'}`}>
         <TextureEditor
           focus={activeEditor === 'animation' ? 'animation' : 'paint'}
+          previewWorkspace={activeEditor === 'preview'}
           materialPreview={materialEditor ? (
             <MaterialMapEditor key={projectPath} editor={materialEditor} properties={materialProperties ?? null} visible={!showDrawing} />
           ) : undefined}
@@ -93,12 +93,6 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
       {activeEditor === 'text' && (
         <div className="lh-editor-host-layer">
           <TextView />
-        </div>
-      )}
-
-      {activeEditor === 'preview' && (
-        <div className="lh-editor-host-layer">
-          <PreviewPanelBody />
         </div>
       )}
 

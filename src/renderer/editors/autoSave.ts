@@ -17,7 +17,7 @@ export function shouldSaveBeforeSwitch(prev: WorkspaceEditor | null): boolean {
     const session = useModelSession.getState()
     return session.dirty && !session.saving
   }
-  if (prev === 'texture' || prev === 'animation' || isMapEditor(prev)) {
+  if (prev === 'texture' || prev === 'animation' || prev === 'preview' || isMapEditor(prev)) {
     return useTextureEditorStore.getState().doc?.dirty === true
   }
   return false
@@ -33,7 +33,7 @@ export async function saveBeforeSwitch(prev: WorkspaceEditor | null): Promise<vo
     await useModelSession.getState().save()
     return
   }
-  if (prev === 'texture' || prev === 'animation') {
+  if (prev === 'texture' || prev === 'animation' || prev === 'preview') {
     await saveTexture()
   }
 }

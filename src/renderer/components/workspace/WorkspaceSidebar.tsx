@@ -1,3 +1,5 @@
+import { BrushProperties } from '../../editors/brush/BrushEditor';
+import { useBrushEditorStore } from '../../editors/texture/state/brushEditorStore';
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { COLOR_PICKER_PRESETS, ColorPicker, hexToRgb, rgbToHex } from '../ui/ColorPicker';
@@ -496,9 +498,10 @@ function PercentField({
 
 interface PropsPanelProps {
   doc: TextureDoc;
+  showAnimationProperties: boolean;
 }
 
-function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
+function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.ReactElement {
   const state = useTextureEditorStore.getState;
   const info = useProjectStore((s) => s.info);
   const notify = useUiStore((s) => s.notify);
@@ -586,7 +589,6 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
 
   return (
     <div className="lh-ws-props">
-      <PbrProperties key={doc.path} path={doc.path} />
       <section className="lh-ws-group">
         <div className="lh-ws-row">
           <span className="lh-ws-prop-icon" aria-hidden="true" />
@@ -676,97 +678,101 @@ function PropsPanel({ doc }: PropsPanelProps): React.ReactElement {
         </div>
       </section>
 
-      <section className="lh-ws-group lh-ws-anim">
-        <h3 className="lh-ws-section-title">动画属性：</h3>
-        <div className="lh-ws-anim-state">
-          {animation
-            ? `${frameCount} 帧`
-            : detectedLayout.frameCount > 1
-              ? `检测到 ${detectedLayout.frameCount} 帧（尚未创建动画）`
-              : '1 静帧'}
-          {animation ? <span className="lh-ws-note inline"> · 帧高 {doc.frameHeight}px</span> : null}
-        </div>
-        {!animation && detectedLayout.frameCount > 1 ? (
-          <div className="lh-ws-anim-detect">
-            <span>
-              贴图纵向堆叠 {detectedLayout.frameCount} 帧，每帧 {doc.width}×
-              {detectedLayout.frameHeight}px；创建动画后时间轴会自动分帧。
-            </span>
+      <PbrProperties
+        key={doc.path}
+        path={doc.path}
+        onCreateAnimation={animation ? undefined : () => state().createAnimation()}
+      />
+
+      {showAnimationProperties && (
+        <section className="lh-ws-group lh-ws-anim">
+          <h3 className="lh-ws-section-title">动画属性：</h3>
+          <div className="lh-ws-anim-state">
+            {animation
+              ? `${frameCount} 帧`
+              : detectedLayout.frameCount > 1
+                ? `检测到 ${detectedLayout.frameCount} 帧（尚未创建动画）`
+                : '1 静帧'}
+            {animation ? <span className="lh-ws-note inline"> · 帧高 {doc.frameHeight}px</span> : null}
           </div>
-        ) : null}
-        {animation ? (
-          <button type="button" className="lh-ws-wide" onClick={() => void importFromFile()} disabled={importing}>
-            {importing ? '读取中…' : '重新读取 .mcmeta'}
-          </button>
-        ) : (
-          <button type="button" className="lh-ws-wide" onClick={() => state().createAnimation()}>
-            创建动画
-          </button>
-        )}
+          {!animation && detectedLayout.frameCount > 1 ? (
+            <div className="lh-ws-anim-detect">
+              <span>
+                贴图纵向堆叠 {detectedLayout.frameCount} 帧，每帧 {doc.width}×
+                {detectedLayout.frameHeight}px；创建动画后时间轴会自动分帧。
+              </span>
+            </div>
+          ) : null}
+          {animation && (
+            <button type="button" className="lh-ws-wide" onClick={() => void importFromFile()} disabled={importing}>
+              {importing ? '读取中…' : '重新读取 .mcmeta'}
+            </button>
+          )}
 
-        <div className="lh-ws-anim-row">
-          <button
-            type="button"
-            className={`lh-ws-toggle ${animation && !animation.playing ? 'active' : ''}`}
-            disabled={!animation}
-            onClick={() => state().togglePlayback()}
-            title={animation?.playing ? '暂停在静帧' : '继续播放动画'}
-          >
-            静帧
-          </button>
-          <label className="lh-ws-inline" title="默认帧时长（tick，20 tick = 1 秒）">
-            <span>帧速率</span>
-            <input
-              className="lh-ws-input tiny lh-mono"
-              type="number"
-              min={1}
-              max={200}
-              value={animation?.frametime ?? 2}
-              disabled={!animation}
-              onChange={(event) => state().setFrametime(Number(event.target.value))}
-              onWheel={(event) => event.currentTarget.blur()}
-            />
-          </label>
-          <label className="lh-ws-inline" title="单次仅预览一轮；游戏内 .mcmeta 动画始终循环">
-            <span>循环方式</span>
-            <select
-              className="lh-ws-select tiny"
-              value={loopMode}
-              disabled={!animation}
-              onChange={(event) => setLoopMode(event.target.value as 'loop' | 'once')}
-            >
-              <option value="loop">循环</option>
-              <option value="once">单次</option>
-            </select>
-          </label>
-        </div>
-
-        <label className="lh-ws-check">
-          <input
-            type="checkbox"
-            checked={Boolean(animation?.interpolate)}
-            disabled={!animation}
-            onChange={(event) => state().setInterpolate(event.target.checked)}
-          />
-          帧间插值（interpolate）
-        </label>
-
-        {animation ? (
-          <div className="lh-ws-frame-new">
+          <div className="lh-ws-anim-row">
             <button
               type="button"
-              className="lh-ws-frame-add"
-              onClick={() => state().addFrame()}
-              title="在当前帧后插入一帧（复制当前画面），之后可单独绘制并保存进 .mcmeta"
+              className={`lh-ws-toggle ${animation && !animation.playing ? 'active' : ''}`}
+              disabled={!animation}
+              onClick={() => state().togglePlayback()}
+              title={animation?.playing ? '暂停在静帧' : '继续播放动画'}
             >
-              ＋ 新建帧画面
+              静帧
             </button>
-            <span className="lh-ws-note">在当前帧后插入一帧，可独立绘制</span>
+            <label className="lh-ws-inline" title="默认帧时长（tick，20 tick = 1 秒）">
+              <span>帧速率</span>
+              <input
+                className="lh-ws-input tiny lh-mono"
+                type="number"
+                min={1}
+                max={200}
+                value={animation?.frametime ?? 2}
+                disabled={!animation}
+                onChange={(event) => state().setFrametime(Number(event.target.value))}
+                onWheel={(event) => event.currentTarget.blur()}
+              />
+            </label>
+            <label className="lh-ws-inline" title="单次仅预览一轮；游戏内 .mcmeta 动画始终循环">
+              <span>循环方式</span>
+              <select
+                className="lh-ws-select tiny"
+                value={loopMode}
+                disabled={!animation}
+                onChange={(event) => setLoopMode(event.target.value as 'loop' | 'once')}
+              >
+                <option value="loop">循环</option>
+                <option value="once">单次</option>
+              </select>
+            </label>
           </div>
-        ) : null}
 
-        <AnimationTimeline doc={doc} frameCount={frameCount} />
-      </section>
+          <label className="lh-ws-check">
+            <input
+              type="checkbox"
+              checked={Boolean(animation?.interpolate)}
+              disabled={!animation}
+              onChange={(event) => state().setInterpolate(event.target.checked)}
+            />
+            帧间插值（interpolate）
+          </label>
+
+          {animation ? (
+            <div className="lh-ws-frame-new">
+              <button
+                type="button"
+                className="lh-ws-frame-add"
+                onClick={() => state().addFrame()}
+                title="在当前帧后插入一帧（复制当前画面），之后可单独绘制并保存进 .mcmeta"
+              >
+                ＋ 新建帧画面
+              </button>
+              <span className="lh-ws-note">在当前帧后插入一帧，可独立绘制</span>
+            </div>
+          ) : null}
+
+          <AnimationTimeline doc={doc} frameCount={frameCount} />
+        </section>
+      )}
 
       <section className="lh-ws-group">
         <div className="lh-ws-path" title={projectPath ?? undefined}>
@@ -1050,6 +1056,8 @@ export function WorkspaceSidebar({ setMaterialProperties }: {
     if (materialEditor) setTab('props');
   }, [activeEditor, materialEditor, setTab]);
 
+  if (activeEditor === 'brush') return <BrushWorkspaceSidebar />;
+
   // Vanilla/reference files are read-only: show a small info card instead of
   // the model/texture sidebars (which read the project source tree).
   if (activePath && activeSource === 'reference') {
@@ -1121,11 +1129,66 @@ export function WorkspaceSidebar({ setMaterialProperties }: {
             ) : tab === 'board' ? (
               <BoardPanel />
             ) : (
-              <PropsPanel doc={doc} />
+              <PropsPanel doc={doc} showAnimationProperties={activeEditor === 'animation'} />
             )}
           </div>
         }
         bottom={<LayersSection doc={doc} />}
+      />
+    </aside>
+  );
+}
+
+function BrushWorkspaceSidebar(): React.ReactElement {
+  const layers = useBrushEditorStore((state) => state.layers);
+  const activeLayer = useBrushEditorStore((state) => state.activeLayer);
+  const store = useBrushEditorStore.getState;
+  const opacity = Math.round((layers[activeLayer]?.opacity ?? 1) * 100);
+
+  return (
+    <aside className="lh-workspace-sidebar lh-ws-sidebar" aria-label="画笔属性">
+      <div className="lh-ws-tabs">
+        <span className="lh-ws-tab active">画笔属性</span>
+      </div>
+      <HorizontalSplit
+        className="lh-ws-split"
+        storageKey="brushSidebar.layers"
+        label="调整画笔属性与图层的高度"
+        defaultTop={275}
+        minTop={150}
+        minBottom={150}
+        top={(
+          <div className="lh-ws-body lh-scroll">
+            <div className="lh-ws-props">
+              <label className="lh-ws-row">
+                <span className="lh-ws-row-label">不透明度</span>
+                <output>{opacity}%</output>
+                <input type="range" className="lh-ws-range" min={0} max={100} value={opacity}
+                  disabled={layers.length === 0} onChange={(event) => store().setLayerOpacity(Number(event.target.value) / 100)} />
+              </label>
+              <BrushProperties />
+            </div>
+          </div>
+        )}
+        bottom={(
+          <section className="lh-ws-layers" aria-label="画笔图层">
+            <div className="lh-ws-layers-head">
+              <span className="lh-ws-layers-title">图层</span>
+              <button type="button" className="lh-btn sm ghost" title="添加画笔图层" aria-label="添加画笔图层"
+                disabled={layers.length === 0} onClick={() => store().addLayer()}>＋</button>
+            </div>
+            <div className="lh-ws-layers-list lh-scroll">
+              {layers.map((layer, index) => (
+                <div key={index} className={`lh-ws-layer-row ${index === activeLayer ? 'active' : ''}`}>
+                  <button type="button" className="lh-btn sm ghost" aria-pressed={index === activeLayer}
+                    onClick={() => store().selectLayer(index)}>图层 {index + 1}</button>
+                  <button type="button" className="lh-btn sm ghost" aria-label={layer.visible ? '隐藏图层' : '显示图层'}
+                    onClick={() => store().toggleLayer(index)}><EyeIcon off={!layer.visible} /></button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       />
     </aside>
   );

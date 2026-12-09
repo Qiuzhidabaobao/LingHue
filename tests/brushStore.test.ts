@@ -146,6 +146,24 @@ describe('brush editor draft store', () => {
     expect(draft?.alpha).toEqual(BUILTIN_BRUSHES[0].alpha);
   });
 
+  it('saves visible brush layers with their opacity and preserves the texture-independent draft', () => {
+    const editor = useBrushEditorStore.getState();
+    editor.openNew(4);
+    editor.setPixel(0, 0, true);
+    editor.addLayer();
+    editor.setPixel(1, 0, true);
+    editor.setLayerOpacity(0.5);
+    editor.selectLayer(0);
+    editor.toggleLayer(0);
+    const result = editor.save();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect([...result.brush.alpha.slice(0, 2)]).toEqual([0, 128]);
+    expect(useBrushEditorStore.getState().layers).toHaveLength(2);
+    editor.resize(8);
+    expect(useBrushEditorStore.getState().layers.map((layer) => layer.alpha.length)).toEqual([64, 64]);
+  });
+
   it('fills and clears the draft mask', () => {
     const editor = useBrushEditorStore.getState();
     editor.openNew(4);

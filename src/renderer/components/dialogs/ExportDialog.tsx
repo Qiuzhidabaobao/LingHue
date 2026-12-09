@@ -352,20 +352,13 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
     }
   };
 
-  const collectChangeReportBaseline = async (): Promise<ChangeReportBaseline | undefined> => {
-    try {
-      const snapshots = await api.snapshot.list();
-      const latest = snapshots[0];
-      if (!latest) return undefined;
-      const diff = await api.snapshot.diff(latest.id);
-      return {
-        added: diff.entries.filter((entry) => entry.status === 'added').map((entry) => entry.path),
-        modified: diff.entries.filter((entry) => entry.status === 'modified').map((entry) => entry.path),
-      };
-    } catch {
-      // Fall back to the latest snapshot manifest computed in the main process.
-      return undefined;
-    }
+  const collectChangeReportBaseline = async (snapshotId: string | null): Promise<ChangeReportBaseline> => {
+    if (!snapshotId) return { added: info?.files.map((entry) => entry.path) ?? [], modified: [] };
+    const diff = await api.snapshot.diff(snapshotId);
+    return {
+      added: diff.entries.filter((entry) => entry.status === 'added').map((entry) => entry.path),
+      modified: diff.entries.filter((entry) => entry.status === 'modified').map((entry) => entry.path),
+    };
   };
 
   const handleExport = async (): Promise<void> => {
@@ -385,15 +378,16 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
     setReportErrors([]);
     exportingRef.current = true;
     try {
-      // The auto snapshot replaces the rolling baseline, so capture the change
-      // set used by the report *before* it runs.
-      const reportBaseline =
-        includeChangeReport && settings?.autoSnapshotBeforeExport
-          ? await collectChangeReportBaseline()
-          : undefined;
-      if (settings?.autoSnapshotBeforeExport) {
+      const autoSnapshot = settings?.autoSnapshotBeforeExport;
+      const baselineId = autoSnapshot && (mode === 'incremental' || includeChangeReport)
+        ? (await api.snapshot.list())[0]?.id ?? null
+        : undefined;
+      const reportBaseline = includeChangeReport && baselineId !== undefined
+        ? await collectChangeReportBaseline(baselineId)
+        : undefined;
+      if (autoSnapshot) {
         setBusy('导出前自动快照…');
-        await createSnapshot('导出前自动快照');
+        if (!(await createSnapshot('导出前自动快照'))) throw new Error('导出前自动快照创建失败');
       }
       if (variant === 'multi') {
         setBusy(`正在导出 ${activeTargets.length} 个版本…`);
@@ -404,6 +398,7 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
           force: errors.length > 0,
           includeChangeReport,
           changeReportBaseline: reportBaseline,
+          snapshotBaselineId: baselineId,
         });
         setResults(batch.results);
         setFailures(batch.failures);
@@ -436,6 +431,7 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
             force: errors.length > 0,
             includeChangeReport,
             changeReportBaseline: reportBaseline,
+            snapshotBaselineId: baselineId,
           }),
         );
       }

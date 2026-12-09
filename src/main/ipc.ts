@@ -51,7 +51,7 @@ import { HomeService } from './services/homeService';
 import { LogService } from './services/logService';
 import { UpdateService } from './services/updateService';
 import { ensureOfficialClientJar } from './services/minecraftService';
-import { DEFAULT_USER_DATA_DIR, changeDataDirectory, consumeDataDirWarning, isSameDataPath } from './services/dataDir';
+import { DEFAULT_USER_DATA_DIR, changeDataDirectory, consumeDataDirWarning, hasExplicitUserDataDir, isSameDataPath } from './services/dataDir';
 import { flushWindowState } from './services/windowState';
 import { pathExists, writeFileAtomic } from './utils/fsx';
 import { packThumbnail } from './utils/thumbnail';
@@ -210,7 +210,7 @@ export async function initServices(): Promise<void> {
   logService.info('dataDir', `当前数据目录：${userDataDir}`);
   versionService = new VersionService(userDataDir);
   await versionService.load();
-  homeService = new HomeService(userDataDir);
+  homeService = new HomeService(userDataDir, hasExplicitUserDataDir() ? [] : [DEFAULT_USER_DATA_DIR]);
   await homeService.load();
   updateService = new UpdateService(userDataDir, APP_VERSION, (input, init) => net.fetch(input, init));
   await updateService.load();
@@ -1088,7 +1088,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const meta = await snapshots.createSnapshot(requireStore(), note ?? '');
       getLogService().info(
         'snapshot',
-        `快照已更新（仅保留最新）：${meta.id}`,
+        `快照已创建：${meta.id}`,
         `${meta.fileCount} 个文件 · ${meta.totalBytes} 字节${meta.note ? ` · ${meta.note}` : ''}`,
       );
       updateWindowTitle(store);
@@ -1211,7 +1211,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       const context = await getBedrockExportContext([request.target]);
       const resolved = await resolveExportStore(current, request.target.edition, context);
       try {
-        const result = await exportEngine.runExport(resolved.store, { ...request, outputPath }, getVersionService().data, (progress) => {
+        const result = await exportEngine.runExport(resolved.store, {
+          ...request, outputPath, snapshotBaselineId: resolved.store === current ? request.snapshotBaselineId : undefined,
+        }, getVersionService().data, (progress) => {
           emit({
             type: 'export:progress',
             target: request.target,

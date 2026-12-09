@@ -145,7 +145,7 @@ export function DrawSettings(): React.ReactElement {
         Ctrl+A 全选，Ctrl+D 取消。
       </div>
       <div className="lh-ws-note">
-        画笔形状：左侧「粗细」组中的画笔按钮，左键打开「画笔」操作区，右键选择 / 新建 / 导入导出画笔。
+        画笔形状：左侧「粗细」组中的画笔按钮，左键启用当前画笔，右键选择画笔形状、进入画笔编辑或导入导出画笔。
       </div>
       <div className="lh-ws-note">
         渐变填充 (Shift+G)：设置面板显示在画板右上角，可调起止颜色与角度；在画布拖动决定方向，单击按角度填充。

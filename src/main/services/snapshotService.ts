@@ -40,41 +40,53 @@ function sortMetas(metas: SnapshotMeta[]): SnapshotMeta[] {
   return metas.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+// Serialize manifest changes, blob collection and restores for the same project.
+const snapshotJobs = new Map<string, Promise<unknown>>();
+
+function withSnapshotAccess<T>(store: ProjectStore, run: () => Promise<T>): Promise<T> {
+  const key = store.snapshotsRoot;
+  const job = (snapshotJobs.get(key) ?? Promise.resolve()).then(run, run);
+  snapshotJobs.set(key, job);
+  return job.finally(() => {
+    if (snapshotJobs.get(key) === job) snapshotJobs.delete(key);
+  });
+}
+
 export async function createSnapshot(store: ProjectStore, note = ''): Promise<SnapshotMeta> {
-  // A snapshot is also a version release: bump first so the captured
-  // pack.mcmeta and the new version stay consistent (the project is not
-  // immediately "dirty" against its own baseline).
-  const nextVersion = await store.bumpPackVersion();
-  const manifest = await store.loadSnapshotManifest();
-  const currentFiles = store.listFiles();
-  const files: FileEntry[] = [];
-  let totalBytes = 0;
-  for (const entry of currentFiles) {
-    // Content-addressed storage: writing an already known hash is a no-op, so
-    // avoid reading the file again when a previous snapshot owns the blob.
-    if (!(await store.hasBlob(entry.hash))) {
-      await store.writeBlob(entry.hash, await store.readFile(entry.path));
+  return withSnapshotAccess(store, async () => {
+    // A snapshot is also a version release: bump first so the captured
+    // pack.mcmeta and the new version stay consistent (the project is not
+    // immediately "dirty" against its own baseline).
+    const manifest = await store.loadSnapshotManifest();
+    const nextVersion = await store.bumpPackVersion();
+    const currentFiles = store.listFiles();
+    const files: FileEntry[] = [];
+    let totalBytes = 0;
+    for (const entry of currentFiles) {
+      // Content-addressed storage: writing an already known hash is a no-op, so
+      // avoid reading the file again when a previous snapshot owns the blob.
+      if (!(await store.hasBlob(entry.hash))) {
+        await store.writeBlob(entry.hash, await store.readFile(entry.path));
+      }
+      files.push(entry);
+      totalBytes += entry.size;
     }
-    files.push(entry);
-    totalBytes += entry.size;
-  }
-  const record: SnapshotRecord = {
-    id: newSnapshotId(),
-    createdAt: new Date().toISOString(),
-    note,
-    fileCount: files.length,
-    totalBytes,
-    packVersion: nextVersion,
-    files,
-  };
-  // Snapshots are a single rolling baseline: the newest one replaces all older
-  // snapshots (and their now-unreferenced blobs) instead of growing forever.
-  manifest.snapshots = [record];
-  await store.saveSnapshotManifest(manifest);
-  await garbageCollectBlobs(store, manifest);
-  // Snapshot data lives in the container, so the project now differs on disk.
-  store.touch();
-  return toMeta(record);
+    const record: SnapshotRecord = {
+      id: newSnapshotId(),
+      createdAt: new Date().toISOString(),
+      note,
+      fileCount: files.length,
+      totalBytes,
+      packVersion: nextVersion,
+      files,
+    };
+    manifest.snapshots.push(record);
+    await store.saveSnapshotManifest(manifest);
+    await garbageCollectBlobs(store, manifest);
+    // Snapshot data lives in the container, so the project now differs on disk.
+    store.touch();
+    return toMeta(record);
+  });
 }
 
 export async function listSnapshots(store: ProjectStore): Promise<SnapshotMeta[]> {
@@ -94,6 +106,10 @@ export async function readSnapshotFile(
   snapshotId: string,
   relPath: string,
 ): Promise<Uint8Array> {
+  return withSnapshotAccess(store, () => readSnapshotFileData(store, snapshotId, relPath));
+}
+
+async function readSnapshotFileData(store: ProjectStore, snapshotId: string, relPath: string): Promise<Uint8Array> {
   const record = await findRecord(store, snapshotId);
   const entry = record.files.find((f) => f.path === relPath);
   if (!entry) throw new Error(`快照中不存在文件：${relPath}`);
@@ -141,12 +157,14 @@ export async function diffSnapshot(store: ProjectStore, snapshotId: string): Pro
 }
 
 export async function restoreAll(store: ProjectStore, snapshotId: string): Promise<void> {
-  const record = await findRecord(store, snapshotId);
-  const files: Array<{ path: string; data: Uint8Array }> = [];
-  for (const entry of record.files) {
-    files.push({ path: entry.path, data: await store.readBlob(entry.hash) });
-  }
-  await store.replaceAllFiles(files);
+  return withSnapshotAccess(store, async () => {
+    const record = await findRecord(store, snapshotId);
+    const files: Array<{ path: string; data: Uint8Array }> = [];
+    for (const entry of record.files) {
+      files.push({ path: entry.path, data: await store.readBlob(entry.hash) });
+    }
+    await store.replaceAllFiles(files);
+  });
 }
 
 export async function restoreFile(
@@ -154,19 +172,23 @@ export async function restoreFile(
   snapshotId: string,
   relPath: string,
 ): Promise<FileEntry> {
-  const data = await readSnapshotFile(store, snapshotId, relPath);
-  return store.writeFile(relPath, data);
+  return withSnapshotAccess(store, async () => {
+    const data = await readSnapshotFileData(store, snapshotId, relPath);
+    return store.writeFile(relPath, data);
+  });
 }
 
 export async function deleteSnapshot(store: ProjectStore, snapshotId: string): Promise<SnapshotMeta[]> {
-  const manifest = await store.loadSnapshotManifest();
-  const before = manifest.snapshots.length;
-  manifest.snapshots = manifest.snapshots.filter((s) => s.id !== snapshotId);
-  if (manifest.snapshots.length === before) throw new Error(`快照不存在：${snapshotId}`);
-  await store.saveSnapshotManifest(manifest);
-  await garbageCollectBlobs(store, manifest);
-  store.touch();
-  return sortMetas(manifest.snapshots.map(toMeta));
+  return withSnapshotAccess(store, async () => {
+    const manifest = await store.loadSnapshotManifest();
+    const before = manifest.snapshots.length;
+    manifest.snapshots = manifest.snapshots.filter((s) => s.id !== snapshotId);
+    if (manifest.snapshots.length === before) throw new Error(`快照不存在：${snapshotId}`);
+    await store.saveSnapshotManifest(manifest);
+    await garbageCollectBlobs(store, manifest);
+    store.touch();
+    return sortMetas(manifest.snapshots.map(toMeta));
+  });
 }
 
 /**

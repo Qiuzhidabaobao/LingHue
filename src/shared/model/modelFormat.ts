@@ -788,6 +788,16 @@ function cubeForTextures(faceTextures: Partial<Record<FaceName, string>>): Model
  */
 export function builtinPreviewModel(ref: string): JavaModel | null {
   switch (normalizeModelRef(ref.trim())) {
+    case 'block/cross':
+    case 'block/tinted_cross':
+      return {
+        elements: [-45, 45].map((angle) => ({
+          from: [0.8, 0, 8],
+          to: [15.2, 16, 8],
+          rotation: { origin: [8, 8, 8], axis: 'y', angle },
+          faces: { north: { texture: '#cross' }, south: { texture: '#cross' } },
+        })),
+      };
     case 'block/cube_all':
       return {
         elements: cubeForTextures({

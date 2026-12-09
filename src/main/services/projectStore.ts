@@ -744,10 +744,11 @@ export class ProjectStore {
       return this.packMetaValue;
     }
     for (const entry of meta.overlays?.entries ?? []) {
-      assertSafeRelativePath(entry.directory);
+      this.assertProjectFile(entry.directory);
     }
-    await this.writePackMetaFile(parsePackMeta(meta));
-    await this.ensureOverlayDirectories();
+    const parsed = parsePackMeta(meta);
+    await this.ensureOverlayDirectories(parsed);
+    await this.writePackMetaFile(parsed);
     await this.persistConfig();
     this.touch();
     return this.packMetaValue;
@@ -758,17 +759,18 @@ export class ProjectStore {
    * every declared overlay gets the standard `assets/minecraft/...` skeleton so
    * it appears in the tree and can receive files right away.
    */
-  private async ensureOverlayDirectories(): Promise<void> {
-    for (const entry of this.packMetaValue.overlays?.entries ?? []) {
-      const directory = assertSafeRelativePath(entry.directory);
+  private async ensureOverlayDirectories(meta = this.packMetaValue): Promise<void> {
+    for (const entry of meta.overlays?.entries ?? []) {
+      const directory = this.assertProjectFile(entry.directory);
       for (const sub of [
-        'assets/minecraft',
-        'assets/minecraft/textures',
-        'assets/minecraft/models',
+        'assets/minecraft/textures/block',
+        'assets/minecraft/textures/item',
+        'assets/minecraft/models/block',
+        'assets/minecraft/models/item',
         'assets/minecraft/blockstates',
         'assets/minecraft/lang',
       ]) {
-        await ensureDir(resolveWithin(this.rootPathValue, `${directory}/${sub}`));
+        await ensureDir(await resolvePackFile(this.rootPathValue, `${directory}/${sub}`));
       }
     }
     this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((dir) => !isInternalPath(dir));
@@ -1092,7 +1094,8 @@ export class ProjectStore {
       const parsed = JSON.parse(await fs.readFile(target, 'utf8')) as SnapshotManifest;
       if (!parsed || !Array.isArray(parsed.snapshots)) throw new Error('bad manifest');
       return parsed;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取项目快照清单', { cause: error });
       return { formatVersion: 1, snapshots: [] as SnapshotRecord[] };
     }
   }

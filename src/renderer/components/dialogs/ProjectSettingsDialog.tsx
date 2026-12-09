@@ -53,7 +53,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
     return matches.length > 0 ? `${matches[matches.length - 1]!.id}（${format}）` : `format ${format}`;
   };
 
-  const applyCompat = async (range: PackFormatRange | null, entries: OverlayEntry[]): Promise<void> => {
+  const applyCompat = async (range: PackFormatRange | null, entries: OverlayEntry[]): Promise<boolean> => {
     try {
       let meta = withSupportedFormats(info.packMeta, range);
       meta = withOverlays(meta, entries);
@@ -63,8 +63,10 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
         '项目版本兼容已更新',
         entries.length > 0 ? `已确保 ${entries.length} 个 overlay 目录存在` : '已写入 pack.mcmeta',
       );
+      return true;
     } catch (err) {
       notify('error', '保存项目兼容设置失败', errorMessage(err));
+      return false;
     }
   };
 
@@ -133,7 +135,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
           ) : (
             <div className="lh-hint">
               材质包版本采用 <code>v主版本.次版本</code> 方案；没有版本号的项目从{' '}
-              <code>v1.0</code> 开始。每次创建或更新快照后次版本自动 +1，并同步写入{' '}
+              <code>v1.0</code> 开始。每次创建快照后次版本自动 +1，并同步写入{' '}
               <code>pack.mcmeta</code> 的 <code>version</code> / <code>game_version</code> 字段。
             </div>
           )}
@@ -161,7 +163,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
               checked={settings.autoSnapshotBeforeExport}
               onChange={(e) => void update({ autoSnapshotBeforeExport: e.target.checked })}
             />
-            导出前自动更新快照（只保留最新一份）
+            导出前自动创建快照
           </label>
           <div className="lh-hint">
             导出对话框默认以全量打开；需要只打包改动文件时，在对话框里点小字「改为增量导出」。
@@ -186,7 +188,7 @@ function CompatSection({
 }: {
   info: ProjectSessionInfo;
   formatLabel(format: number): string;
-  onApply(range: PackFormatRange | null, entries: OverlayEntry[]): Promise<void>;
+  onApply(range: PackFormatRange | null, entries: OverlayEntry[]): Promise<boolean>;
 }): React.ReactElement {
   const [enabled, setEnabled] = useState(Boolean(info.supportedFormats));
   const [minFormat, setMinFormat] = useState(info.supportedFormats?.min ?? info.packFormat ?? 46);
@@ -228,12 +230,22 @@ function CompatSection({
     );
   };
 
-  const apply = async (): Promise<void> => {
+  const apply = async (nextEntries = entries): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     try {
-      await onApply(enabled ? { min: minFormat, max: maxFormat } : null, entries);
+      return await onApply(enabled ? { min: minFormat, max: maxFormat } : null, nextEntries);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const addOverlay = async (directory: string, range: PackFormatRange): Promise<void> => {
+    if (!directory || entries.some((entry) => entry.directory.toLowerCase() === directory.toLowerCase())) return;
+    const entry = createOverlayEntry(directory, range);
+    if (await apply([...entries, entry])) {
+      setEntries((current) => [...current, entry]);
+      setNewDir((current) => current.trim() === directory ? '' : current);
     }
   };
 
@@ -246,7 +258,7 @@ function CompatSection({
       <div className="lh-hint">
         Minecraft 1.20.2+ 原生多版本方案：<code>supported_formats</code> 声明整包支持的 pack_format
         范围；<code>overlays.entries</code> 让不同版本读取各自子目录里的 <code>assets/</code>
-        （例如 <code>1.21.2/assets/…</code>）。保存时会自动创建缺失的 overlay 目录骨架。
+        （例如 <code>1.21.2/assets/…</code>）。点击「添加并保存」即可生成版本目录及其贴图、模型、方块状态和语言子目录。
       </div>
 
       <label className="lh-check-row">
@@ -284,7 +296,7 @@ function CompatSection({
       </div>
       {entries.length === 0 && (
         <div className="lh-hint">
-          还没有 overlay。常见做法是为不同版本各建一个 <code>1.21.2/</code> 这样的目录；添加并保存后会自动创建。
+          还没有 overlay。常见做法是为不同版本各建一个 <code>1.21.2/</code> 这样的目录；添加后会自动创建。
         </div>
       )}
       {entries.map((entry, index) => {
@@ -351,13 +363,10 @@ function CompatSection({
         />
         <button
           className="lh-btn sm ghost"
-          disabled={!newDir.trim()}
-          onClick={() => {
-            setEntries((current) => [...current, createOverlayEntry(newDir.trim(), { min: newMin, max: newMax })]);
-            setNewDir('');
-          }}
+          disabled={busy || !newDir.trim() || entries.some((entry) => entry.directory.toLowerCase() === newDir.trim().toLowerCase())}
+          onClick={() => void addOverlay(newDir.trim(), { min: newMin, max: newMax })}
         >
-          添加 overlay
+          添加并保存
         </button>
       </div>
       {missingDirs.length > 0 && (
@@ -373,10 +382,8 @@ function CompatSection({
               <span
                 key={dir}
                 className="lh-chip"
-                title="把该目录添加为版本 overlay（范围默认 1–1024，可再调整）"
-                onClick={() =>
-                  setEntries((current) => [...current, createOverlayEntry(dir, { min: 1, max: 1024 })])
-                }
+                title="登记并保存该版本目录（范围默认 1–1024，可再调整）"
+                onClick={() => void addOverlay(dir, { min: 1, max: 1024 })}
               >
                 + {dir}
               </span>

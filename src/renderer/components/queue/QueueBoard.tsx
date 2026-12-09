@@ -426,9 +426,9 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm ghost"
           disabled={!info || actionBusy === 'rescan'}
           onClick={() => void handleRescanReference()}
-          title="检查原版包索引是否仍可读"
+          title="检查当前原版参考包是否还能读取，并重新读取文件列表。"
         >
-          {actionBusy === 'rescan' ? '扫描中…' : '重新扫描原版'}
+          {actionBusy === 'rescan' ? '检查中…' : '检查原版参考包'}
         </button>
       </div>
       {reference ? (
@@ -455,17 +455,17 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm primary"
           disabled={!targetPath || Boolean(actionBusy)}
           onClick={() => void handleCopyFromReference()}
-          title="把原版包中同路径的文件复制到项目，并标记为已修改"
+          title="将原版包中与当前选中项路径相同的文件复制到项目并打开编辑。已有项目文件会保留，原版中没有同路径文件时会提示。"
         >
-          {actionBusy === 'copy' ? '复制中…' : '从原版新建当前项目文件'}
+          {actionBusy === 'copy' ? '复制中…' : '复制原版文件到项目'}
         </button>
         <button
           className="lh-btn sm ghost"
           disabled={!targetPath || Boolean(actionBusy)}
           onClick={() => void handleMarkVanilla()}
-          title="标记为沿用原版，无需重绘"
+          title="将当前选中项标记为使用原版，计入队列完成进度。点击只会更新队列状态。"
         >
-          标记沿用原版
+          标记此项使用原版
         </button>
         <span className="lh-hint">
           当前：{targetPath ? displayBoardPath(targetPath) : '未选择'}

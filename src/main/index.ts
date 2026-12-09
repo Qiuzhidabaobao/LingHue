@@ -480,7 +480,7 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
       await new Promise((resolve) => setTimeout(resolve, 800));
       await shoot('-packmcmeta');
 
-      // Snapshot dialog (rolling single-snapshot baseline) and the update prompt
+      // Snapshot dialog and the update prompt
       // with synthetic data: both are otherwise unreachable in a smoke run.
       await win.webContents.executeJavaScript(
         `window.__linghue?.setDialog('snapshot', true); true`,

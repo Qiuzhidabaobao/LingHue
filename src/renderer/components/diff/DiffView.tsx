@@ -266,12 +266,10 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
     try {
       await api.snapshot.delete(selected);
       await refreshSnapshots();
-      const current = useProjectStore.getState().info;
-      if (current) useProjectStore.setState({ info: { ...current, snapshotCount: 0 } });
       setConfirm(null);
       setDiff(null);
       setSelected(undefined);
-      notify('success', '快照已删除', '快照引用的内容块已回收');
+      notify('success', '快照已删除');
     } catch (err) {
       notify('error', '删除快照失败', errorMessage(err));
     } finally {
@@ -566,7 +564,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
             确定删除快照 <strong>{formatDateTime(selectedMeta?.createdAt)}</strong>（
             {selectedMeta?.fileCount ?? 0} 个文件）吗？
           </p>
-          <p>删除后会回收该快照引用的内容块；项目源文件不会被删除。</p>
+          <p>仅回收其他快照已不再引用的内容。</p>
           <p className="danger-note">此操作不可撤销。</p>
         </div>
       </Modal>
@@ -593,7 +591,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
           <button className="lh-btn primary" onClick={() => setDialog('snapshot', true)}>
             打一个快照
           </button>
-          <div className="lh-hint">快照只记录哈希清单；项目只保留最新一份，用以计算与当前文件的差异。</div>
+          <div className="lh-hint">相同内容在多份快照间共用存储。</div>
         </div>
       );
     }
@@ -638,7 +636,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
           {snapshots.length === 0 && <option value="">没有快照</option>}
           {snapshots.map((snapshot) => (
             <option key={snapshot.id} value={snapshot.id}>
-              {formatDateTime(snapshot.createdAt)} · {snapshot.note || '无备注'} · {snapshot.fileCount} 个文件
+              {snapshot.packVersion ? snapshot.packVersion + ' · ' : ''}{formatDateTime(snapshot.createdAt)} · {snapshot.note || '无备注'} · {snapshot.fileCount} 个文件
             </option>
           ))}
         </select>
