@@ -168,7 +168,7 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, materialPrevi
             </div>
           )}
           {previewWorkspace ? (
-            <PreviewWorkspace key={doc.path} doc={doc} drawingCanvas={<CanvasStage showReference={false} />} />
+            <PreviewWorkspace key={doc.path} doc={doc} drawingCanvas={<CanvasStage showReference={false} preserveViewportOnResize />} />
           ) : (!materialPreview || showDrawing) && <CanvasStage />}
           {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
           {materialPreview && <div className="lh-map-preview-slot" hidden={showDrawing}>{materialPreview}</div>}

@@ -2,6 +2,7 @@ import { javaAsset } from '@shared/resourceTools';
 import { builtinPreviewModel, collectBlockstateVariants, flattenModelChain, modelPathFromRef, resolveFaceTexture, textureRefToPath, type BlockstateFile, type BlockstateVariant, type FlatModel, type JavaModel } from '@shared/model/modelFormat';
 
 export interface PreviewModelPart {
+  path: string;
   model: FlatModel;
   x: number;
   y: number;
@@ -51,6 +52,48 @@ const BED_HEAD_OFFSET: Record<string, NonNullable<PreviewModelPart['offset']>> =
   east: [1, 0, 0],
 };
 
+function displaysTexture(model: FlatModel, path: string): boolean {
+  return model.elements.some((element) => Object.values(element.faces).some((face) => {
+    const ref = face && resolveFaceTexture(face.texture, model.textures);
+    return ref && textureRefToPath(ref) === path;
+  }));
+}
+
+export interface EditablePreviewModel {
+  path: string;
+  label: string;
+}
+
+export function listEditablePreviewModels(
+  choices: readonly PreviewModelChoice[],
+  projectPaths: ReadonlyMap<string, string>,
+  texturePath: string,
+  preferredId?: string,
+): EditablePreviewModel[] {
+  const preferred = choices.find((choice) => choice.id === preferredId);
+  const ordered = preferred ? [preferred, ...choices.filter((choice) => choice !== preferred)] : choices;
+  const results = new Map<string, EditablePreviewModel>();
+  for (const choice of ordered) {
+    for (const part of choice.parts) {
+      const path = projectPaths.get(part.path);
+      if (!path || results.has(path) || !displaysTexture(part.model, texturePath)) continue;
+      const half = choice.parts.some((item) => item.offset?.[1] === 1)
+        ? (part.offset?.[1] === 1 ? '上半部' : '下半部')
+        : undefined;
+      results.set(path, { path, label: half ? choice.label + ' · ' + half : choice.label });
+    }
+  }
+  return [...results.values()];
+}
+
+export function findEditablePreviewModel(
+  choices: readonly PreviewModelChoice[],
+  projectPaths: ReadonlyMap<string, string>,
+  texturePath: string,
+): string | undefined {
+  return listEditablePreviewModels(choices, projectPaths, texturePath)[0]?.path;
+}
+
 export function findPreviewModels(
   index: { models: Map<string, FlatModel>; states: Map<string, BlockstateFile> },
   texturePath: string,
@@ -59,10 +102,7 @@ export function findPreviewModels(
   if (!target) return [];
   const matching = new Set<string>();
   for (const [path, model] of index.models) {
-    if (model.elements.some((element) => Object.values(element.faces).some((face) => {
-      const ref = face && resolveFaceTexture(face.texture, model.textures);
-      return ref && textureRefToPath(ref) === target;
-    }))) matching.add(path);
+    if (displaysTexture(model, target)) matching.add(path);
   }
 
   const choices: PreviewModelChoice[] = [];
@@ -76,7 +116,7 @@ export function findPreviewModels(
       const model = index.models.get(path);
       if (!model) continue;
       paths.push(path);
-      parts.push({ model, x: variant.x ?? 0, y: variant.y ?? 0, offset: variant.offset });
+      parts.push({ path, model, x: variant.x ?? 0, y: variant.y ?? 0, offset: variant.offset });
     }
     if (!paths.some((path) => matching.has(path))) return;
     const signature = variants.map((variant) => [modelPathFromRef(variant.model), variant.x ?? 0, variant.y ?? 0, variant.offset?.join(',') ?? '0,0,0'].join(':')).join('|');
@@ -145,7 +185,7 @@ export function findPreviewModels(
   for (const path of [...matching].sort()) {
     if (foundInState.has(path)) continue;
     const model = index.models.get(path)!;
-    choices.push({ id: path, label: javaAsset(path)?.id ?? path, parts: [{ model, x: 0, y: 0 }] });
+    choices.push({ id: path, label: javaAsset(path)?.id ?? path, parts: [{ path, model, x: 0, y: 0 }] });
   }
   const isAssembly = (choice: PreviewModelChoice): boolean => choice.parts.some((part) => Boolean(part.offset));
   return choices.sort((a, b) => Number(isAssembly(b)) - Number(isAssembly(a)));

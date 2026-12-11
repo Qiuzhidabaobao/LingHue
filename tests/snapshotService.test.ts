@@ -47,6 +47,17 @@ describe('snapshotService', () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
+  it('自动快照只在磁盘文件变化时递增版本，外部删除也能识别', async () => {
+    await store.writeFile(A, bytes('A-v1'));
+    expect((await createSnapshot(store, '自动导出', true))?.packVersion).toBe('v1.1');
+    expect(await createSnapshot(store, '自动导出', true)).toBeNull();
+    expect(store.config.packVersion).toBe('v1.1');
+    expect((await store.loadSnapshotManifest()).snapshots).toHaveLength(1);
+    await fs.rm(path.join(store.filePath, A));
+    expect((await createSnapshot(store, '自动导出', true))?.packVersion).toBe('v1.2');
+    expect(await createSnapshot(store, '自动导出', true)).toBeNull();
+  });
+
   it('以快照为基准给出新增 / 修改 / 删除 / 未变三态与计数', async () => {
     await store.writeFile(A, bytes('A-v1'));
     await store.writeFile(B, bytes('B-v1'));

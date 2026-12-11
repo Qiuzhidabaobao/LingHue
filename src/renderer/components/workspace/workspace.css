@@ -1449,3 +1449,9 @@
   line-height: 1.6;
   color: var(--lh-ws-text-faint, #7b8186);
 }
+
+.lh-queue-advance {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+}

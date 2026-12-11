@@ -15,6 +15,8 @@ import { api, errorMessage } from '../api';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
 import { assetBaseName, assetKindFromPath, copyAsset } from '../store/clipboardStore';
+import { openEditorForPath } from '../utils/openFile';
+import { ensureResourceEditsHaveNoDrafts } from '../utils/resourceDrafts';
 
 export interface MenuItem {
   label: string;
@@ -382,12 +384,13 @@ export function RenameDialog({
   const info = useProjectStore((s) => s.info);
   const asset = info && info.config.workMode !== 'bedrock' ? javaAsset(path, overlayDirectories(info.packMeta)) : null;
   const candidate = value.trim();
-  const supportsPreview = asset && asset.kind !== 'blockstate' && /^(?:block|blocks)\//.test(asset.asset) &&
-    candidate.slice(0, candidate.lastIndexOf('/') + 1) === path.slice(0, path.lastIndexOf('/') + 1) &&
-    candidate.endsWith('.' + asset.extension);
+  const destination = info ? javaAsset(candidate, overlayDirectories(info.packMeta)) : null;
+  const supportsPreview = asset && asset.kind !== 'blockstate';
+  const canMove = !supportsPreview || Boolean(destination && destination.kind === asset.kind && destination.overlay === asset.overlay);
 
   const doRename = async (): Promise<void> => {
     const target = value.trim().replace(/\\/g, '/');
+    if (busy || !canMove) return;
     if (!target || target === path) {
       onClose();
       return;
@@ -396,13 +399,14 @@ export function RenameDialog({
     setError(null);
     try {
       let updates = 0;
-      if (supportsPreview && info) {
-        const name = target.slice(target.lastIndexOf('/') + 1, -(asset.extension.length + 1));
+      if (supportsPreview && destination && info) {
+        const name = destination.id;
         if (!plan || plan.to !== target) {
           setPlan(await api.project.previewResourceRename(info.filePath, path, name));
           return;
         }
         if (plan.warnings.length) return;
+        ensureResourceEditsHaveNoDrafts([...plan.moves.flatMap(({ from, to }) => [from, to]), ...plan.references.map((item) => item.path)]);
         await api.project.applyResourceRename(info.filePath, path, name, plan.revision);
         updates = plan.references.length;
       } else {
@@ -433,14 +437,14 @@ export function RenameDialog({
           <button className="lh-btn ghost" onClick={onClose}>
             取消
           </button>
-          <button className="lh-btn primary" disabled={busy || !!plan?.warnings.length} onClick={() => void doRename()}>
+          <button className="lh-btn primary" disabled={busy || !canMove || candidate === path || !!plan?.warnings.length} onClick={() => void doRename()}>
             {supportsPreview && !plan ? '预览引用' : '重命名'}
           </button>
         </>
       }
     >
       <div className="lh-field">
-        <span>新路径（相对 source/）</span>
+        <span>新路径（相对于资源包根目录）</span>
         <input
           autoFocus
           className="lh-mono"
@@ -452,8 +456,9 @@ export function RenameDialog({
         />
       </div>
       <div className="lh-hint">
-        重命名贴图或模型时，会自动改写引用它的模型 `textures` 槽、`parent` 链与 blockstate 的模型引用（§4.7）。
+        {supportsPreview ? '填写新路径即可重命名或移动，确认前会列出要更新的文件。' : '填写目标文件路径。'}
       </div>
+      {!canMove && <div className="lh-inline-error">新路径需要保持原资源类型和版本层级。</div>}
       {plan && (
         <div className="lh-resource-list">
           {plan.moves.map(({ from, to }) => <div key={from}>{from} → {to}</div>)}
@@ -462,6 +467,39 @@ export function RenameDialog({
         </div>
       )}
       {error && <div className="lh-inline-error">{error}</div>}
+    </Modal>
+  );
+}
+
+function ResourceReferencesDialog({ root, path, onClose }: { root: string; path: string; onClose(): void }) {
+  const [result, setResult] = useState<Awaited<ReturnType<typeof api.project.resourceReferences>>>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    void api.project.resourceReferences(root, path).then((data) => {
+      if (live) setResult(data);
+    }, (reason) => {
+      if (live) setError(errorMessage(reason));
+    });
+    return () => { live = false; };
+  }, [root, path]);
+  return (
+    <Modal title="资源引用" width={680} onClose={onClose}>
+      <div className="lh-mono">{path}</div>
+      {error && <div role="alert">{error}</div>}
+      {!result && !error && <div role="status">正在查找引用…</div>}
+      {result && <ul className="lh-resource-list">
+        {!result.references.length && <li>未找到直接引用此资源的项目文件。</li>}
+        {result.references.map((entry) => <li key={entry.path}>
+          <button className="lh-btn ghost sm" onClick={() => {
+            if (useProjectStore.getState().info?.filePath !== root) return;
+            useProjectStore.getState().setActivePath(entry.path, 'project');
+            openEditorForPath(entry.path);
+            onClose();
+          }}>{entry.path} · {entry.count} 处</button>
+        </li>)}
+        {result.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+      </ul>}
     </Modal>
   );
 }
@@ -536,6 +574,7 @@ export function useFileMenu(activePath: string | null): {
   const [newFolderDir, setNewFolderDir] = useState<string | null>(null);
   const [namespaceOpen, setNamespaceOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [referenceTarget, setReferenceTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   const files = info?.files ?? [];
@@ -546,6 +585,7 @@ export function useFileMenu(activePath: string | null): {
     const isFile = !menu.isDir;
     /** Textures / model JSON can be handed to the in-app asset clipboard. */
     const assetKind = isFile ? assetKindFromPath(target) : null;
+    const asset = isFile && info && info.config.workMode !== 'bedrock' ? javaAsset(target, overlayDirectories(info.packMeta)) : null;
     const mark = (state: ProgressState) => () => {
       const list = isFile ? [target] : files.filter((f) => f.path.startsWith(`${target}/`)).map((f) => f.path);
       void (async () => {
@@ -561,6 +601,24 @@ export function useFileMenu(activePath: string | null): {
       ...(isFile
         ? [
             { label: '重命名…', onClick: () => setRenameTarget(target) },
+            ...(asset && asset.kind !== 'blockstate' ? [
+              { label: '查看资源引用…', onClick: () => setReferenceTarget(target) },
+              { label: '撤销上次改名或移动…', onClick: () => {
+                const root = info?.filePath;
+                if (!root || !window.confirm('要撤销当前项目上次的改名或移动吗？当时一起更新的引用也会恢复。')) return;
+                void (async () => {
+                  const paths = await api.project.resourceRenameUndoPaths(root);
+                  ensureResourceEditsHaveNoDrafts(paths);
+                  const moves = await api.project.undoResourceRename(root);
+                  if (!moves) { notify('info', '当前没有可撤销的改名或移动'); return; }
+                  await refresh();
+                  const project = useProjectStore.getState();
+                  const active = moves.find((move) => move.from === project.activePath);
+                  if (active && project.info?.filePath === root) project.setActivePath(active.to, 'project');
+                  notify('success', '已撤销上次改名或移动');
+                })().catch((reason) => notify('error', '撤销失败', errorMessage(reason)));
+              } },
+            ] : []),
             { label: '删除…', onClick: () => setDeleteTarget(target), danger: true },
             { label: '', separator: true, onClick: () => undefined },
             { label: '标记为未开始', onClick: mark('todo') },
@@ -596,7 +654,7 @@ export function useFileMenu(activePath: string | null): {
             { label: '标记此目录为沿用原版', onClick: mark('vanilla') },
           ]),
     ];
-  }, [menu, files, notify, refresh, setProgress]);
+  }, [menu, files, info, notify, refresh, setProgress]);
 
   const layer = (
     <>
@@ -609,6 +667,8 @@ export function useFileMenu(activePath: string | null): {
       {renameTarget && (
         <RenameDialog path={renameTarget} files={files} onClose={() => setRenameTarget(null)} />
       )}
+      {referenceTarget && info && <ResourceReferencesDialog root={info.filePath} path={referenceTarget}
+        onClose={() => setReferenceTarget(null)} />}
       {deleteTarget && <DeleteFileDialog path={deleteTarget} onClose={() => setDeleteTarget(null)} />}
     </>
   );

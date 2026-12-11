@@ -1,6 +1,10 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { saveTexture } from '../../editors/texture/state/loadSave';
+import { resolveEditableTextureModels } from '../../editors/preview/previewModels';
+import type { EditablePreviewModel } from '../../editors/preview/previewModelChoices';
+import { ModelChoiceDialog } from './ModelChoiceDialog';
+import { QueueAdvanceActions } from '../queue/QueueAdvanceActions';
 import { useModelSession } from '../../editors/model/session';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../../store/uiStore';
@@ -62,44 +66,109 @@ export function WorkspaceTabs(): React.ReactElement {
     store.setZoom(store.zoom * factor);
   };
 
-  /**
-   * Round 2 M1: clicking 「模型」 while a texture is active returns to the model
-   * that opened it. Unsaved texture pixels are written back first (a failed save
-   * keeps the in-memory draft and asks before leaving); the model's texture
-   * previews are then refreshed explicitly.
-   */
-  const openModelTab = async (): Promise<void> => {
-    const project = useProjectStore.getState();
+  const openingModelRef = useRef(false);
+  const [modelChoices, setModelChoices] = useState<{
+    models: EditablePreviewModel[];
+    choose(path: string): Promise<void>;
+  } | null>(null);
+  const openTextureTab = async (): Promise<void> => {
     const ui = useUiStore.getState();
-    const returnPath = ui.modelReturnPath;
-    // Only the texture (or animation) page returns to the model it was opened
-    // from; json / text / queue tabs keep the normal 模型 behaviour.
-    const drawingTexture = Boolean(project.activePath && /\.png$/i.test(project.activePath));
-    if (returnPath && drawingTexture && !isModelWorkspacePath(project.activePath) &&
-        (ui.activeEditor === 'texture' || ui.activeEditor === 'animation')) {
-      const doc = useTextureEditorStore.getState().doc;
-      if (doc?.dirty && doc.path === project.activePath) {
-        const saved = await saveTexture();
-        if (!saved) {
-          const proceed = window.confirm(
-            '贴图保存失败，仍返回模型？\n未保存的修改会保留在内存草稿中，可稍后重新打开该贴图继续编辑。',
-          );
-          if (!proceed) return;
-        }
-      }
-      project.setActivePath(returnPath);
-      ui.openEditor('model');
-      ui.setModelReturnPath(null);
-      // markSaved() already bumps the epoch through the project hash watcher;
-      // bump once more so a no-op save (same bytes) still refreshes the preview.
-      useModelSession.setState((session) => ({ textureEpoch: session.textureEpoch + 1 }));
+    const binding = ui.modelReturnTarget;
+    if (!binding) {
+      ui.openEditor('texture');
       return;
     }
-    ui.openEditor('model');
+
+    const isPairedModelActive = (): boolean => {
+      const project = useProjectStore.getState();
+      const currentUi = useUiStore.getState();
+      return currentUi.activeEditor === 'model' && currentUi.modelReturnTarget === binding
+        && project.info?.filePath === binding.projectPath && project.activeSource === 'project'
+        && project.activePath === binding.modelPath;
+    };
+    if (!isPairedModelActive()) {
+      ui.openEditor('texture');
+      return;
+    }
+
+    const session = useModelSession.getState();
+    if (session.path === binding.modelPath) {
+      if (session.saving || (session.dirty && !(await session.save()))) return;
+    }
+    if (!isPairedModelActive()) return;
+
+    const project = useProjectStore.getState();
+    if (project.info?.files.some((file) => file.path === binding.texturePath)) {
+      project.setActivePath(binding.texturePath, 'project');
+    } else {
+      ui.setModelReturnTarget(null);
+      ui.setTextureReturnView(null);
+      ui.notify('warning', '原贴图已移除');
+    }
+    ui.openEditor('texture');
+  };
+
+  const openModelTab = async (): Promise<void> => {
+    if (openingModelRef.current) return;
+    const { activePath, activeSource, info } = useProjectStore.getState();
+    const ui = useUiStore.getState();
+    if (!info || activeSource !== 'project' || !activePath || !/\.png$/i.test(activePath)) {
+      ui.openEditor('model');
+      return;
+    }
+
+    const stillCurrent = (): boolean => {
+      const project = useProjectStore.getState();
+      return project.info?.filePath === info.filePath && project.activeSource === activeSource
+        && project.activePath === activePath && useUiStore.getState().activeEditor === ui.activeEditor;
+    };
+    openingModelRef.current = true;
+    try {
+      const binding = ui.modelReturnTarget;
+      const returnPath = binding?.projectPath === info.filePath && binding.texturePath === activePath
+        ? binding.modelPath : null;
+      const canReturn = returnPath && isModelWorkspacePath(returnPath)
+        && info.files.some((file) => file.path === returnPath);
+      const preference = ui.previewModelPreference;
+      const preferredId = preference?.projectPath === info.filePath && preference.texturePath === activePath
+        ? preference.id : undefined;
+      const choices = canReturn ? [{ path: returnPath, label: returnPath }]
+        : await resolveEditableTextureModels(info, activePath, preferredId).catch(() => []);
+      if (!stillCurrent()) return;
+      const openMatched = async (matched: string): Promise<void> => {
+        if (!stillCurrent() || !useProjectStore.getState().info?.files.some((file) => file.path === matched)) return;
+        const state = useTextureEditorStore.getState();
+        if (state.doc?.dirty && state.doc.path === activePath) {
+          const saved = await saveTexture();
+          if (!stillCurrent()) return;
+          if (!saved && !window.confirm('贴图保存失败，仍打开模型？未保存的修改将保留在内存草稿中。')) return;
+        }
+        if (state.doc?.path === activePath) {
+          const view = useTextureEditorStore.getState();
+          ui.setTextureReturnView({
+            projectPath: info.filePath, texturePath: activePath, modelPath: matched,
+            zoom: view.zoom, pan: view.pan, selection: view.selection,
+          });
+        }
+        ui.setModelReturnTarget({ projectPath: info.filePath, texturePath: activePath, modelPath: matched });
+        useProjectStore.getState().setActivePath(matched, 'project');
+        useModelSession.setState((state) => ({ textureEpoch: state.textureEpoch + 1 }));
+        ui.openEditor('model');
+      };
+      if (choices.length > 1) setModelChoices({ models: choices, choose: openMatched });
+      else if (choices.length === 1) await openMatched(choices[0].path);
+      else ui.openEditor('model');
+    } finally {
+      openingModelRef.current = false;
+    }
   };
 
   return (
     <div className="lh-workspace-tabs">
+      {modelChoices && (
+        <ModelChoiceDialog models={modelChoices.models} onClose={() => setModelChoices(null)}
+          onChoose={(path) => { setModelChoices(null); void modelChoices.choose(path); }} />
+      )}
       <div className="lh-workspace-tabs-left" role="group" aria-label="文件视图">
         <button
           type="button"
@@ -133,6 +202,7 @@ export function WorkspaceTabs(): React.ReactElement {
                 title={referenceMode ? '原版文件为只读预览；复制到项目后可编辑' : undefined}
                 onClick={() => {
                   if (tab.id === 'model') void openModelTab();
+                  else if (tab.id === 'texture') void openTextureTab();
                   else openEditor(tab.id);
                 }}
               >
@@ -189,6 +259,7 @@ export function WorkspaceTabs(): React.ReactElement {
           ))}
         </nav>
 
+        {(activeEditor === 'texture' || activeEditor === 'animation' || activeEditor === 'preview' || activeEditor === 'model') && <QueueAdvanceActions />}
         {!referenceMode && activeEditor !== 'brush' && !isMapEditor(activeEditor) && (
           <div className="lh-workspace-zoom" role="group" aria-label="缩放">
             <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>

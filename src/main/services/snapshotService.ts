@@ -52,12 +52,23 @@ function withSnapshotAccess<T>(store: ProjectStore, run: () => Promise<T>): Prom
   });
 }
 
-export async function createSnapshot(store: ProjectStore, note = ''): Promise<SnapshotMeta> {
+export function createSnapshot(store: ProjectStore, note?: string): Promise<SnapshotMeta>;
+export function createSnapshot(store: ProjectStore, note: string, onlyIfChanged: boolean): Promise<SnapshotMeta | null>;
+export async function createSnapshot(store: ProjectStore, note = '', onlyIfChanged = false): Promise<SnapshotMeta | null> {
   return withSnapshotAccess(store, async () => {
     // A snapshot is also a version release: bump first so the captured
     // pack.mcmeta and the new version stay consistent (the project is not
     // immediately "dirty" against its own baseline).
     const manifest = await store.loadSnapshotManifest();
+    if (onlyIfChanged) {
+      const files = await store.scanSnapshotFiles();
+      const latest = manifest.snapshots.at(-1);
+      if (!files.length && !latest) return null;
+      if (latest && latest.files.length === files.length) {
+        const hashes = new Map(latest.files.map((file) => [file.path, file.hash]));
+        if (files.every((file) => hashes.get(file.path) === file.hash)) return null;
+      }
+    }
     const nextVersion = await store.bumpPackVersion();
     const currentFiles = store.listFiles();
     const files: FileEntry[] = [];

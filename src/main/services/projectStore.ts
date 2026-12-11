@@ -18,14 +18,16 @@ import type {
   SnapshotRecord,
 } from '@shared/types';
 import { PROJECT_FORMAT_VERSION } from '@shared/types';
-import { nextPackVersion, resolvePackVersion } from '@shared/packVersion';
+import { DEFAULT_PACK_VERSION, nextPackVersion, normalizePackVersion, packVersionFromName, resolvePackVersion } from '@shared/packVersion';
 import { normalizeDrawQueue } from '@shared/drawQueue';
 import type { PackMeta } from '@shared/packmeta';
 import {
   overlayFormatRange,
+  packMetaForTarget,
   packSupportedRange,
   parsePackMeta,
   serializePackMeta,
+  toFormatVersion,
 } from '@shared/packmeta';
 import {
   assertSafeRelativePath,
@@ -122,7 +124,7 @@ export function defaultProjectConfig(name: string): ProjectConfig {
     // 基岩资源包（manifest.json + textures/ + texts/）。镜像项目的 workMode
     // 是目标模式，modePairPath 指回原项目。
     workMode: 'java',
-    packVersion: 'v1.0',
+    packVersion: packVersionFromName(name) ?? DEFAULT_PACK_VERSION,
     createdAt: now,
     updatedAt: now,
     uiState: defaultProjectUiState(),
@@ -278,6 +280,7 @@ export class ProjectStore {
   private dirtyFlag = false;
   private packFormatValue = DEFAULT_PACK_FORMAT;
   private packMetaValue: PackMeta = { pack: {} };
+  private resourceRenameUndo: { edits: ResourceEdit[]; moves: Array<{ from: string; to: string }> } | null = null;
   private listeners = new Map<StoreEvent, Set<(...args: unknown[]) => void>>();
   private referenceCache: Map<string, Uint8Array> | null = null;
   private closed = false;
@@ -506,8 +509,17 @@ export class ProjectStore {
       store.packMetaValue = { pack: {} };
       await store.persistConfig();
     } else {
-      if (!(await pathExists(configPath)) || configNeedsPersist) await store.persistConfig();
       await store.loadPackMeta();
+      if (!config.packVersionExplicit && (!(await pathExists(configPath)) || config.packVersion === DEFAULT_PACK_VERSION)) {
+        const fileVersion = normalizePackVersion(store.packMeta.pack.version);
+        const detected = fileVersion && fileVersion !== DEFAULT_PACK_VERSION ? fileVersion
+          : packVersionFromName(config.name) ?? packVersionFromName(path.basename(resolved)) ?? fileVersion;
+        if (detected && detected !== config.packVersion) {
+          config.packVersion = detected;
+          configNeedsPersist = true;
+        }
+      }
+      if (!(await pathExists(configPath)) || configNeedsPersist) await store.persistConfig();
       await store.ensurePackMcmeta();
     }
     await store.rebuildIndex();
@@ -620,7 +632,7 @@ export class ProjectStore {
     } catch {
       this.packMetaValue = { pack: {} };
     }
-    const format = this.packMetaValue.pack.pack_format;
+    const format = this.packMetaValue.pack.pack_format ?? toFormatVersion(this.packMetaValue.pack.min_format);
     if (typeof format === 'number' && Number.isFinite(format)) this.packFormatValue = format;
   }
 
@@ -628,16 +640,16 @@ export class ProjectStore {
     // 基岩项目根没有 pack.mcmeta：整体 no-op，避免污染基岩包。
     if (this.workMode === 'bedrock') return;
     const next = this.withPackIdentity(meta);
-    this.packMetaValue = next;
     const serialized = serializePackMeta(next);
     await writeFileAtomic(this.packMcmetaPath, serialized);
+    this.packMetaValue = next;
     const data = new TextEncoder().encode(serialized);
     this.index.set('pack.mcmeta', {
       path: 'pack.mcmeta',
       size: data.byteLength,
       hash: hashBytes(data),
     });
-    const format = next.pack?.pack_format;
+    const format = next.pack?.pack_format ?? toFormatVersion(next.pack?.min_format);
     if (typeof format === 'number' && Number.isFinite(format)) this.packFormatValue = format;
   }
 
@@ -699,7 +711,8 @@ export class ProjectStore {
     await this.loadPackMeta();
     const expectedVersion = resolvePackVersion(this.configValue.packVersion);
     const expectedGameVersion = this.javaTargetVersion();
-    const needsFormat = typeof this.packMetaValue.pack?.pack_format !== 'number';
+    const needsFormat = typeof this.packMetaValue.pack?.pack_format !== 'number'
+      && (toFormatVersion(this.packMetaValue.pack.min_format) === null || toFormatVersion(this.packMetaValue.pack.max_format) === null);
     const needsIdentity =
       this.packMetaValue.pack?.version !== expectedVersion ||
       this.packMetaValue.pack?.game_version !== expectedGameVersion;
@@ -715,7 +728,7 @@ export class ProjectStore {
   }
 
   /** Rewrites `pack_format` for the new target version (hot reload relies on it). */
-  async syncPackFormat(format: number): Promise<void> {
+  async syncPackFormat(format: number, minor = 0): Promise<void> {
     if (this.workMode === 'bedrock') {
       // 基岩项目没有 pack_format；只把 config 落盘即可。
       await this.persistConfig();
@@ -723,10 +736,7 @@ export class ProjectStore {
       return;
     }
     await this.loadPackMeta();
-    await this.writePackMetaFile({
-      ...this.packMetaValue,
-      pack: { ...this.packMetaValue.pack, pack_format: format },
-    });
+    await this.writePackMetaFile(packMetaForTarget(this.packMetaValue, format, 'number', minor));
     await this.persistConfig();
     this.touch();
   }
@@ -747,8 +757,29 @@ export class ProjectStore {
       this.assertProjectFile(entry.directory);
     }
     const parsed = parsePackMeta(meta);
+    const previous = this.configValue;
+    const version = normalizePackVersion(parsed.pack.version);
+    const gameVersion = typeof parsed.pack.game_version === 'string' ? parsed.pack.game_version.trim() : '';
+    if (gameVersion && !/^[a-z0-9][a-z0-9._-]*$/i.test(gameVersion)) throw new Error('游戏版本格式无效');
     await this.ensureOverlayDirectories(parsed);
-    await this.writePackMetaFile(parsed);
+    const targets = previous.settings.exportTargets;
+    const java = targets.findIndex((target) => target.edition === 'java');
+    this.configValue = {
+      ...previous,
+      packVersion: version ?? previous.packVersion,
+      packVersionExplicit: version !== null ? true : previous.packVersionExplicit,
+      settings: {
+        ...previous.settings,
+        exportTargets: !gameVersion ? targets : java < 0 ? [...targets, { edition: 'java', version: gameVersion }]
+          : targets.map((target, index) => index === java ? { ...target, version: gameVersion } : target),
+      },
+    };
+    try {
+      await this.writePackMetaFile(parsed);
+    } catch (error) {
+      this.configValue = previous;
+      throw error;
+    }
     await this.persistConfig();
     this.touch();
     return this.packMetaValue;
@@ -953,6 +984,12 @@ export class ProjectStore {
     this.touch();
   }
 
+  async scanSnapshotFiles(): Promise<FileEntry[]> {
+    await this.rebuildIndex();
+    if (this.workMode === 'java') await this.loadPackMeta();
+    return this.listFiles();
+  }
+
   async applyResourceEdits(edits: ResourceEdit[], moves: ReadonlyArray<{ from: string; to: string }> = []): Promise<void> {
     const seen = new Set<string>();
     const prepared = [];
@@ -1030,6 +1067,28 @@ export class ProjectStore {
     if (nextConfig) this.configValue = nextConfig;
     this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((relative) => !isInternalPath(relative));
     this.touch();
+  }
+
+  async applyResourceRename(edits: ResourceEdit[], moves: Array<{ from: string; to: string }>): Promise<void> {
+    const undo = await Promise.all(edits.map(async (edit): Promise<ResourceEdit> => ({
+      path: edit.path,
+      expectedHash: edit.data === null ? null : hashBytes(edit.data),
+      data: edit.expectedHash === null ? null : await this.readFile(edit.path),
+    })));
+    await this.applyResourceEdits(edits, moves);
+    this.resourceRenameUndo = { edits: undo, moves: moves.map(({ from, to }) => ({ from: to, to: from })) };
+  }
+
+  async undoResourceRename(): Promise<Array<{ from: string; to: string }> | null> {
+    const undo = this.resourceRenameUndo;
+    if (!undo) return null;
+    await this.applyResourceEdits(undo.edits, undo.moves);
+    this.resourceRenameUndo = null;
+    return undo.moves;
+  }
+
+  resourceRenameUndoPaths(): string[] {
+    return this.resourceRenameUndo?.edits.map((edit) => edit.path) ?? [];
   }
 
   // -- config ---------------------------------------------------------------

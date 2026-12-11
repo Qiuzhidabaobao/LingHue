@@ -282,7 +282,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
             项目设置
           </div>
           <div className="lh-hint">
-            版本兼容、导出默认值与快照策略在「项目 → 项目设置」中，只对当前项目生效；本页只保留软件级设置。
+            资源包兼容范围、导出默认值与快照策略在「项目 → 项目设置」中，只对当前项目生效。
           </div>
           <div className="lh-row">
             <button

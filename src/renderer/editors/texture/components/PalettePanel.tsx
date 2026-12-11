@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ColorPicker } from '../../../components/ui/ColorPicker';
 import { normalizeHex } from '../core/palette';
 import { useTextureEditorStore } from '../state/editorStore';
+import { useCurrentTexturePalette } from './useCurrentTexturePalette';
 import { useUiStore } from '../../../store/uiStore';
 
 /** 取色浮层的估算尺寸，用于把浮层夹在视口内。 */
@@ -14,6 +15,7 @@ export function PalettePanel(): React.ReactElement {
   const color = useTextureEditorStore((s) => s.color);
   const palette = useTextureEditorStore((s) => s.palette);
   const recent = useTextureEditorStore((s) => s.recent);
+  const { colors, canExtract } = useCurrentTexturePalette();
   const state = useTextureEditorStore.getState;
   const notify = useUiStore((s) => s.notify);
   const [hexDraft, setHexDraft] = useState(color);
@@ -161,7 +163,7 @@ export function PalettePanel(): React.ReactElement {
         <span className="lh-hint">{palette.length > 0 ? `${palette.length} 色` : ''}</span>
       </div>
       {palette.length === 0 ? (
-        <div className="lh-hint">色板为空。可从当前贴图提取、加入当前色，或从剪贴板 / 文本导入。</div>
+        <div className="lh-hint">色板为空。可加入当前色，或从剪贴板 / 文本导入。</div>
       ) : (
         <div className="lh-swatch-grid">
           {palette.map((hex) => (
@@ -181,9 +183,6 @@ export function PalettePanel(): React.ReactElement {
       )}
 
       <div className="lh-tex-panel-actions wrap">
-        <button className="lh-btn sm" onClick={() => state().extractPalette()} title="从当前贴图统计主色">
-          从贴图提取
-        </button>
         <button className="lh-btn sm" onClick={() => state().removePaletteColor(color)} title="从色板移除当前色">
           移除当前色
         </button>
@@ -205,6 +204,14 @@ export function PalettePanel(): React.ReactElement {
           清空
         </button>
       </div>
+
+      <div className="lh-tex-subtitle">当前贴图色板
+        <button className="lh-btn sm" disabled={!canExtract} onClick={() => state().extractPalette()}>提取</button>
+      </div>
+      {colors?.length ? <div className="lh-swatch-grid">{colors.map((hex) => <button key={hex}
+        className="lh-swatch" style={{ background: hex }} title={hex} aria-label={hex}
+        onClick={() => state().setColor(hex)} />)}</div>
+        : <div className="lh-hint">{colors ? '当前贴图没有可提取的颜色。' : '点击「提取」查看当前贴图的颜色。'}</div>}
 
       {textOpen ? (
         <div className="lh-field">

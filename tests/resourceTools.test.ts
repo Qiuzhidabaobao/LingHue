@@ -6,7 +6,7 @@ import { unzlibSync } from 'fflate';
 import { DEFAULT_PBR_MATERIAL, findResourceLogIssues, traceJavaAsset, withVibrantVisuals } from '../src/shared/resourceTools';
 import type { PackMeta } from '../src/shared/packmeta';
 import { ProjectStore } from '../src/main/services/projectStore';
-import { planResourceRename, rewriteJavaReferences } from '../src/main/services/resourceRename';
+import { findResourceReferences, planResourceRename, rewriteJavaReferences } from '../src/main/services/resourceRename';
 import { makeMaterialFiles, prepareMaterialMetadata } from '../src/renderer/editors/materialMaps/pbr';
 
 const source = {
@@ -118,6 +118,24 @@ describe('linked Java rename', () => {
     await expect(store.applyResourceEdits(edits)).rejects.toThrow('文件已变化');
     expect(decode(await store.readFile(from))).toBe('{}');
     expect((await planResourceRename(store, from, 'b')).preview.warnings[0]).toContain('目标已存在');
+  });
+
+  it('finds references, moves across namespaces, and undoes the original byte-for-byte edit', async () => {
+    const from = 'assets/minecraft/models/item/source.json';
+    const to = 'assets/example/models/item/variants/destination.json';
+    const definition = 'assets/minecraft/items/source.json';
+    const original = '{"model":{"type":"minecraft:model","model":"item/source"}}';
+    await store.writeFile(from, text('{}'));
+    await store.writeFile(definition, text(original));
+    expect((await findResourceReferences(store, from)).references).toEqual([{ path: definition, count: 1 }]);
+    const { edits, preview } = await planResourceRename(store, from, 'example:item/variants/destination');
+    expect(preview.to).toBe(to);
+    await store.applyResourceRename(edits, preview.moves);
+    expect(decode(await store.readFile(definition))).toContain('example:item/variants/destination');
+    expect(await store.undoResourceRename()).toEqual([{ from: to, to: from }]);
+    expect(decode(await store.readFile(definition))).toBe(original);
+    expect(decode(await store.readFile(from))).toBe('{}');
+    await expect(store.readFile(to)).rejects.toThrow();
   });
 
   it('rewrites variant arrays, multipart and model parent links without changing namespace defaults', () => {

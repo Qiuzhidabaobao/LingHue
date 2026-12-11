@@ -16,6 +16,7 @@ import { BUILTIN_VERSION_ADAPTERS } from './versionAdapters';
 interface RawJava {
   id: string;
   packFormat: number;
+  packFormatMinor?: number;
   langFormat?: 'legacy' | 'json';
 }
 
@@ -99,7 +100,7 @@ const JAVA_RAW: RawJava[] = [
   { id: '26.1.1', packFormat: 84 },
   { id: '26.1.2', packFormat: 84 },
   { id: '26.2', packFormat: 88 },
-  { id: '26.3', packFormat: 97 },
+  { id: '26.3', packFormat: 97, packFormatMinor: 1 },
 ];
 
 const BEDROCK_RAW: Array<{ id: string; version: [number, number, number]; minEngine: [number, number, number] }> = [
@@ -152,6 +153,7 @@ export const BUILTIN_JAVA_VERSIONS: JavaVersionEntry[] = JAVA_RAW.map((v, index)
   id: v.id,
   label: v.id,
   packFormat: v.packFormat,
+  ...(v.packFormatMinor !== undefined ? { packFormatMinor: v.packFormatMinor } : {}),
   langFormat: v.langFormat ?? (JAVA_ORDER.get(v.id)! >= FLATTENING_ORDER ? 'json' : 'legacy'),
   order: index + 1,
 }));

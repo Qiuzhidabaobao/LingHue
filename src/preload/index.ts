@@ -66,6 +66,9 @@ const api: LingHueApi = {
     applyResourceEdits: (root, edits) => invoke(IPC.projectResourceEdits, root, edits),
     previewResourceRename: (root, from, name) => invoke(IPC.projectResourceRenamePreview, root, from, name),
     applyResourceRename: (root, from, name, revision) => invoke(IPC.projectResourceRename, root, from, name, revision),
+    resourceReferences: (root, path) => invoke(IPC.projectResourceReferences, root, path),
+    undoResourceRename: (root) => invoke(IPC.projectResourceRenameUndo, root),
+    resourceRenameUndoPaths: (root) => invoke(IPC.projectResourceRenameUndoPaths, root),
     updateConfig: (patch: Partial<ProjectConfig>) => invoke(IPC.projectUpdateConfig, patch),
     updatePackMeta: (meta) => invoke(IPC.projectUpdatePackMeta, meta),
     createFolder: (path: string) => invoke(IPC.projectCreateFolder, path),
@@ -74,6 +77,7 @@ const api: LingHueApi = {
   },
   snapshot: {
     create: (note) => invoke(IPC.snapshotCreate, note),
+    createIfChanged: (note) => invoke(IPC.snapshotCreate, note, true),
     list: () => invoke(IPC.snapshotList),
     diff: (id) => invoke(IPC.snapshotDiff, id),
     restoreAll: (id) => invoke(IPC.snapshotRestoreAll, id),

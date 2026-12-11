@@ -5,6 +5,9 @@
 // save mechanism. A failed save cancels the navigation: silently switching
 // files would drop pixel/model edits.
 
+import type { ProgressState } from '@shared/types';
+import { errorMessage } from '../api';
+import { useProjectStore } from '../store/projectStore';
 import { saveTexture } from '../editors/texture/state/loadSave';
 import { useTextureEditorStore } from '../editors/texture/state/editorStore';
 import { useModelSession } from '../editors/model/session';
@@ -29,7 +32,7 @@ export async function saveActiveEditor(): Promise<boolean> {
     if (session.dirty && session.path) return session.save();
     return true;
   }
-  if (editor === 'texture' || editor === 'animation') {
+  if (editor === 'texture' || editor === 'animation' || editor === 'preview') {
     const doc = useTextureEditorStore.getState().doc;
     if (doc?.dirty) return saveTexture();
     return true;
@@ -69,4 +72,37 @@ export async function navigateQueue(
   if (direction === 'prev') latest.prev();
   else if (direction === 'skip') latest.skip();
   else latest.next();
+}
+
+export async function completeQueueItemAndOpenNext(
+  current: string, status: Exclude<ProgressState, 'todo'>, saveCurrent = saveActiveEditor,
+): Promise<void> {
+  const project = useProjectStore.getState();
+  const projectPath = project.info?.filePath;
+  const activePath = project.activePath;
+  const ui = useUiStore.getState();
+  if (!projectPath || !useQueueStore.getState().queue.includes(current)) return;
+  try {
+    const editor = useUiStore.getState().activeEditor;
+    const saved = editor === 'queue' && useTextureEditorStore.getState().doc?.path === current
+      && useTextureEditorStore.getState().doc?.dirty ? await saveTexture() : await saveCurrent();
+    if (!saved) {
+      ui.notify('warning', '已取消切换', '当前文件保存失败');
+      return;
+    }
+    const stillCurrent = (): boolean => {
+      const now = useProjectStore.getState();
+      return now.info?.filePath === projectPath && now.activePath === activePath
+        && useUiStore.getState().activeEditor === editor;
+    };
+    if (!stillCurrent()) return;
+    await useProjectStore.getState().setProgress(current, status);
+    if (!stillCurrent()) return;
+    const queue = useQueueStore.getState();
+    const index = queue.queue.indexOf(current);
+    if (index >= 0 && index + 1 < queue.queue.length) queue.open(index + 1);
+    else ui.notify('success', '已记录队列状态', '当前已是队列最后一项');
+  } catch (error) {
+    ui.notify('error', '更新绘制队列失败', errorMessage(error));
+  }
 }

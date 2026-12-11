@@ -157,7 +157,7 @@ export function WorkspaceHeader(): React.ReactElement {
       rows: [
         {
           key: 'project-settings',
-          label: '项目设置（版本兼容 / 导出）…',
+          label: '项目设置（资源包 / 导出）…',
           run: () => setDialog('projectSettings', true),
         },
         { divider: true },

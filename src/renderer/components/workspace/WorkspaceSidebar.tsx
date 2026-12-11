@@ -13,6 +13,7 @@ import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { importAnimationMetaFromDisk } from '../../editors/texture/state/loadSave';
 import { computeFrameLayout } from '../../editors/texture/core/animation';
 import { DrawSettings } from '../../editors/texture/components/DrawSettings';
+import { useCurrentTexturePalette } from '../../editors/texture/components/useCurrentTexturePalette';
 import { isMapEditor } from '../../editors/materialMaps/maps';
 import { PbrProperties } from '../../editors/materialMaps/PbrProperties';
 import type { RgbaImage } from '../../editors/texture/core/types';
@@ -117,13 +118,12 @@ function BoardPanel(): React.ReactElement {
   const color = useTextureEditorStore((s) => s.color);
   const palette = useTextureEditorStore((s) => s.palette);
   const recent = useTextureEditorStore((s) => s.recent);
+  const { canExtract, colors } = useCurrentTexturePalette();
   const state = useTextureEditorStore.getState;
   const paletteEmpty = palette.length === 0;
   // Palette swatches + recently used colours share one compact grid (like the
   // design's single swatch strip); presets stand in while the palette is empty.
-  const swatches = paletteEmpty
-    ? [...COLOR_PICKER_PRESETS]
-    : [...new Set([...palette, ...recent])];
+  const swatches = [...new Set([...(paletteEmpty && recent.length === 0 ? COLOR_PICKER_PRESETS : palette), ...recent])];
 
   return (
     <>
@@ -136,7 +136,7 @@ function BoardPanel(): React.ReactElement {
         <RgbSliders />
         <div className="lh-ws-palette">
           <div className="lh-ws-palette-head">
-            <span>{paletteEmpty ? '预设色板' : '色板 / 最近使用'}</span>
+            <span>{paletteEmpty && recent.length === 0 ? '预设色板' : '色板 / 最近使用'}</span>
             <div className="lh-ws-palette-actions">
               <button
                 type="button"
@@ -145,14 +145,6 @@ function BoardPanel(): React.ReactElement {
                 onClick={() => state().addPaletteColor(color)}
               >
                 ＋
-              </button>
-              <button
-                type="button"
-                className="lh-ws-mini-btn"
-                title="从当前贴图统计主色"
-                onClick={() => state().extractPalette()}
-              >
-                提取
               </button>
             </div>
           </div>
@@ -180,8 +172,22 @@ function BoardPanel(): React.ReactElement {
             })}
           </div>
           {paletteEmpty ? (
-            <div className="lh-ws-note">色板为空：点「＋」把当前色加入色板，或从贴图提取主色。</div>
+            <div className="lh-ws-note">点「＋」把当前颜色加入色板。</div>
           ) : null}
+        </div>
+        <div className="lh-ws-palette">
+          <div className="lh-ws-palette-head">
+            <span>当前贴图色板</span>
+            <button type="button" className="lh-ws-mini-btn" disabled={!canExtract}
+              title="统计当前贴图可见颜色，按色系与用色面积排序"
+              onClick={() => state().extractPalette()}>提取</button>
+          </div>
+          {colors?.length ? <div className="lh-ws-swatches">
+            {colors.map((hex) => <button key={hex} type="button" className="lh-ws-swatch"
+              style={{ background: hex }} title={hex} aria-label={hex} onClick={() => state().setColor(hex)} />)}
+          </div> : <div className="lh-ws-note">
+            {colors ? '当前贴图没有可提取的颜色。' : canExtract ? '点击「提取」查看这张贴图使用的颜色。' : '打开贴图后可提取颜色。'}
+          </div>}
         </div>
       </section>
 

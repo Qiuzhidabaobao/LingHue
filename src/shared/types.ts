@@ -203,6 +203,8 @@ export interface ProjectConfig {
   modePairPath?: string;
   /** Resource-pack semantic version, e.g. `v1.0`; incremented by snapshots. */
   packVersion: string;
+  /** Records that a version was explicitly set, even when it equals the default. */
+  packVersionExplicit?: boolean;
   createdAt: ISODate;
   updatedAt: ISODate;
   java: JavaPackConfig;
@@ -325,6 +327,7 @@ export interface JavaVersionEntry {
   id: string;
   label: string;
   packFormat: number;
+  packFormatMinor?: number;
   langFormat: 'legacy' | 'json';
   /** Monotonic ordering of release versions. */
   order: number;

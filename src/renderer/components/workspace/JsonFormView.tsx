@@ -3,6 +3,7 @@ import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useQueueStore } from '../../store/queueStore';
+import { QueueAdvanceActions } from '../queue/QueueAdvanceActions';
 import { navigateQueue } from '../../queue/queueNavigation';
 import {
   baseName,
@@ -48,7 +49,7 @@ function scalarKind(value: unknown): string {
   return typeof value;
 }
 
-function ScalarInput({
+export function ScalarInput({
   value,
   onChange,
 }: {
@@ -110,12 +111,14 @@ function defaultValueForKind(kind: NewKeyKind): unknown {
 }
 
 /** Inline "new config item" form used by object nodes and the JSON root. */
-function AddKeyRow({
+export function AddKeyRow({
   existing,
   onAdd,
+  arrayItem = false,
 }: {
   existing: string[];
   onAdd(key: string, value: unknown): void;
+  arrayItem?: boolean;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
@@ -124,7 +127,7 @@ function AddKeyRow({
 
   const submit = (): void => {
     const clean = key.trim();
-    if (!clean) {
+    if (!arrayItem && !clean) {
       setError('请输入键名');
       return;
     }
@@ -142,14 +145,14 @@ function AddKeyRow({
   if (!open) {
     return (
       <button type="button" className="lh-json-addkey-btn" onClick={() => setOpen(true)}>
-        ＋ 新建配置项
+        {arrayItem ? '＋ 添加一项' : '＋ 新建配置项'}
       </button>
     );
   }
 
   return (
     <div className="lh-json-addkey">
-      <input
+      {!arrayItem && <input
         autoFocus
         className="lh-json-input lh-json-addkey-name"
         value={key}
@@ -162,7 +165,7 @@ function AddKeyRow({
           if (event.key === 'Enter') submit();
           if (event.key === 'Escape') setOpen(false);
         }}
-      />
+      />}
       <select
         className="lh-json-addkey-kind"
         value={kind}
@@ -482,6 +485,7 @@ export function JsonFormView(): React.ReactElement {
           >
             下一项 ▶
           </button>
+          <QueueAdvanceActions saveCurrent={async () => !dirty || await handleSave()} />
         </span>
         <button type="button" className="lh-doc-btn" onClick={reload} disabled={saving}>
           重新加载

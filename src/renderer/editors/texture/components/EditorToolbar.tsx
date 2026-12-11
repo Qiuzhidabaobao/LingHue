@@ -4,7 +4,6 @@ import { useTextureEditorStore, type EditorTool } from '../state/editorStore';
 import { reloadTextureFromDisk, saveTexture } from '../state/loadSave';
 import { useUiStore } from '../../../store/uiStore';
 import { useQueueStore } from '../../../store/queueStore';
-import { navigateQueue } from '../../../queue/queueNavigation';
 import { BrushCustomButton, BrushPresetButtons } from './BrushSizeControl';
 import { BrushShapeToolButton } from './BrushShapeToolButton';
 
@@ -418,7 +417,6 @@ export function EditorToolbar(): React.ReactElement {
     5 /* brush shape + 3 presets + custom */ +
     2 /* undo / redo */ +
     3 /* fit / grid / tile */ +
-    2 /* queue */ +
     2; /* save / reload */
   // Folded groups replace (tools - 1) buttons; two columns are chosen when one
   // column overflows for the current visible tool count and viewport height.
@@ -620,7 +618,6 @@ export function EditorToolbar(): React.ReactElement {
 
       <div className="lh-tex-rail-spacer" />
 
-      {/* Drawing-queue pagination: saves the active texture before switching. */}
       <div className="lh-tex-rail-group lh-tex-rail-queue">
         <span
           className="lh-tex-rail-counter"
@@ -628,30 +625,6 @@ export function EditorToolbar(): React.ReactElement {
         >
           {hasQueue ? `${queuePosition}/${queueLength}` : '—'}
         </span>
-        <button
-          type="button"
-          className="lh-tex-rail-btn"
-          title="上一项（保存当前贴图后翻页）"
-          aria-label="上一项"
-          disabled={!hasQueue || queueIndex <= 0}
-          onClick={() => void navigateQueue('prev')}
-        >
-          <RailIcon>
-            <path d="m6 14 6-6 6 6" />
-          </RailIcon>
-        </button>
-        <button
-          type="button"
-          className="lh-tex-rail-btn"
-          title="下一项（保存当前贴图后翻页）"
-          aria-label="下一项"
-          disabled={!hasQueue || queueIndex + 1 >= queueLength}
-          onClick={() => void navigateQueue('next')}
-        >
-          <RailIcon>
-            <path d="m6 10 6 6 6-6" />
-          </RailIcon>
-        </button>
       </div>
 
       <div className="lh-tex-rail-group">

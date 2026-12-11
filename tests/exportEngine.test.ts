@@ -97,6 +97,26 @@ function terrainKeyForPath(terrain: any, texturePath: string): string | undefine
 }
 
 describe('exportEngine — Java', () => {
+  it('validates the overlay that wins for each selected resource pack minor version', async () => {
+    const { store } = await newProject();
+    const canonical = 'assets/minecraft/models/block/overlay_check.json';
+    const overlay = 'new_layout/' + canonical;
+    await store.updatePackMeta({
+      pack: { min_format: 88, max_format: 97, description: 'Overlay check' },
+      overlays: { entries: [{ directory: 'new_layout', min_format: [97, 1], max_format: [97, 1] }] },
+    });
+    await put(store, canonical, '{}');
+    await put(store, overlay, JSON.stringify({ textures: { all: 'block/missing_for_26_3' } }));
+    const result = await validateExport(store, [{ edition: 'java', version: '26.2' }, { edition: 'java', version: '26.3' }],
+      'full', BUILTIN_VERSION_DATA);
+    expect(result.issues).toContainEqual(expect.objectContaining({
+      code: 'overlay.inactive', path: overlay, message: expect.stringContaining('Java 26.2'),
+    }));
+    expect(result.issues.filter((issue) => issue.code === 'model.texture-missing')).toEqual([
+      expect.objectContaining({ path: overlay, message: expect.stringContaining('Java 26.3') }),
+    ]);
+  });
+
   it('打包 Java 1.21.4 全量包（pack.mcmeta / JSON lang / models / blockstates）', async () => {
     const { store } = await newProject();
     await seedProject(store);
@@ -110,7 +130,10 @@ describe('exportEngine — Java', () => {
 
     expect(result.fileCount).toBe(result.files.length);
     expect(result.fileCount).toBeGreaterThan(0);
-    expect(result.issues).toEqual([]);
+    expect(result.issues).toEqual([expect.objectContaining({
+      code: 'animation.frames-out-of-range',
+      path: 'assets/minecraft/textures/block/anim.png.mcmeta',
+    })]);
 
     const zip = await readZip(out);
     const mcmeta = readJson(zip, 'pack.mcmeta') as {
@@ -597,11 +620,13 @@ describe('exportEngine — 高版本 pack.mcmeta / items 模型适配', () => {
     const mcmeta = readJson(await readZip(out), 'pack.mcmeta') as any;
     expect(mcmeta.pack.min_format).toBe(16);
     expect(mcmeta.pack.max_format).toBe(1024);
-    expect(mcmeta.pack.pack_format).toBeUndefined();
-    expect(mcmeta.pack.supported_formats).toBeUndefined();
+    expect(mcmeta.pack.pack_format).toBe(16);
+    expect(mcmeta.pack.supported_formats).toEqual([16, 1024]);
     expect(mcmeta.pack.author_pack_field).toBe('keep-me');
     expect(mcmeta.author_note).toBe('keep me');
     expect(mcmeta.overlays.entries[0].directory).toBe('1.21.2');
+    expect(mcmeta.overlays.entries[0].min_format).toBe(37);
+    expect(mcmeta.overlays.entries[0].max_format).toBe(1024);
   });
 
   it('1.21.9 项目用 [major, minor] 声明范围时，导出仍保留覆盖目标的范围', async () => {
@@ -620,8 +645,8 @@ describe('exportEngine — 高版本 pack.mcmeta / items 模型适配', () => {
       BUILTIN_VERSION_DATA,
     );
     const mcmeta = readJson(await readZip(out), 'pack.mcmeta') as any;
-    expect(mcmeta.pack.min_format).toBe(69);
-    expect(mcmeta.pack.max_format).toBe(84);
+    expect(mcmeta.pack.min_format).toEqual([69, 0]);
+    expect(mcmeta.pack.max_format).toEqual([84, 0]);
     expect(mcmeta.pack.pack_format).toBeUndefined();
     expect(mcmeta.pack.supported_formats).toBeUndefined();
   });

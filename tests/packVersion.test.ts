@@ -3,6 +3,7 @@ import {
   DEFAULT_PACK_VERSION,
   nextPackVersion,
   normalizePackVersion,
+  packVersionFromName,
   resolvePackVersion,
 } from '../src/shared/packVersion';
 
@@ -24,5 +25,12 @@ describe('packVersion', () => {
     expect(nextPackVersion('v1.0')).toBe('v1.1');
     expect(nextPackVersion('v1.9')).toBe('v1.10');
     expect(nextPackVersion(undefined)).toBe('v1.1');
+  });
+
+  it('从原包名称识别显式版本，并沿用原有段数', () => {
+    expect(packVersionFromName('方块卡通Cartoon Blocks Texture v2.5.2.zip')).toBe('v2.5.2');
+    expect(packVersionFromName('方块卡通v3.8')).toBe('v3.8');
+    expect(packVersionFromName('适用于 Minecraft 1.21.4')).toBeNull();
+    expect(nextPackVersion('v2.5.2')).toBe('v2.5.3');
   });
 });

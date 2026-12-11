@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueueAdvanceActions } from './QueueAdvanceActions';
 import type { ProgressState, ReferenceSourceKind } from '@shared/types';
 import {
   buildDrawQueueBoardItems,
@@ -472,6 +473,7 @@ export function QueueBoard(): React.ReactElement {
           {targetPath && reference ? (targetInReference ? ' · 原版包内有同路径文件' : ' · 原版包内无同路径文件') : ''}
         </span>
       </div>
+      {targetPath && <QueueAdvanceActions path={targetPath} />}
     </div>
   );
 

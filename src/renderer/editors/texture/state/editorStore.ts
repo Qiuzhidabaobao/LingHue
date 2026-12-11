@@ -157,6 +157,7 @@ export interface TextureEditorState {
   referenceState: ReferenceState;
 
   palette: string[];
+  extractedPalettes: ReadonlyMap<string, string[]>;
   recent: string[];
 
   adoptDocument(doc: TextureDoc): void;
@@ -641,6 +642,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   referenceState: 'idle',
 
   palette: [],
+  extractedPalettes: new Map(),
   recent: [],
 
   adoptDocument(doc) {
@@ -1761,7 +1763,8 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
 
   extractPalette() {
     const doc = get().doc;
-    if (!doc) return;
+    const project = useProjectStore.getState();
+    if (!doc || !project.info || project.activeSource !== 'project' || project.activePath !== doc.path) return;
     redrawComposite(doc);
     const image: RgbaImage = {
       width: doc.width,
@@ -1769,13 +1772,17 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       data: doc.compositeCtx.getImageData(0, 0, doc.width, doc.height).data,
     };
     const colors = extractPaletteFromImage(image, 32);
+    const key = JSON.stringify([project.info.filePath, doc.path]);
+    const extractedPalettes = new Map(get().extractedPalettes);
+    extractedPalettes.delete(key);
+    extractedPalettes.set(key, colors);
+    if (extractedPalettes.size > 128) extractedPalettes.delete(extractedPalettes.keys().next().value!);
+    set({ extractedPalettes });
     if (colors.length === 0) {
       note('当前贴图没有可提取的颜色');
       return;
     }
-    set({ palette: colors });
-    persistSettings({ palette: colors });
-    useUiStore.getState().notify('success', '已提取色板', `${colors.length} 种颜色`);
+    useUiStore.getState().notify('success', '已提取当前贴图色板', `${colors.length} 种颜色`);
   },
 
   importPalette(text) {

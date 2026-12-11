@@ -69,6 +69,9 @@ function parseJavaVersionEntry(value: unknown): JavaVersionEntry | null {
           : 'legacy',
     order: typeof record.order === 'number' && Number.isFinite(record.order) ? record.order : 0,
   };
+  if (typeof record.packFormatMinor === 'number' && Number.isSafeInteger(record.packFormatMinor) && record.packFormatMinor >= 0) {
+    entry.packFormatMinor = record.packFormatMinor;
+  }
   if (typeof record.packMetaSchema === 'string') {
     entry.packMetaSchema = record.packMetaSchema as JavaVersionEntry['packMetaSchema'];
   }
@@ -222,7 +225,7 @@ export function parseRemoteVersionData(raw: unknown): Partial<VersionData> | nul
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const id = typeof rec.id === 'string' ? rec.id : null;
-    const packVersion = rec.pack_version as { resource?: number } | undefined;
+    const packVersion = rec.pack_version as { resource?: number; resource_minor?: number } | undefined;
     // mcmeta exposes `resource_pack_version`; our own schema may use
     // `pack_version.resource`.
     const packFormat =
@@ -234,7 +237,11 @@ export function parseRemoteVersionData(raw: unknown): Partial<VersionData> | nul
     if (!id || packFormat === null) continue;
     if (typeof rec.type === 'string' && rec.type !== 'release') continue;
     if (!/^\d+\.\d+(\.\d+)?$/.test(id)) continue;
-    java.push({ id, label: id, packFormat, langFormat: compareVersionIds(id, '1.13') >= 0 ? 'json' : 'legacy', order: 0 });
+    const minor = packVersion?.resource_minor ?? rec.resource_pack_version_minor;
+    java.push({
+      id, label: id, packFormat, langFormat: compareVersionIds(id, '1.13') >= 0 ? 'json' : 'legacy', order: 0,
+      ...(typeof minor === 'number' && Number.isSafeInteger(minor) && minor >= 0 ? { packFormatMinor: minor } : {}),
+    });
   }
   if (java.length === 0) return null;
   java.sort((a, b) => compareVersionIds(a.id, b.id));

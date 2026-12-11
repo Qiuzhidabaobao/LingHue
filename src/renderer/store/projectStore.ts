@@ -443,6 +443,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   setActivePath(path, source = 'project') {
+    const ui = useUiStore.getState();
+    const projectPath = get().info?.filePath;
+    const leavesPair = (pair: NonNullable<typeof ui.modelReturnTarget>): boolean =>
+      source !== 'project' || pair.projectPath !== projectPath
+      || (path !== pair.texturePath && path !== pair.modelPath);
+    if (ui.modelReturnTarget && leavesPair(ui.modelReturnTarget)) {
+      ui.setModelReturnTarget(null);
+    }
+    if (ui.textureReturnView && leavesPair(ui.textureReturnView)) {
+      ui.setTextureReturnView(null);
+    }
     set({ activePath: path, activeSource: source });
     get().updateUiState({ activePath: path, activeSource: source });
     // Blockstates and pack.mcmeta are JSON documents in practice; jump

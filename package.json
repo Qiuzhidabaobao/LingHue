@@ -1,8 +1,8 @@
 {
   "name": "linghue",
   "productName": "LingHue",
-  "version": "0.6.2",
-  "linghueVersion": "0.6.2",
+  "version": "0.6.3",
+  "linghueVersion": "0.6.3",
   "private": true,
   "description": "LingHue / 鐏电粐缁樻ⅵ-鏉愯川宸ュ潑 鈥?Minecraft texture pack authoring tool",
   "license": "GPL-3.0",

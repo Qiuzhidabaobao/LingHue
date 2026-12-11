@@ -1134,6 +1134,14 @@ export function rgbaToHex(r: number, g: number, b: number): string {
   return `#${[r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
 }
 
+function paletteHueFamily(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b);
+  const chroma = max - Math.min(r, g, b);
+  if (chroma < 8) return 8; // Greys, including white and black.
+  const hue = max === r ? (g - b) / chroma : max === g ? 2 + (b - r) / chroma : 4 + (r - g) / chroma;
+  return Math.floor((hue * 60 + 382.5) / 45) % 8;
+}
+
 export function extractPaletteFromImage(image: RgbaImage, max = 32): string[] {
   const counts = new Map<number, number>();
   for (let i = 0; i < image.data.length; i += 4) {
@@ -1141,10 +1149,26 @@ export function extractPaletteFromImage(image: RgbaImage, max = 32): string[] {
     const key = packRgba(image.data[i], image.data[i + 1], image.data[i + 2], 255);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return [...counts.entries()]
+  const familyAreas = new Array<number>(9).fill(0);
+  for (const [key, area] of counts) {
+    const [r, g, b] = unpackRgba(key);
+    familyAreas[paletteHueFamily(r, g, b)] += area;
+  }
+  return [...counts]
     .sort((a, b) => b[1] - a[1])
     .slice(0, Math.max(1, max))
-    .map(([key]) => {
+    .map(([key, area]) => {
+      const [r, g, b] = unpackRgba(key);
+      const family = paletteHueFamily(r, g, b);
+      const lightness = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      return { key, area, family, lightness };
+    })
+    // Larger colour families first, with a light-to-dark ramp within each family.
+    .sort((a, b) => familyAreas[b.family] - familyAreas[a.family]
+      || a.family - b.family
+      || b.lightness - a.lightness
+      || b.area - a.area)
+    .map(({ key }) => {
       const [r, g, b] = unpackRgba(key);
       return rgbaToHex(r, g, b);
     });

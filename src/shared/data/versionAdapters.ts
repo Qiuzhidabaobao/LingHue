@@ -31,7 +31,7 @@ export const BUILTIN_VERSION_ADAPTERS: VersionAdapter[] = [
     version: '1.21.9',
     packMetaSchema: 'min_max',
     notes:
-      '1.21.9 起 pack.mcmeta 使用 min_format / max_format（整数或 [major, minor]），不再使用 pack_format / supported_formats。',
+      '1.21.9 起 pack.mcmeta 使用 min_format / max_format；兼容范围跨越新旧格式时，整包同时声明旧版兼容字段。',
   },
 ];
 

@@ -98,6 +98,9 @@ export interface LingHueApi {
     applyResourceEdits(root: string, edits: ResourceEdit[]): Promise<void>;
     previewResourceRename(root: string, from: string, name: string): Promise<ResourceRenamePreview>;
     applyResourceRename(root: string, from: string, name: string, revision: string): Promise<string>;
+    resourceReferences(root: string, path: string): Promise<Pick<ResourceRenamePreview, 'references' | 'warnings'>>;
+    undoResourceRename(root: string): Promise<ResourceRenamePreview['moves'] | null>;
+    resourceRenameUndoPaths(root: string): Promise<string[]>;
     updateConfig(patch: Partial<ProjectConfig>): Promise<ProjectConfig>;
     /** Persist an edited pack.mcmeta (multi-version support / overlays / description). */
     updatePackMeta(meta: PackMeta): Promise<ProjectSessionInfo>;
@@ -108,6 +111,7 @@ export interface LingHueApi {
   };
   snapshot: {
     create(note?: string): Promise<SnapshotMeta>;
+    createIfChanged(note: string): Promise<SnapshotMeta | null>;
     list(): Promise<SnapshotMeta[]>;
     diff(snapshotId: string): Promise<DiffResult>;
     restoreAll(snapshotId: string): Promise<ProjectSessionInfo>;

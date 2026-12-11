@@ -55,6 +55,7 @@ import {
   hasOsFileDrag,
   readAssetDrag,
 } from '../../../utils/assetTransfer';
+import { useProjectStore } from '../../../store/projectStore';
 import { useUiStore } from '../../../store/uiStore';
 
 const FRAME_GAP = 18;
@@ -343,12 +344,15 @@ function stageGeometry(
   });
 }
 
-export function CanvasStage({ showReference = true }: { showReference?: boolean } = {}): React.ReactElement {
+export function CanvasStage({
+  showReference = true, preserveViewportOnResize = false,
+}: { showReference?: boolean; preserveViewportOnResize?: boolean } = {}): React.ReactElement {
   const doc = useTextureEditorStore((s) => s.doc);
   const canvasTick = useTextureEditorStore((s) => s.canvasTick);
   const revision = useTextureEditorStore((s) => s.revision);
   const fitRequest = useTextureEditorStore((s) => s.fitRequest);
   const reference = useTextureEditorStore((s) => s.reference);
+  const referenceState = useTextureEditorStore((s) => s.referenceState);
   const compareEnabled = useTextureEditorStore((s) => s.compareEnabled) && showReference;
   const compareMode = useTextureEditorStore((s) => s.compareMode);
   const compareScale = useTextureEditorStore((s) => s.compareScale);
@@ -415,6 +419,8 @@ export function CanvasStage({ showReference = true }: { showReference?: boolean 
     return () => observer.disconnect();
   }, []);
 
+  const fittedRequest = useRef<number | null>(null);
+
   // Fit the frame (and the reference panel, when open) in the viewport on
   // load, resize, reference change or explicit request.
   useEffect(() => {
@@ -422,6 +428,21 @@ export function CanvasStage({ showReference = true }: { showReference?: boolean 
     const state = useTextureEditorStore.getState();
     const current = state.doc;
     if (!current) return;
+    const ui = useUiStore.getState();
+    const view = ui.textureReturnView;
+    const project = useProjectStore.getState();
+    if (ui.activeEditor === 'texture' && view?.texturePath === current.path
+      && view.projectPath === project.info?.filePath && current.path === project.activePath) {
+      if (compareEnabled && project.info?.reference?.readable
+        && (referenceState === 'idle' || referenceState === 'loading')) return;
+      state.setZoom(view.zoom);
+      state.setPan(view.pan);
+      state.setSelection(view.selection);
+      ui.setTextureReturnView(null);
+      return;
+    }
+    if (preserveViewportOnResize && fittedRequest.current === fitRequest) return;
+    fittedRequest.current = fitRequest;
     const geometry = stageGeometry(
       current,
       state.reference,
@@ -444,6 +465,8 @@ export function CanvasStage({ showReference = true }: { showReference?: boolean 
     stage.h,
     fitRequest,
     showReference,
+    preserveViewportOnResize,
+    referenceState,
     doc?.path,
     doc?.width,
     doc?.height,
@@ -1384,13 +1407,14 @@ export function CanvasStage({ showReference = true }: { showReference?: boolean 
               state.selection,
             );
       ctx.save();
-      ctx.fillStyle = preview.filled ? 'rgba(108,192,125,0.26)' : 'rgba(108,192,125,0.62)';
       const limit = Math.min(points.length, 80000);
-      for (let i = 0; i < limit; i++) {
-        const point = points[i];
-        ctx.fillRect(editX + point.x * scale, editY + (point.y - frameY) * scale, scale, scale);
-      }
-      if (preview.kind !== 'line') {
+      if (preview.kind === 'line') {
+        ctx.fillStyle = 'rgba(108,192,125,0.62)';
+        for (let i = 0; i < limit; i++) {
+          const point = points[i];
+          ctx.fillRect(editX + point.x * scale, editY + (point.y - frameY) * scale, scale, scale);
+        }
+      } else {
         ctx.beginPath();
         ctx.rect(editX, editY, tileW, tileH);
         ctx.clip();
@@ -1467,7 +1491,7 @@ export function CanvasStage({ showReference = true }: { showReference?: boolean 
     // and dark textures. Clipped to the editable frame and suppressed over the
     // comparison panel (hover is null there).
     const hover = hoverRef.current;
-    if (hover && !spaceHeld && BRUSH_CURSOR_TOOLS.has(tool)) {
+    if (hover && !spaceHeld && (!preview || preview.kind === 'line') && BRUSH_CURSOR_TOOLS.has(tool)) {
       const edge = normalizeBrushSize(state.brushSize);
       const offset = brushOffset(edge);
       const cursorX = editX + (hover.x + offset) * scale;

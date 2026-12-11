@@ -9,9 +9,9 @@ import type { FileEntry } from '../types';
 export type ChangeKind = 'added' | 'modified';
 export type ChangeCategory = 'texture' | 'model' | 'blockstate' | 'other';
 
-const TEXTURE_PATH = /^assets\/[^/]+\/textures\/.+\.png$/i;
-const MODEL_PATH = /^assets\/[^/]+\/models\/.+\.json$/i;
-const BLOCKSTATE_PATH = /^assets\/[^/]+\/blockstates\/.+\.json$/i;
+const TEXTURE_PATH = /^(?:[^/]+\/)?(?:assets\/[^/]+\/)?textures\/.+\.png(?:\.mcmeta)?$/i;
+const MODEL_PATH = /^(?:[^/]+\/)?(?:assets\/[^/]+\/)?(?:models|items)\/.+\.json$/i;
+const BLOCKSTATE_PATH = /^(?:[^/]+\/)?assets\/[^/]+\/blockstates\/.+\.json$/i;
 const INTERNAL_PATH = /^\.linghue\//i;
 
 /** Canonical POSIX project-relative path (backslashes removed, no `./`). */
@@ -110,9 +110,14 @@ export interface ChangeReportData {
   updatedAt?: string | number | Date | null;
   added?: readonly string[];
   modified?: readonly string[];
+  displayNames?: ReadonlyMap<string, string>;
 }
 
-function buildKindBlock(title: '新增' | '修改', paths: readonly string[]): string[] {
+function nameLines(paths: readonly string[], displayNames?: ReadonlyMap<string, string>): string[] {
+  return [...new Set(paths.map((path) => displayNames?.get(path) ?? path))].map((name) => `- ${name}`);
+}
+
+function buildKindBlock(title: '新增' | '修改', paths: readonly string[], displayNames?: ReadonlyMap<string, string>): string[] {
   const sections: Array<[string, string[]]> = [
     [`${title}的贴图：`, paths.filter((path) => classifyChangePath(path) === 'texture')],
     [`${title}的模型：`, paths.filter((path) => classifyChangePath(path) === 'model')],
@@ -123,7 +128,7 @@ function buildKindBlock(title: '新增' | '修改', paths: readonly string[]): s
   for (const [heading, list] of sections) {
     if (list.length === 0) continue;
     if (!first) lines.push('');
-    lines.push(heading, ...list.map((path) => `- ${path}`));
+    lines.push(heading, ...nameLines(list, displayNames));
     first = false;
   }
   return lines;
@@ -156,9 +161,9 @@ export function buildChangeReport(data: ChangeReportData): string {
   );
 
   const blocks: string[][] = [];
-  if (added.length > 0) blocks.push(buildKindBlock('新增', added));
-  if (modified.length > 0) blocks.push(buildKindBlock('修改', modified));
-  if (others.length > 0) blocks.push(['其他：', ...others.map((path) => `- ${path}`)]);
+  if (added.length > 0) blocks.push(buildKindBlock('新增', added, data.displayNames));
+  if (modified.length > 0) blocks.push(buildKindBlock('修改', modified, data.displayNames));
+  if (others.length > 0) blocks.push(['其他：', ...nameLines(others, data.displayNames)]);
 
   const lines = [`${projectName}-${packVersion}-${formatReportTimestamp(data.updatedAt)}`];
   for (const block of blocks) {

@@ -88,7 +88,20 @@ export interface StatusInfo {
   validation: string;
 }
 
+export interface TextureReturnView {
+  projectPath: string;
+  texturePath: string;
+  modelPath: string;
+  zoom: number;
+  pan: { x: number; y: number };
+  selection: import('../editors/texture/core/types').SelectionMask | null;
+}
+
 interface UiState {
+  textureReturnView: TextureReturnView | null;
+  setTextureReturnView(view: TextureReturnView | null): void;
+  previewModelPreference: { projectPath: string; texturePath: string; id: string } | null;
+  setPreviewModelPreference(preference: UiState['previewModelPreference']): void;
   notifications: Notification[];
   notify(kind: NotificationKind, text: string, detail?: string): void;
   dismiss(id: number): void;
@@ -124,8 +137,8 @@ interface UiState {
    * Model file to return to after drawing a texture opened from the model
    * sidebar. Clicking the 模型 tab while a texture is active navigates back.
    */
-  modelReturnPath: string | null;
-  setModelReturnPath(path: string | null): void;
+  modelReturnTarget: { projectPath: string; modelPath: string; texturePath: string } | null;
+  setModelReturnTarget(target: UiState['modelReturnTarget']): void;
   /** On-demand editors (queue / diff) shown as extra tabs. */
   extraEditors: WorkspaceEditor[];
   /** Base editors switch directly; extra editors join `extraEditors` first. */
@@ -232,9 +245,13 @@ export const useUiStore = create<UiState>((set, get) => ({
     if (!isExtraEditor(view)) lastBaseEditor = view;
     set({ activeEditor: view });
   },
-  modelReturnPath: null,
-  setModelReturnPath(path) {
-    set({ modelReturnPath: path });
+  textureReturnView: null,
+  setTextureReturnView: (textureReturnView) => set({ textureReturnView }),
+  previewModelPreference: null,
+  setPreviewModelPreference: (previewModelPreference) => set({ previewModelPreference }),
+  modelReturnTarget: null,
+  setModelReturnTarget(modelReturnTarget) {
+    set({ modelReturnTarget });
   },
   extraEditors: [],
   openEditor(view) {

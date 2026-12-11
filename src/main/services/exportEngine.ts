@@ -17,7 +17,7 @@ import type {
   WorkModeConversionFile,
 } from '@shared/types';
 import { parseJsonText } from '@shared/jsonText';
-import { withVibrantVisuals } from '@shared/resourceTools';
+import { traceJavaAsset, withVibrantVisuals, type FormatVersion } from '@shared/resourceTools';
 import {
   BEDROCK_VANILLA_ITEM_KEYS,
   BEDROCK_VANILLA_TERRAIN_KEYS,
@@ -36,14 +36,13 @@ import {
 import {
   resolveItemModelFormat,
   resolvePackMetaFormatStyle,
-  resolvePackMetaSchema,
 } from '@shared/export/versionCapabilities';
 import {
   legacyBlockstateModelRef,
   legacyParentRef,
   legacyTextureRef,
 } from '@shared/export/legacyNames';
-import { packSupportedRange, parsePackMeta } from '@shared/packmeta';
+import { overlayDirectories, packMetaForTarget, parsePackMeta, splitOverlayPath } from '@shared/packmeta';
 import { parseAnimationMeta, toFlipbookEntry, type ParsedAnimation } from '@shared/animation';
 import {
   blockstateNameFromPath,
@@ -59,6 +58,7 @@ import type { ProjectStore } from './projectStore';
 import { assertSafeRelativePath, ensureDir, resolveWithin, writeFileAtomic } from '../utils/fsx';
 import { jsonToBytes, packZip } from '../utils/zip';
 import { convertLangBytes, isLangAssetPath } from './langFile';
+import { resolveChangeReportNames } from './changeReportNames';
 import { isPowerOfTwo, readPngSize, readPngSizeFromFile } from './pngInfo';
 import { strFromU8 } from 'fflate';
 import path from 'node:path';
@@ -571,8 +571,7 @@ function resourcePathFromName(name: string, category: 'models' | 'blockstates'):
 
 async function validateJavaReferences(
   store: ProjectStore,
-  files: FileEntry[],
-  fileSet: Set<string>,
+  effective: Map<string, string>,
   referencePaths: Set<string>,
   addIssue: AddIssue,
   hasReference: boolean,
@@ -580,15 +579,11 @@ async function validateJavaReferences(
   const models = new Map<string, JavaModel>();
   const blockstates = new Map<string, BlockstateFile>();
 
-  for (const file of files) {
-    // Version overlays reference their own asset tree; validating them against
-    // the base pack would produce false "missing texture" errors.
-    const overlayAsset = !file.path.replace(/\\/g, '/').startsWith('assets/');
-    if (overlayAsset) continue;
-    const modelKey = modelKeyFromPath(file.path);
+  for (const [canonical, path] of effective) {
+    const modelKey = modelKeyFromPath(canonical);
     if (modelKey) {
       try {
-        const raw: unknown = JSON.parse(strFromU8(await store.readFile(file.path)));
+        const raw: unknown = JSON.parse(strFromU8(await store.readFile(path)));
         const model = parseModelJson(raw);
         if (model.parent) model.parent = normalizeResourceName(model.parent);
         models.set(modelKey, model);
@@ -596,22 +591,22 @@ async function validateJavaReferences(
         addIssue({
           severity: 'warning',
           code: 'model.parse-error',
-          path: file.path,
+          path,
           message: `模型 JSON 解析失败：${errorMessage(error)}`,
         });
       }
       continue;
     }
-    const blockstateKey = blockstateKeyFromPath(file.path);
+    const blockstateKey = blockstateKeyFromPath(canonical);
     if (blockstateKey) {
       try {
-        const raw: unknown = JSON.parse(strFromU8(await store.readFile(file.path)));
+        const raw: unknown = JSON.parse(strFromU8(await store.readFile(path)));
         blockstates.set(blockstateKey, parseBlockstateJson(raw));
       } catch (error) {
         addIssue({
           severity: 'warning',
           code: 'blockstate.parse-error',
-          path: file.path,
+          path,
           message: `blockstate JSON 解析失败：${errorMessage(error)}`,
         });
       }
@@ -622,7 +617,7 @@ async function validateJavaReferences(
     const normalized = normalizeResourceName(name);
     if (models.has(normalized)) return true;
     const path = resourcePathFromName(name, 'models');
-    return fileSet.has(path) || referencePaths.has(path);
+    return effective.has(path) || referencePaths.has(path);
   };
 
   // Parents inherited from the vanilla/reference pack are not in `models`, but
@@ -643,7 +638,7 @@ async function validateJavaReferences(
     textureExists: (ref) => {
       const texturePath = textureRefToPath(ref);
       if (!texturePath) return false;
-      return fileSet.has(texturePath) || referencePaths.has(texturePath);
+      return effective.has(texturePath) || referencePaths.has(texturePath);
     },
     modelExists,
   });
@@ -655,10 +650,73 @@ async function validateJavaReferences(
     addIssue({
       severity: unknownWithoutReference ? 'warning' : issue.severity,
       code: issue.code,
-      path: issue.path,
+      path: issue.path ? effective.get(issue.path) ?? issue.path : undefined,
       message: unknownWithoutReference
         ? `${issue.message}（未导入原版包，无法确认是否由游戏提供）`
         : issue.message,
+    });
+  }
+}
+
+async function validateJavaTargetAssets(
+  store: ProjectStore, files: FileEntry[], fileSet: Set<string>, referencePaths: Set<string>,
+  format: FormatVersion, addIssue: AddIssue,
+): Promise<void> {
+  const directories = overlayDirectories(store.packMeta);
+  const assets = new Set<string>();
+  const overlayExamples = new Map<string, string>();
+  for (const { path } of files) {
+    const { overlay, inner } = splitOverlayPath(path, directories);
+    if (!inner.startsWith('assets/')) continue;
+    assets.add(inner);
+    if (overlay) overlayExamples.set(overlay, path);
+  }
+  for (const [directory, path] of overlayExamples) {
+    const state = traceJavaAsset(store.packMeta, fileSet, path, format).overlays.find((entry) => entry.directory === directory);
+    if (!state || !state.matches) addIssue({
+      severity: state ? 'info' : 'warning', path,
+      code: state ? 'overlay.inactive' : 'overlay.undeclared',
+      message: state ? `「${directory}」在所选游戏版本不会生效` : `「${directory}」里有资源，但未登记为版本专用文件夹`,
+    });
+  }
+  const effective = new Map<string, string>();
+  for (const asset of assets) {
+    const { effective: source } = traceJavaAsset(store.packMeta, fileSet, asset, format);
+    if (source) effective.set(asset, source);
+  }
+  await validateJavaReferences(store, effective, referencePaths, addIssue, referencePaths.size > 0);
+  for (const [asset, path] of effective) {
+    if (!asset.endsWith('.png.mcmeta')) continue;
+    const image = asset.slice(0, -'.mcmeta'.length);
+    let animation: ParsedAnimation | null;
+    try {
+      animation = parseAnimationMeta(JSON.parse(strFromU8(await store.readFile(path))));
+    } catch {
+      addIssue({ severity: 'warning', code: 'animation.invalid-json', path, message: '无法读取贴图动画设置' });
+      continue;
+    }
+    if (!animation) continue;
+    const source = effective.get(image);
+    const size = source ? await readPngSizeFromFile(resolveWithin(store.sourceRoot, source)).catch(() => null) : null;
+    if (!size) {
+      if (!source && !referencePaths.has(image)) addIssue({
+        severity: 'warning', code: 'animation.missing-texture', path, message: '所选游戏版本找不到此动画对应的贴图',
+      });
+      continue;
+    }
+    const fallback = Math.min(size.width, size.height);
+    const width = animation.frameWidth ?? (animation.frameHeight === undefined ? fallback : size.width);
+    const height = animation.frameHeight ?? (animation.frameWidth === undefined ? fallback : size.height);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0
+      || size.width % width !== 0 || size.height % height !== 0) {
+      addIssue({ severity: 'warning', code: 'animation.invalid-frame-size', path, message: `贴图 ${size.width}×${size.height} 无法分割成 ${width}×${height} 的完整动画帧` });
+      continue;
+    }
+    const count = size.width / width * (size.height / height);
+    const invalid = animation.frames.filter((frame) => !Number.isInteger(frame) || frame < 0 || frame >= count);
+    if (invalid.length) addIssue({
+      severity: 'warning', code: 'animation.frames-out-of-range', path,
+      message: `动画帧编号 ${invalid.slice(0, 6).join('、')} 超出范围，有效编号为 0–${count - 1}`,
     });
   }
 }
@@ -668,10 +726,6 @@ async function validateJavaReferences(
 // ---------------------------------------------------------------------------
 
 /** Returns `value` as an integer or as a `[major, 0]` pair (1.21.9+ accepts both). */
-function formatVersionValue(value: number, style: 'number' | 'pair'): number | [number, number] {
-  return style === 'pair' ? [value, 0] : value;
-}
-
 function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersion: string): GeneratedEntry {
   const entry = versions.java.find((version) => version.id === targetVersion);
   // project.json may pin an explicit pack_format; otherwise the target version
@@ -684,7 +738,7 @@ function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersi
   const projectMeta = parsePackMeta(store.packMeta);
   const pack: Record<string, unknown> = {
     ...projectMeta.pack,
-    description: packDescription(store),
+    description: projectMeta.pack.description ?? packDescription(store),
   };
   // Semantic pack version + the game version this archive targets. Keep the
   // serialized order `version` before `game_version` (requested storage order).
@@ -692,37 +746,8 @@ function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersi
   delete pack.game_version;
   pack.version = store.config.packVersion;
   pack.game_version = targetVersion;
-  const supported = packSupportedRange(projectMeta);
-  // 1.21.9 replaced `pack_format` / `supported_formats` with min_format /
-  // max_format. The switch is data-driven (see `versionAdapters.ts`), so a
-  // future release that changes the schema again only needs a rule update.
-  const packMetaSchema = resolvePackMetaSchema(versions, targetVersion);
-  if (packMetaSchema === 'min_max') {
-    // A declared compatibility range is widened so the exported target always
-    // loads; without one the pack advertises exactly this format.
-    const min = supported ? Math.min(supported.min, packFormat) : packFormat;
-    const max = supported ? Math.max(supported.max, packFormat) : packFormat;
-    delete pack.pack_format;
-    delete pack.supported_formats;
-    const style = resolvePackMetaFormatStyle(versions, targetVersion);
-    pack.min_format = formatVersionValue(min, style);
-    pack.max_format = formatVersionValue(max, style);
-  } else {
-    pack.pack_format = packFormat;
-    if (supported) {
-      // Widen the declared range so the exported target always loads.
-      pack.supported_formats = [Math.min(supported.min, packFormat), Math.max(supported.max, packFormat)];
-      if (pack.min_format !== undefined) pack.min_format = Math.min(supported.min, packFormat);
-      if (pack.max_format !== undefined) pack.max_format = Math.max(supported.max, packFormat);
-    }
-  }
-
-  const document: Record<string, unknown> = { ...projectMeta, pack };
-  if (projectMeta.overlays?.entries?.length) {
-    document.overlays = projectMeta.overlays;
-  } else {
-    delete document.overlays;
-  }
+  const style = resolvePackMetaFormatStyle(versions, targetVersion);
+  const document = packMetaForTarget({ ...projectMeta, pack }, packFormat, style, entry?.packFormat === packFormat ? entry.packFormatMinor : 0);
   return { path: 'pack.mcmeta', data: jsonToBytes(document) };
 }
 
@@ -1267,6 +1292,29 @@ function normalizeFlipbookTexturePath(value: string): string {
   if (path.startsWith('block/')) return `textures/blocks/${path.slice('block/'.length)}`;
   if (path.startsWith('item/')) return `textures/items/${path.slice('item/'.length)}`;
   return `textures/${path}`;
+}
+
+async function validateNativeBedrockAnimations(store: ProjectStore, addIssue: AddIssue): Promise<void> {
+  if (!store.getFileEntry(BEDROCK_FLIPBOOK_PATH)) return;
+  const value = await readJsonFile(store, BEDROCK_FLIPBOOK_PATH, addIssue, 'flipbook.parse-error');
+  const entries = Array.isArray(value) ? value : isRecord(value) && Array.isArray(value.flipbook_textures) ? value.flipbook_textures : null;
+  if (!entries) return;
+  const reference = await store.loadReferenceManifest();
+  const references = new Set(reference?.files.map((file) => file.path));
+  for (const entry of entries) {
+    if (!isRecord(entry) || typeof entry.flipbook_texture !== 'string') continue;
+    const texture = normalizeFlipbookTexturePath(entry.flipbook_texture) + '.png';
+    if (!store.getFileEntry(texture)) {
+      if (!references.has(texture)) addIssue({
+        severity: 'warning', code: 'animation.missing-texture', path: BEDROCK_FLIPBOOK_PATH,
+        message: `项目和已导入的原版包中找不到动画贴图：${entry.flipbook_texture}`,
+      });
+      continue;
+    }
+    await validateFlipbookFrames(store, texture, {
+      frametime: 1, interpolate: false, frames: Array.isArray(entry.frames) ? entry.frames as number[] : [], frameTimes: [],
+    }, (issue) => addIssue({ ...issue, path: BEDROCK_FLIPBOOK_PATH, message: `${entry.flipbook_texture}：${issue.message}` }));
+  }
 }
 
 /**
@@ -1850,7 +1898,8 @@ async function buildPlan(
   }
 
   if (edition === 'java') {
-    await validateJavaReferences(store, files, fileSet, referencePaths, addIssue, referenceHashes.size > 0);
+    const version = versions.java.find((entry) => entry.id === target.version) ?? nearestJavaVersion(versions, target.version);
+    await validateJavaTargetAssets(store, files, fileSet, referencePaths, [version?.packFormat ?? store.packFormat, version?.packFormatMinor ?? 0], addIssue);
     if (legacyTarget) {
       await collectLegacyUnmappedWarnings(store, files, reportLegacyUnmapped);
       if (legacyWarningCount > LEGACY_WARNING_LIMIT) {
@@ -2030,13 +2079,16 @@ export async function validateExport(
         const count = targetStore.listFiles().length;
         counts.included += count;
         counts.total += count;
+        await validateNativeBedrockAnimations(targetStore, addIssue);
       }
       continue;
     }
 
     const plan = await buildPlan(targetStore, target, mode, versions, { includeData: false, exportContext });
     plans.push(plan);
-    for (const issue of plan.issues) addIssue(issue);
+    for (const issue of plan.issues) addIssue(targets.length > 1 ? {
+      ...issue, message: `[${target.edition === 'java' ? 'Java' : '基岩版'} ${target.version}] ${issue.message}`,
+    } : issue);
   }
 
   return {
@@ -2087,6 +2139,7 @@ async function writeChangeReport(
     updatedAt: store.config.updatedAt,
     added: changes.added,
     modified: changes.modified,
+    displayNames: await resolveChangeReportNames(store, [...changes.added, ...changes.modified]),
   });
 
   await ensureDir(dir);
@@ -2284,6 +2337,8 @@ export async function runDirectPackExport(
   manifestOverride?: Uint8Array,
 ): Promise<ExportResult> {
   if (!outputPath) throw new Error('未指定导出路径');
+  const { issues, addIssue } = createIssueCollector();
+  if (store.workMode === 'bedrock') await validateNativeBedrockAnimations(store, addIssue);
   const entries: Array<{ path: string; data: Uint8Array; sourcePath: string }> = [];
   for (const file of store.listFiles()) {
     assertSafeRelativePath(file.path);
@@ -2315,7 +2370,7 @@ export async function runDirectPackExport(
     fileCount: entries.length,
     bytes: archive.byteLength,
     // 项目根本身就是目标格式：没有转换、没有丢弃。
-    issues: [],
+    issues,
     dropped: [],
     skipped: [],
     autoIncluded: [],

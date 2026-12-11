@@ -33,6 +33,32 @@ afterEach(async () => {
 });
 
 describe('ProjectStore — 目录即材质包（M1）', () => {
+  it('打开已有材质包时识别名称里的版本，并让新版格式和表单修改在重开后生效', async () => {
+    const root = path.join(tempRoot, '方块卡通 v2.5.2');
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, 'pack.mcmeta'), JSON.stringify({
+      pack: { min_format: [69, 0], max_format: 84, description: '已有介绍' },
+      custom: { preserve: true },
+    }));
+    store = await ProjectStore.open(root);
+    expect(store.config.packVersion).toBe('v2.5.2');
+    expect(store.packMeta.pack.version).toBe('v2.5.2');
+    expect(store.packMeta.pack.pack_format).toBeUndefined();
+    await store.updatePackMeta({
+      ...store.packMeta,
+      pack: { ...store.packMeta.pack, version: 'v2.7.3', game_version: '1.21.11' },
+    });
+    await store.close();
+    store = await ProjectStore.open(root);
+    expect(store.packMeta.pack).toMatchObject({
+      version: 'v2.7.3', game_version: '1.21.11', min_format: [69, 0], max_format: 84,
+    });
+    expect(store.packMeta.pack.pack_format).toBeUndefined();
+    expect(store.packMeta.custom).toEqual({ preserve: true });
+    expect(await store.bumpPackVersion()).toBe('v2.7.4');
+    expect(store.packMeta.pack.version).toBe('v2.7.4');
+  });
+
   it('creates a Java resource-pack folder layout', async () => {
     const dir = await tmpDir('create-');
     const root = path.join(dir, 'MyPack');

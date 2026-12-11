@@ -353,6 +353,18 @@ describe('regions and diffs', () => {
 });
 
 describe('palette extraction', () => {
+  it('orders hue families by combined area, then shades from light to dark', () => {
+    const image = createImage(7, 1);
+    const purple = [96, 28, 148, 255] as const;
+    const lavender = [212, 158, 254, 255] as const;
+    for (let x = 0; x < 3; x++) writePixel(image, x, 0, purple);
+    writePixel(image, 3, 0, lavender);
+    for (let x = 4; x < 7; x++) writePixel(image, x, 0, RED);
+
+    expect(extractPaletteFromImage(image)).toEqual(['#d49efe', '#601c94', '#ff0000']);
+    expect(extractPaletteFromImage(image, 2)).toEqual(['#601c94', '#ff0000']);
+  });
+
   it('orders colours by frequency and skips transparency', () => {
     const image = createImage(4, 1);
     writePixel(image, 0, 0, RED);

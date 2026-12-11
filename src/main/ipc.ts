@@ -42,7 +42,7 @@ import {
 import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
 import { isTrustedRenderer } from './window';
 import { assertPackFile } from './services/packSecurity';
-import { planResourceRename } from './services/resourceRename';
+import { findResourceReferences, planResourceRename } from './services/resourceRename';
 import type { ResourceEdit } from '@shared/resourceTools';
 import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
@@ -1028,9 +1028,24 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     if (root !== current.root) throw new Error('项目已切换');
     const { preview, edits } = await planResourceRename(current, from, name);
     if (preview.revision !== revision || preview.warnings.length) throw new Error('引用或目标文件已变化，请重新检查');
-    await current.applyResourceEdits(edits, preview.moves);
+    await current.applyResourceRename(edits, preview.moves);
     return preview.to;
   }, true));
+  ipcMain.handle(IPC.projectResourceReferences, wrap(async (root: string, path: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    return findResourceReferences(current, path);
+  }));
+  ipcMain.handle(IPC.projectResourceRenameUndo, wrap(async (root: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    return current.undoResourceRename();
+  }, true));
+  ipcMain.handle(IPC.projectResourceRenameUndoPaths, wrap(async (root: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw new Error('项目已切换');
+    return current.resourceRenameUndoPaths();
+  }));
 
   ipcMain.handle(
     IPC.projectUpdateConfig,
@@ -1045,7 +1060,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         // pack.mcmeta，跳过同步。
         const entry = getVersionService().findJava(nextJava);
         if (entry) {
-          await current.syncPackFormat(entry.packFormat);
+          await current.syncPackFormat(entry.packFormat, entry.packFormatMinor);
           return current.config;
         }
       }
@@ -1084,8 +1099,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.snapshotCreate,
-    wrap(async (note?: string) => {
-      const meta = await snapshots.createSnapshot(requireStore(), note ?? '');
+    wrap(async (note?: string, onlyIfChanged = false) => {
+      const meta = await snapshots.createSnapshot(requireStore(), note ?? '', onlyIfChanged);
+      if (!meta) return null;
       getLogService().info(
         'snapshot',
         `快照已创建：${meta.id}`,

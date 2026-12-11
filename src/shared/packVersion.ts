@@ -5,17 +5,20 @@
 
 export const DEFAULT_PACK_VERSION = 'v1.0';
 
-const PACK_VERSION_RE = /^v?\s*(\d+)\.(\d+)$/i;
+const PACK_VERSION_RE = /^v?\s*(\d+(?:\.\d+){1,2})$/i;
 
 /** Returns the canonical `v<major>.<minor>` form, or null when unrecognisable. */
 export function normalizePackVersion(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const match = PACK_VERSION_RE.exec(value.trim());
   if (!match) return null;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor)) return null;
-  return `v${major}.${minor}`;
+  const parts = match[1].split('.').map(Number);
+  if (!parts.every(Number.isSafeInteger)) return null;
+  return `v${parts.join('.')}`;
+}
+
+export function packVersionFromName(name: string): string | null {
+  return normalizePackVersion(/(?:^|[^a-z0-9])v\s*(\d+(?:\.\d+){1,2})(?!\d|\.\d|[a-z])/i.exec(name)?.[1]);
 }
 
 /** Never returns null: missing/invalid versions fall back to v1.0. */
@@ -26,6 +29,7 @@ export function resolvePackVersion(value: unknown): string {
 /** Snapshot version bump: increment the minor component. */
 export function nextPackVersion(value: unknown): string {
   const normalized = resolvePackVersion(value);
-  const match = /^v(\d+)\.(\d+)$/.exec(normalized)!;
-  return `v${match[1]}.${Number(match[2]) + 1}`;
+  const parts = normalized.slice(1).split('.').map(Number);
+  parts[parts.length - 1] += 1;
+  return `v${parts.join('.')}`;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseModelJson, parseBlockstateJson } from '@shared/model/modelFormat';
-import { findPreviewModels, flattenPreviewModels } from '../src/renderer/editors/preview/previewModelChoices';
+import { findEditablePreviewModel, findPreviewModels, flattenPreviewModels, listEditablePreviewModels } from '../src/renderer/editors/preview/previewModelChoices';
 import type { ParsedAnimation } from '@shared/animation';
 import {
   advanceCursor,
@@ -162,6 +162,9 @@ describe('texture model preview resolution', () => {
     })]]);
     const choices = findPreviewModels({ models, states }, 'assets/minecraft/textures/block/allium.png');
     expect(choices.map(({ parts }) => parts[0].y)).toEqual([0, 90]);
+    const paths = new Map([[allium, allium], [alternate, alternate]]);
+    const editable = listEditablePreviewModels(choices, paths, 'assets/minecraft/textures/block/allium.png', choices[1].id);
+    expect(editable.map((model) => model.path)).toEqual([alternate, allium]);
     expect(choices[0].parts[0].model.elements).toHaveLength(2);
     expect(choices[0].parts[0].model.elements[0].faces.north?.texture).toBe('#cross');
   });
@@ -189,6 +192,10 @@ describe('combined block model previews', () => {
       const choices = findPreviewModels({ models, states }, 'assets/minecraft/textures/block/test_' + half + '.png');
       expect(choices[0].parts.map(({ y, offset }) => [y, offset])).toEqual([[90, undefined], [90, [0, 1, 0]]]);
       expect(choices.filter((choice) => choice.parts.length === 2)).toHaveLength(1);
+      const texture = 'assets/minecraft/textures/block/test_' + half + '.png';
+      const projectPaths = new Map([[lower, lower], [upper, 'overlay/' + upper]]);
+      expect(findEditablePreviewModel(choices, projectPaths, texture)).toBe(half === 'lower' ? lower : 'overlay/' + upper);
+      expect(findEditablePreviewModel(choices, new Map(), texture)).toBeUndefined();
     }
   });
 

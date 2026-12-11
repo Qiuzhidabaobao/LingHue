@@ -11,10 +11,13 @@ import { readProjectTextureImage } from '../../utils/textureAsset';
 import { MAP_TABS, DEFAULT_MAP_OPTIONS, generateMap, outputPath, type MapEditorId } from '../materialMaps/maps';
 import { readMapPresets, deleteMapPreset } from '../materialMaps/mapPresets';
 import { encodeMaterialPng } from '../materialMaps/pbr';
+import { BatchRecolorTool } from './BatchRecolorTool';
+import { ensureResourceEditsHaveNoDrafts } from '../../utils/resourceDrafts';
 import './resourceTools.css';
 
 const TOOLS = [
   { id: 'batch', title: '批量贴图' },
+  { id: 'recolor', title: '批量换色' },
   { id: 'versions', title: '版本生效文件' },
   { id: 'logs', title: '游戏日志定位' },
   { id: 'rename', title: '联动重命名' },
@@ -234,10 +237,10 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
   const directories = overlayDirectories(info.packMeta);
   const files = info.files.filter((file) => {
     const asset = javaAsset(file.path, directories);
-    return asset && (asset.kind === 'texture' || asset.kind === 'model') && /^(?:block|blocks)\//.test(asset.asset);
+    return asset && (asset.kind === 'texture' || asset.kind === 'model');
   });
   const source = files.some((file) => file.path === selected) ? selected : '';
-  if (projectWorkMode(info) !== 'java') return <p>联动重命名目前适用于 Java 方块贴图和方块模型。</p>;
+  if (projectWorkMode(info) !== 'java') return <p>联动重命名适用于 Java 贴图和模型。</p>;
   const preview = async () => {
     setBusy(true);
     setError('');
@@ -254,6 +257,7 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
     if (!plan || !window.confirm('重命名这些文件，并更新列出的引用？')) return;
     setBusy(true);
     try {
+      ensureResourceEditsHaveNoDrafts([...plan.moves.flatMap(({ from, to }) => [from, to]), ...plan.references.map(({ path }) => path)]);
       const to = await api.project.applyResourceRename(info.filePath, source, name.trim(), plan.revision);
       await useProjectStore.getState().refresh();
       useProjectStore.getState().setActivePath(to);
@@ -272,13 +276,13 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
   return (
     <div className="lh-resource-tool-body">
       <p>同名版本覆盖文件和对应的动画元数据会一起迁移。预览会列出命中的模型与方块状态。</p>
-      <label>查找方块资源 <input value={query} disabled={busy} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
+      <label>查找资源 <input value={query} disabled={busy} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
       <label>重命名的文件 <select value={source} disabled={busy} onChange={(event) => { setSelected(event.currentTarget.value); setPlan(undefined); }}>
         <option value="">选择贴图或模型</option>
         {files.filter((file) => file.path === source || normalizePackSearch(file.path).includes(normalizePackSearch(query)))
           .map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
       </select></label>
-      <label>新文件名（省略扩展名） <input value={name} disabled={busy} onChange={(event) => { setName(event.currentTarget.value); setPlan(undefined); }} /></label>
+      <label>新文件名或子目录路径（省略扩展名） <input value={name} disabled={busy} onChange={(event) => { setName(event.currentTarget.value); setPlan(undefined); }} /></label>
       <div className="lh-resource-actions">
         <button type="button" className="lh-btn ghost sm" disabled={busy || !source || !name.trim()} onClick={() => void preview()}>预览受影响文件</button>
         <button type="button" className="lh-btn primary sm" disabled={busy || !plan || !!plan.warnings.length} onClick={() => void apply()}>执行重命名</button>
@@ -306,6 +310,7 @@ export function ResourceTools(): React.ReactElement | null {
           aria-pressed={tool === id} onClick={() => setTool(id)}>{title}</button>)}
       </div></header>
       {tool === 'batch' && <BatchTool key={info.filePath} info={info} />}
+      {tool === 'recolor' && <BatchRecolorTool key={info.filePath} info={info} />}
       {tool === 'versions' && <VersionTool key={info.filePath} info={info} />}
       {tool === 'logs' && <LogTool key={info.filePath} info={info} />}
       {tool === 'rename' && <RenameTool key={info.filePath} info={info} />}

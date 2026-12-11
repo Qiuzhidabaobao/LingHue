@@ -165,7 +165,9 @@ async function seed(store: ProjectStore): Promise<void> {
     BLOCKSTATE,
     new TextEncoder().encode(JSON.stringify({ variants: { '': { model: 'block/a' } } })),
   );
-  await store.writeFile(LANG, new TextEncoder().encode(JSON.stringify({ 'block.minecraft.stone': 'Stone' })));
+  await store.writeFile(LANG, new TextEncoder().encode(JSON.stringify({
+    'block.minecraft.a': 'First Block', 'block.minecraft.b': 'Second Block',
+  })));
 }
 
 async function listTxt(dir: string): Promise<string[]> {
@@ -195,13 +197,14 @@ describe('export change report', () => {
     expect(text.startsWith('Test Pack-v1.0-')).toBe(true);
     expect(text).toContain('新增：');
     expect(text).toContain('新增的贴图：');
-    expect(text).toContain(`- ${TEXTURE}`);
+    expect(text).toContain('- First Block');
     expect(text).toContain('新增的模型：');
-    expect(text).toContain(`- ${MODEL}`);
+    expect(text).not.toContain(MODEL);
     expect(text).toContain('新增的 blockstate：');
-    expect(text).toContain(`- ${BLOCKSTATE}`);
+    expect(text).not.toContain(BLOCKSTATE);
     expect(text).toContain('其他：');
-    expect(text).toContain(`- ${LANG}`);
+    expect(text).toContain('- 英语（美国）语言文件');
+    expect(text).not.toContain(TEXTURE);
     expect(text).not.toContain(PACK_MCMETA);
     expect(await listTxt(outputDir)).toHaveLength(1);
   });
@@ -224,6 +227,24 @@ describe('export change report', () => {
     expect(await listTxt(outputDir)).toHaveLength(0);
   });
 
+  it('groups different texture files under the translated in-game name', async () => {
+    const { store, dir } = await newProject();
+    const lower = 'assets/minecraft/textures/block/acacia_door_bottom.png';
+    const upper = 'assets/minecraft/textures/block/acacia_door_top.png';
+    await store.writeFile(lower, PNG_1X1);
+    await store.writeFile(upper, PNG_1X1);
+    await store.writeFile('assets/minecraft/lang/zh_cn.json', new TextEncoder().encode(JSON.stringify({
+      'block.minecraft.acacia_door': '金合欢木门',
+    })));
+    const output = path.join(dir, 'translated.zip');
+    const result = await runExport(store, {
+      target: { edition: 'java', version: '1.21.4' }, mode: 'full', outputPath: output, includeChangeReport: true,
+      changeReportBaseline: { added: [upper, lower], modified: [] },
+    }, BUILTIN_VERSION_DATA);
+    const text = await fs.readFile(result.changeReportPath!, 'utf8');
+    expect(text.split(/\r?\n/).filter((line) => line.startsWith('- '))).toEqual(['- 金合欢木门']);
+  });
+
   it('uses a precomputed baseline when the export dialog took an auto snapshot', async () => {
     const { store, dir } = await newProject();
     await seed(store);
@@ -243,13 +264,13 @@ describe('export change report', () => {
     const text = await fs.readFile(result.changeReportPath!, 'utf8');
     const lines = text.split(/\r?\n/);
     expect(text).toContain('新增：');
-    expect(lines).toContain(`- ${TEXTURE_2}`);
+    expect(lines).toContain('- Second Block');
     expect(text).toContain('其他：');
-    expect(lines).toContain(`- ${LANG}`);
+    expect(lines).toContain('- 英语（美国）语言文件');
     // Baseline paths still go through the report filters.
     expect(text).not.toContain(PACK_MCMETA);
     // Files that exist in the project but are not in the baseline are omitted.
-    expect(lines).not.toContain(`- ${TEXTURE}`);
+    expect(lines).not.toContain('- First Block');
   });
 
   it('writes one deduplicated TXT per batch output folder', async () => {

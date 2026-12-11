@@ -59,13 +59,13 @@ function modelReturnTarget(): string | null {
 export function openTextureInEditor(ref: string): boolean {
   const path = textureRefToPath(ref);
   if (!path) return false;
-  const inProject = (useProjectStore.getState().info?.files ?? []).some((file) => file.path === path);
-  if (!inProject) {
+  const info = useProjectStore.getState().info;
+  if (!info?.files.some((file) => file.path === path)) {
     useUiStore.getState().notify('warning', '贴图不在项目内', '可先从原版包复制到项目后再编辑');
     return false;
   }
   const returnPath = modelReturnTarget();
-  if (returnPath) useUiStore.getState().setModelReturnPath(returnPath);
+  if (returnPath) useUiStore.getState().setModelReturnTarget({ projectPath: info.filePath, modelPath: returnPath, texturePath: path });
   useProjectStore.getState().setActivePath(path);
   useUiStore.getState().requestPanel('texture');
   return true;

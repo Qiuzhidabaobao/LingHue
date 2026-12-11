@@ -14,6 +14,9 @@ import {
   blockstateNameFromPath,
   modelNameFromPath,
 } from '@shared/model/modelFormat';
+import { resolveEditableTextureModels } from '../preview/previewModels';
+import type { EditablePreviewModel } from '../preview/previewModelChoices';
+import { ModelChoiceDialog } from '../../components/workspace/ModelChoiceDialog';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useQueueStore } from '../../store/queueStore';
@@ -96,6 +99,7 @@ function WarningTriangle({ active }: { active: boolean }): React.ReactElement {
 
 export function ModelEditor(): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
+  const modelBinding = useUiStore((s) => s.modelReturnTarget);
   const info = useProjectStore((s) => s.info);
   const projectFile = info?.filePath ?? null;
   const openEditor = useUiStore((s) => s.openEditor);
@@ -136,11 +140,44 @@ export function ModelEditor(): React.ReactElement {
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
 
   const [tool, setTool] = useState<ModelTool>('move');
+  const [switchChoices, setSwitchChoices] = useState<EditablePreviewModel[] | null>(null);
+  const [findingModels, setFindingModels] = useState(false);
+  const boundModel = modelBinding?.projectPath === projectFile && modelBinding.modelPath === activePath ? modelBinding : null;
   const [vertexSnap, setVertexSnap] = useState(true);
   const viewportRef = useRef<ModelViewportHandle>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Round 2 M3: internal texture/model drags, OS file drops and Ctrl+V paste.
   const assetDrop = useModelAssetDrop();
+
+  const findModelsToSwitch = async (): Promise<void> => {
+    if (!info || !boundModel || findingModels) return;
+    setFindingModels(true);
+    try {
+      const choices = await resolveEditableTextureModels(info, boundModel.texturePath);
+      const project = useProjectStore.getState();
+      const ui = useUiStore.getState();
+      if (project.activePath !== boundModel.modelPath || project.info?.filePath !== boundModel.projectPath
+        || ui.modelReturnTarget !== boundModel || ui.activeEditor !== 'model') return;
+      if (choices.some((choice) => choice.path !== boundModel.modelPath)) setSwitchChoices(choices);
+      else ui.notify('info', '当前贴图只匹配到这一个可编辑模型');
+    } catch {
+      useUiStore.getState().notify('warning', '暂时无法读取关联模型');
+    } finally {
+      setFindingModels(false);
+    }
+  };
+
+  const switchBoundModel = async (nextPath: string): Promise<void> => {
+    setSwitchChoices(null);
+    if (!boundModel || nextPath === boundModel.modelPath) return;
+    if (useModelSession.getState().dirty && !(await save())) return;
+    const project = useProjectStore.getState();
+    const ui = useUiStore.getState();
+    if (project.activePath !== boundModel.modelPath || project.info?.filePath !== boundModel.projectPath
+      || ui.activeEditor !== 'model' || ui.modelReturnTarget !== boundModel
+      || !project.info.files.some((file) => file.path === nextPath)) return;
+    project.setActivePath(nextPath, 'project');
+  };
 
   const isModel = Boolean(activePath && modelNameFromPath(activePath));
   const isBlockstate = Boolean(activePath && blockstateNameFromPath(activePath));
@@ -389,6 +426,16 @@ export function ModelEditor(): React.ReactElement {
         />
 
         <div className="lh-mmodel-canvas">
+          {boundModel && (
+            <button type="button" className="lh-btn sm lh-mmodel-switch-model"
+              disabled={findingModels || saving || loading} onClick={() => void findModelsToSwitch()}>
+              {findingModels ? '查找中…' : '切换模型'}
+            </button>
+          )}
+          {boundModel && switchChoices && (
+            <ModelChoiceDialog models={switchChoices} currentPath={activePath}
+              onClose={() => setSwitchChoices(null)} onChoose={(path) => void switchBoundModel(path)} />
+          )}
           {loadingDoc ? (
             <div className="lh-mmodel-loading">
               <div className="lh-spinner" />

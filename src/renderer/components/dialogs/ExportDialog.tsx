@@ -84,7 +84,18 @@ function adviceForIssue(issue: ValidationIssue): string {
     case 'blockstate.parse-error':
       return 'blockstate JSON 解析失败：检查 variants / multipart 结构与语法。';
     case 'animation.parse-error':
+    case 'animation.invalid-json':
       return '动画元数据解析失败：检查 .mcmeta 中的 animation JSON 结构。';
+    case 'animation.frames-out-of-range':
+      return '在动画属性中移除超出贴图范围的帧编号，或补齐贴图里的帧。';
+    case 'animation.invalid-frame-size':
+      return '让贴图尺寸能整除每帧的宽度和高度。';
+    case 'animation.missing-texture':
+      return '检查同名 PNG 是否存在，并确认它的版本专用文件夹会生效。';
+    case 'overlay.inactive':
+      return '如果这个版本也需要使用该目录，请在项目设置中调整目录的支持范围。';
+    case 'overlay.undeclared':
+      return '在项目设置中登记该文件夹并设置对应的游戏版本。';
     case 'model.uv-out-of-bounds':
       return 'UV 超出 0–16 范围：把该面的 uv 调整到贴图范围内。';
     case 'model.element-out-of-bounds':
@@ -145,7 +156,6 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
   const info = useProjectStore((s) => s.info);
   const versions = useProjectStore((s) => s.versions);
   const appInfo = useProjectStore((s) => s.appInfo);
-  const createSnapshot = useProjectStore((s) => s.createSnapshot);
   const notify = useUiStore((s) => s.notify);
 
   const settings = info?.config.settings;
@@ -386,8 +396,10 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
         ? await collectChangeReportBaseline(baselineId)
         : undefined;
       if (autoSnapshot) {
-        setBusy('导出前自动快照…');
-        if (!(await createSnapshot('导出前自动快照'))) throw new Error('导出前自动快照创建失败');
+        setBusy('检查是否需要创建快照…');
+        const snapshot = await api.snapshot.createIfChanged('导出前自动快照');
+        if (snapshot) await useProjectStore.getState().refreshSnapshots();
+        await useProjectStore.getState().refresh();
       }
       if (variant === 'multi') {
         setBusy(`正在导出 ${activeTargets.length} 个版本…`);
@@ -901,6 +913,14 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
                     警告 <span>{warnings.length}</span>
                   </div>
                   {warnings.map((issue, index) => (
+                    <IssueRow key={`${issue.code}-${index}`} issue={issue} onActivate={activateIssue} />
+                  ))}
+                </>
+              )}
+              {validation.issues.some((issue) => issue.code === 'overlay.inactive') && (
+                <>
+                  <div className="lh-export-issue-group">版本专用文件夹</div>
+                  {validation.issues.filter((issue) => issue.code === 'overlay.inactive').map((issue, index) => (
                     <IssueRow key={`${issue.code}-${index}`} issue={issue} onActivate={activateIssue} />
                   ))}
                 </>

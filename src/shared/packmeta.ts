@@ -7,22 +7,25 @@ export interface PackFormatRange {
   max: number;
 }
 
+export const MODERN_RESOURCE_PACK_FORMAT = 65;
+export type FormatBound = number | number[];
+
 export interface OverlayEntry {
   directory: string;
   /** `formats` accepts a number, `[min, max]`, a list, or {min_inclusive,max_inclusive}. */
   formats?: number | number[] | { min_inclusive?: number; max_inclusive?: number };
   /** Newer schema (1.21.9+): plain numeric bounds. */
-  min_format?: number | string;
-  max_format?: number | string;
+  min_format?: FormatBound | string;
+  max_format?: FormatBound | string;
   description?: unknown;
   [key: string]: unknown;
 }
 
 export interface PackMetaPack {
   pack_format?: number;
-  supported_formats?: number[] | { min_inclusive?: number; max_inclusive?: number };
-  min_format?: number | string;
-  max_format?: number | string;
+  supported_formats?: OverlayEntry['formats'];
+  min_format?: FormatBound | string;
+  max_format?: FormatBound | string;
   description?: unknown;
   /** LingHue resource-pack version (`v1.0`), kept in sync with project.json. */
   version?: string;
@@ -48,9 +51,53 @@ function toNumber(value: unknown): number | null {
  * `[major, minor]` pair. Our pack_format table is integer-based, so the major
  * number is the effective format.
  */
-function toFormatVersion(value: unknown): number | null {
+export function toFormatVersion(value: unknown): number | null {
   if (Array.isArray(value)) return toNumber(value[0]);
   return toNumber(value);
+}
+
+export function writeCompatibility(
+  meta: PackMeta,
+  min: FormatBound,
+  max: FormatBound,
+  overlays: Array<{ entry: OverlayEntry; min: FormatBound; max: FormatBound }>,
+): PackMeta {
+  const low = toFormatVersion(min)!;
+  const high = toFormatVersion(max)!;
+  const legacy = low < MODERN_RESOURCE_PACK_FORMAT;
+  const modern = high >= MODERN_RESOURCE_PACK_FORMAT;
+  const pack = { ...meta.pack };
+  const previousFormat = pack.pack_format;
+  delete pack.pack_format;
+  delete pack.supported_formats;
+  delete pack.min_format;
+  delete pack.max_format;
+  if (legacy) {
+    pack.pack_format = previousFormat !== undefined && previousFormat >= low
+      && previousFormat <= high && previousFormat < MODERN_RESOURCE_PACK_FORMAT ? previousFormat : low;
+    if (low !== high) pack.supported_formats = [low, high];
+  }
+  if (modern) {
+    pack.min_format = min;
+    pack.max_format = max;
+  }
+  const legacyOverlays = overlays.some((row) => toFormatVersion(row.min)! < MODERN_RESOURCE_PACK_FORMAT);
+  const modernOverlays = modern || overlays.some((row) => toFormatVersion(row.max)! >= MODERN_RESOURCE_PACK_FORMAT);
+  const entries = overlays.map(({ entry, min: entryMin, max: entryMax }) => {
+    const next = { ...entry };
+    delete next.formats;
+    delete next.min_format;
+    delete next.max_format;
+    if (legacyOverlays) next.formats = [toFormatVersion(entryMin)!, toFormatVersion(entryMax)!];
+    if (modernOverlays) {
+      next.min_format = entryMin;
+      next.max_format = entryMax;
+    }
+    return next;
+  });
+  const next = { ...meta, pack };
+  if (entries.length || meta.overlays) next.overlays = { ...meta.overlays, entries };
+  return next;
 }
 
 /** Normalizes any of the `formats` shapes into an inclusive numeric range. */
@@ -98,6 +145,31 @@ export function packSupportedRange(meta: PackMeta): PackFormatRange | null {
     return { min: Math.min(low, high), max: Math.max(low, high) };
   }
   return null;
+}
+
+/** Includes the test/export target while keeping a declared cross-generation range. */
+export function packMetaForTarget(meta: PackMeta, target: number, style: 'number' | 'pair' = 'number', targetMinor = 0): PackMeta {
+  const bounds = packSupportedRange(meta);
+  const min = Math.min(bounds?.min ?? target, target);
+  const max = Math.max(bounds?.max ?? target, target);
+  const asBound = (value: number, original: unknown): FormatBound => {
+    if (Array.isArray(original) && toFormatVersion(original) === value && original.every(Number.isSafeInteger)) {
+      return original as number[];
+    }
+    return style === 'pair' ? [value, 0] : value;
+  };
+  const overlays = (meta.overlays?.entries ?? []).map((entry) => {
+    const range = overlayFormatRange(entry) ?? { min, max };
+    return { entry, min: asBound(range.min, entry.min_format), max: asBound(range.max, entry.max_format) };
+  });
+  const withTarget = target < MODERN_RESOURCE_PACK_FORMAT ? { ...meta, pack: { ...meta.pack, pack_format: target } } : meta;
+  const minBound = asBound(min, meta.pack.min_format);
+  const maxBound = asBound(max, meta.pack.max_format);
+  const low = min === target && Array.isArray(minBound) && minBound.length === 2 && minBound[1] > targetMinor
+    ? [target, targetMinor] : minBound;
+  const high = max === target && Array.isArray(maxBound) && maxBound.length === 2 && maxBound[1] < targetMinor
+    ? [target, targetMinor] : maxBound;
+  return writeCompatibility(withTarget, low, high, overlays);
 }
 
 /** Directory names declared as version overlays, in pack.mcmeta order. */

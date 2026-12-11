@@ -80,8 +80,8 @@ export function withVibrantVisuals<T extends { header: { min_engine_version?: un
 }
 
 function formatPair(raw: unknown, minorDefault: number): FormatVersion | undefined {
-  if (Array.isArray(raw) && raw.length === 2 && raw.every((part) => Number.isInteger(part) && part >= 0)) {
-    return [raw[0], raw[1]];
+  if (Array.isArray(raw) && (raw.length === 1 || raw.length === 2) && raw.every((part) => Number.isInteger(part) && part >= 0)) {
+    return [raw[0], raw[1] ?? minorDefault];
   }
   if ((typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))) &&
       Number.isInteger(Number(raw)) && Number(raw) >= 0) {
