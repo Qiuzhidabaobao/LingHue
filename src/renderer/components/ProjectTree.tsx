@@ -1,7 +1,8 @@
+import { createThumbnailCache } from '../utils/thumbnailCache';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileEntry, ProgressState } from '@shared/types';
 import { mapExportPath } from '@shared/export/pathMap';
-import { api, toBytes } from '../api';
+import { api } from '../api';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
 import type { FileView } from '../store/uiStore';
@@ -85,38 +86,10 @@ function buildTree(
   return root;
 }
 
-const thumbCache = new Map<string, string>();
-const thumbPending = new Map<string, Promise<string | null>>();
-
-function loadThumb(path: string, source: 'project' | 'reference'): Promise<string | null> {
-  const key = `${source}:${path}`;
-  const cached = thumbCache.get(key);
-  if (cached) return Promise.resolve(cached);
-  const pending = thumbPending.get(key);
-  if (pending) return pending;
-  const promise = (async () => {
-    try {
-      const bytes =
-        source === 'project'
-          ? toBytes(await api.project.readFile(path))
-          : toBytes(await api.reference.readFile(path));
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const url = URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
-      thumbCache.set(key, url);
-      return url;
-    } catch {
-      return null;
-    } finally {
-      thumbPending.delete(key);
-    }
-  })();
-  thumbPending.set(key, promise);
-  return promise;
-}
+const thumbCache = createThumbnailCache();
 
 function cachedThumb(path: string, source: 'project' | 'reference'): string | null {
-  return thumbCache.get(`${source}:${path}`) ?? null;
+  return thumbCache.get(`${source}:${path}`);
 }
 
 function ThumbImage({
@@ -131,7 +104,7 @@ function ThumbImage({
   const [url, setUrl] = useState<string | null>(() => cachedThumb(path, source));
   useEffect(() => {
     let alive = true;
-    void loadThumb(path, source).then((result) => {
+    void thumbCache.load(`${source}:${path}`, path, source).then((result) => {
       if (alive) setUrl(result);
     });
     return () => {

@@ -7,7 +7,6 @@ import { useProjectStore } from './store/projectStore';
 import './styles/global.css';
 import './styles/v03.css';
 import './styles/theme.css';
-import 'dockview-react/dist/styles/dockview.css';
 
 installRendererLogging();
 

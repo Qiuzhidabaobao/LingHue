@@ -1,3 +1,4 @@
+import { bytesToObjectUrl } from '../../../utils/image';
 // Thumbnails for the texture slots table + "open in texture editor" action.
 
 import { useEffect, useState } from 'react';
@@ -23,9 +24,7 @@ function loadThumb(path: string): Promise<string | null> {
         // Fall back to the imported vanilla/reference pack for previewing.
         bytes = toBytes(await api.reference.readFile(path));
       }
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const url = URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
+      const url = bytesToObjectUrl(bytes);
       thumbCache.set(path, url);
       return url;
     } catch {

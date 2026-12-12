@@ -1,70 +1,29 @@
+import { createThumbnailCache } from '../../utils/thumbnailCache';
 import { useEffect, useState } from 'react';
 import type { ProgressState } from '@shared/types';
 import { displayQueueState, type DrawQueueBoardItem } from '@shared/drawQueue';
-import { api, toBytes } from '../../api';
 import { displayTexturePath } from '../../queue/buildQueue';
 
 const MAX_ROWS = 400;
 /** §4.5-3: only load thumbnails for roughly one screenful. */
 const MAX_THUMBS = 60;
-const CACHE_LIMIT = 140;
-
-const thumbCache = new Map<string, string>();
-const thumbPending = new Map<string, Promise<string | null>>();
-
-function cacheThumb(key: string, url: string): void {
-  if (thumbCache.size >= CACHE_LIMIT) {
-    const oldest = thumbCache.keys().next().value;
-    if (oldest) {
-      const stale = thumbCache.get(oldest);
-      if (stale) URL.revokeObjectURL(stale);
-      thumbCache.delete(oldest);
-    }
-  }
-  thumbCache.set(key, url);
-}
-
-function loadThumb(key: string, path: string, source: 'project' | 'reference'): Promise<string | null> {
-  const cached = thumbCache.get(key);
-  if (cached) return Promise.resolve(cached);
-  const pending = thumbPending.get(key);
-  if (pending) return pending;
-  const promise = (async () => {
-    try {
-      const bytes = toBytes(
-        source === 'reference' ? await api.reference.readFile(path) : await api.project.readFile(path),
-      );
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const url = URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
-      if (thumbCache.has(key)) URL.revokeObjectURL(url);
-      else cacheThumb(key, url);
-      return url;
-    } catch {
-      return null;
-    } finally {
-      thumbPending.delete(key);
-    }
-  })();
-  thumbPending.set(key, promise);
-  return promise;
-}
+const thumbCache = createThumbnailCache(140);
 
 function QueueThumb({ item }: { item: DrawQueueBoardItem }): React.ReactElement {
   // Missing project files fall back to the read-only vanilla reference image.
   const source: 'project' | 'reference' = item.inProject ? 'project' : 'reference';
   const key = `${source}:${item.path}@${item.hash}`;
-  const [url, setUrl] = useState<string | null>(() => thumbCache.get(key) ?? null);
+  const [url, setUrl] = useState<string | null>(() => thumbCache.get(key));
   useEffect(() => {
     let alive = true;
-    setUrl(thumbCache.get(key) ?? null);
+    setUrl(thumbCache.get(key));
     if (!/\.png$/i.test(item.path)) {
       setUrl(null);
       return () => {
         alive = false;
       };
     }
-    void loadThumb(key, item.path, source).then((result) => {
+    void thumbCache.load(key, item.path, source).then((result) => {
       if (alive) setUrl(result);
     });
     return () => {

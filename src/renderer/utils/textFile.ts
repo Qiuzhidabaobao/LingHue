@@ -1,4 +1,5 @@
 import { api, toBytes } from '../api';
+export { baseName } from '../api';
 
 /**
  * Helpers shared by the workspace text / JSON editors. They stay in the
@@ -86,9 +87,4 @@ export async function writeTextFileContent(path: string, text: string): Promise<
 export function extensionOf(path: string): string {
   const match = /\.([A-Za-z0-9]+)$/.exec(path);
   return match ? match[1].toLowerCase() : '';
-}
-
-export function baseName(path: string): string {
-  const index = path.lastIndexOf('/');
-  return index >= 0 ? path.slice(index + 1) : path;
 }

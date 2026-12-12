@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 
 const root = process.cwd();
@@ -38,6 +39,14 @@ export function preloadBuildOptions(dev) {
 }
 
 export async function buildMain(dev = false) {
-  await build(mainBuildOptions(dev));
-  await build(preloadBuildOptions(dev));
+  for (const options of [mainBuildOptions(dev), preloadBuildOptions(dev)]) {
+    const result = await build({ ...options, metafile: !dev });
+    for (const output of Object.values(result.metafile?.outputs ?? {})) {
+      for (const dependency of output.imports) {
+        if (dependency.external && dependency.path !== 'electron' && !isBuiltin(dependency.path)) {
+          throw new Error(`安装包依赖未打入 ${options.outfile}：${dependency.path}`);
+        }
+      }
+    }
+  }
 }

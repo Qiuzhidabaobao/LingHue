@@ -1,3 +1,4 @@
+import { bytesToObjectUrl } from '../../../utils/image';
 // Read-only texture preview for the model workspace sidebar.
 //
 // A model texture reference (`block/oak_planks`, `mymod:block/x`) is resolved to
@@ -35,9 +36,7 @@ function loadTextureUrl(path: string, epoch: number): Promise<string | null> {
         // Vanilla textures may only exist in the imported reference pack.
         bytes = toBytes(await api.reference.readFile(path));
       }
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const url = URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
+      const url = bytesToObjectUrl(bytes);
       urlCache.set(key, url);
       return url;
     } catch {

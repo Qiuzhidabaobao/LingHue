@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage, toBytes } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
-import { formatBytes } from '../../utils/image';
+import { formatBytes, bytesToObjectUrl } from '../../utils/image';
 import { baseName, extensionOf, isBinaryPath } from '../../utils/textFile';
 import { copyReferenceFiles } from '../../utils/referenceCopy';
 
@@ -95,9 +95,7 @@ export function ReferenceView(): React.ReactElement {
         });
 
         if (IMAGE_EXTENSIONS.test(path)) {
-          const copy = new Uint8Array(bytes.byteLength);
-          copy.set(bytes);
-          const url = URL.createObjectURL(new Blob([copy], { type: imageMime(path) }));
+          const url = bytesToObjectUrl(bytes, imageMime(path));
           if (cancelled) {
             URL.revokeObjectURL(url);
             return;

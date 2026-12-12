@@ -1,3 +1,4 @@
+import { decodePng } from '../../utils/image';
 // Builds three.js geometry for a Java block model (M7-③).
 //
 // Model space uses Minecraft's 1/16-block units with Y up; the editable range is
@@ -73,9 +74,7 @@ export function loadModelTexture(ref: string, projectPath?: string, useCache = t
         // Reference (vanilla) textures make parent-only models preview correctly.
         bytes = toBytes(await api.reference.readFile(path));
       }
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const bitmap = await createImageBitmap(new Blob([copy], { type: 'image/png' }));
+      const bitmap = await decodePng(bytes);
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, bitmap.width);
       canvas.height = Math.max(1, bitmap.height);

@@ -938,22 +938,3 @@ input[type='checkbox'] {
   color: var(--danger);
   font-size: 11.5px;
 }
-
-/* ---------- dockview theme overrides ---------- */
-
-.dockview-theme-dark {
-  --dv-background-color: var(--bg-0);
-  --dv-paneview-active-outline-color: var(--accent);
-  --dv-tabs-and-actions-container-background-color: var(--bg-2);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-1);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-2);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg-2);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-2);
-  --dv-separator-border: var(--border);
-  --dv-paneview-header-border-color: var(--border);
-  --dv-tab-divider-color: var(--border);
-  --dv-activegroup-visiblepanel-tab-color: var(--text);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--text-faint);
-  --dv-panel-background-color: var(--bg-1);
-  --dv-group-view-background-color: var(--bg-1);
-}

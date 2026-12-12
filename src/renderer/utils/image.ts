@@ -1,9 +1,7 @@
 /** Image helpers built on Chromium's native decoders (no image library, §2). */
 
 export async function decodePng(bytes: Uint8Array): Promise<ImageBitmap> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return createImageBitmap(new Blob([copy], { type: 'image/png' }));
+  return createImageBitmap(imageBlob(bytes, 'image/png'));
 }
 
 export async function decodeImageElement(bytes: Uint8Array): Promise<HTMLImageElement> {
@@ -23,10 +21,14 @@ export async function decodeImageElement(bytes: Uint8Array): Promise<HTMLImageEl
   }
 }
 
-export function bytesToObjectUrl(bytes: Uint8Array): string {
+function imageBlob(bytes: Uint8Array, type: string): Blob {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  return URL.createObjectURL(new Blob([copy], { type: 'image/png' }));
+  return new Blob([copy], { type });
+}
+
+export function bytesToObjectUrl(bytes: Uint8Array, type = 'image/png'): string {
+  return URL.createObjectURL(imageBlob(bytes, type));
 }
 
 export async function encodePng(canvas: HTMLCanvasElement): Promise<Uint8Array> {

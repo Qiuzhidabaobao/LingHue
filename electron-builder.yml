@@ -9,6 +9,16 @@ directories:
 files:
   - dist/**/*
   - package.json
+  # main、preload 和 renderer 的依赖已随各自入口打包。
+  - '!node_modules/**/*'
+  - from: node_modules
+    to: third-party-licenses
+    filter:
+      - '@noble/hashes/LICENSE'
+      - fflate/LICENSE
+      - jsonc-parser/LICENSE.md
+      - pend/LICENSE
+      - yauzl/LICENSE
 # 新建基岩项目时用应用图标生成 pack_icon.png；安装包内也要带上它。
 extraResources:
   - from: build/icon.png
@@ -27,6 +37,9 @@ win:
         - x64
   icon: build/icon.ico
 nsis:
+  include: build/installer.nsh
+  # 应用通过签名清单下载完整安装包，可使用固实压缩。
+  differentialPackage: false
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
