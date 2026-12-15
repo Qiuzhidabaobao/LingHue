@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import './dialog.css';
 
 export interface ModalProps {
@@ -16,13 +16,36 @@ export interface ModalProps {
  * single change re-skins all of them.
  */
 export function Modal({ title, onClose, children, footer, width }: ModalProps): React.ReactElement {
-  useEffect(() => {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useLayoutEffect(()=>{close.current=onClose;});
+  useLayoutEffect(() => {
+    const dialog = panel.current!;
+    const previous = document.activeElement;
+    const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button, input, select, textarea, a[href], [tabindex]'
+    )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+    if(!dialog.contains(previous))dialog.focus({preventScroll:true});
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
+      if(event.defaultPrevented||event.isComposing||Array.from(document.querySelectorAll('.lh-modal')).at(-1)!==dialog)return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close.current();
+      }
+      if(event.key!=='Tab')return;
+      const list=controls();
+      const index=list.indexOf(document.activeElement as HTMLElement);
+      if(index<0||(event.shiftKey?index===0:index===list.length-1)){
+        event.preventDefault();
+        (list[event.shiftKey?list.length-1:0]??dialog).focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if(previous instanceof HTMLElement&&previous.isConnected&&!dialog.contains(previous))previous.focus({preventScroll:true});
+    };
+  }, []);
 
   return (
     <div
@@ -33,6 +56,8 @@ export function Modal({ title, onClose, children, footer, width }: ModalProps): 
     >
       <div
         className="lh-modal"
+        ref={panel}
+        tabIndex={-1}
         style={width ? { width: `min(${width}px, 92vw)` } : undefined}
         role="dialog"
         aria-modal="true"

@@ -23,6 +23,7 @@ import type { PackMeta } from '@shared/packmeta';
 import { api, errorMessage } from '../api';
 import { currentBaseEditor, notify, useUiStore } from './uiStore';
 import { projectWorkMode } from '../utils/workMode';
+import { isScreenPath } from '@shared/bedrock/uiPath';
 
 const PREFERRED_FIRST = /textures\/block\//;
 
@@ -57,9 +58,7 @@ function inferEditor(
   if (source === 'reference') return 'reference';
   if (!path) return 'texture';
   if (workMode === 'bedrock') {
-    // Native Bedrock roots have no Java assets/models tree: PNGs are texture
-    // files, `texts/**/*.lang` are language files and every JSON (manifest,
-    // blocks, textures/*.json, models/**/*.json) opens in the JSON editor.
+    if (isScreenPath(path)) return 'bedrock-ui';
     // Bedrock models must never enter the Java 3D model editor.
     if (/\.png$/i.test(path)) return 'texture';
     if (/\.lang$/i.test(path)) return 'text';
@@ -104,6 +103,9 @@ function editorForSelection(
   const workMode = projectWorkMode(info);
   const stored = info.config.uiState?.activeEditor;
   if (stored && stored !== 'reference') {
+    if (stored === 'bedrock-ui' && workMode !== 'bedrock') {
+      return inferEditor(selection.activePath, selection.activeSource, workMode);
+    }
     // Migrated projects have no saved editor and default to texture; derive a
     // sensible editor when the restored file is clearly a model/blockstate.
     // Bedrock never opens non-PNG files in the texture editor.

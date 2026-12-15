@@ -1373,7 +1373,7 @@ function BlockstatePage({ path }: { path: string }): React.ReactElement {
       <div className="lh-mws-empty lh-mws-blockstate">
         <div className="lh-mws-empty-title">blockstate 文件</div>
         <div className="lh-mws-note">
-          blockstate 的 variants / multipart 请使用顶部的「json表单」或「文本」标签编辑；此面板保持只读概览。
+          blockstate 的 variants / multipart 请使用顶部的「JSON 表单」或「文本」标签编辑；此面板保持只读概览。
         </div>
         <div className="lh-mws-info">
           <div className="lh-mws-info-row">

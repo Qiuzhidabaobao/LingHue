@@ -69,6 +69,7 @@ export function defaultProjectUiState(): ProjectUiState {
 }
 
 const PROJECT_EDITORS: ProjectEditorView[] = [
+  'bedrock-ui',
   'texture',
   'animation',
   'height-map',
@@ -861,12 +862,20 @@ export class ProjectStore {
     return data;
   }
 
-  async writeFile(rel: string, data: Uint8Array): Promise<FileEntry> {
+  async writeFile(rel: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard): Promise<FileEntry> {
     const safe = this.assertProjectFile(rel);
+    if (guard && guard.projectPath !== this.filePath) throw new Error('项目已切换，请重新打开原项目。');
     assertPackFile(safe, data);
     const abs = await resolvePackFile(this.rootPathValue, safe);
     await ensureDir(path.dirname(abs));
-    await writeFileAtomic(abs, data);
+    if (guard?.original === null) {
+      await fs.writeFile(abs, data, { flag: 'wx' });
+    } else {
+      if (guard && (await fs.readFile(abs, 'utf8')).replace(/^\uFEFF/, '') !== guard.original) {
+        throw new Error('文件已在其他地方修改，已停止写入。请先复制草稿或重新读取。');
+      }
+      await writeFileAtomic(abs, data);
+    }
     const entry: FileEntry = { path: safe, size: data.byteLength, hash: hashBytes(data) };
     this.index.set(safe, entry);
     if (safe === 'pack.mcmeta' && this.workMode === 'java') {

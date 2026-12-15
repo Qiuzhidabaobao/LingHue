@@ -161,12 +161,12 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="lh-launch-dialog-btn" onClick={onClose}>
+          <button type="button" className="lh-btn ghost" onClick={onClose}>
             取消
           </button>
           <button
             type="button"
-            className="lh-launch-dialog-btn"
+            className="lh-btn primary"
             disabled={busy}
             onClick={() => void create()}
           >
@@ -237,7 +237,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
         {workMode === 'java' && (
           <div className="lh-launch-dialog-version-group">
             <label className="lh-launch-dialog-vlabel" htmlFor="lh-new-project-java">
-              java
+              Java
             </label>
             <select
               id="lh-new-project-java"
@@ -284,7 +284,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
         <>
           <div className="lh-launch-dialog-section">内置兼容包版本</div>
           <div className="lh-launch-dialog-inline lh-launch-dialog-compat">
-            <span className="lh-launch-dialog-vlabel">java</span>
+            <span className="lh-launch-dialog-vlabel">Java</span>
             <div className="lh-launch-dialog-range">
               <label className="lh-launch-dialog-range-label" htmlFor="lh-new-project-min-java">
                 最低版本
@@ -317,7 +317,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
                 ))}
               </select>
             </div>
-            <span className="lh-launch-dialog-hint">此项会内置兼容包\创建后可新增</span>
+            <span className="lh-launch-dialog-hint">创建后可在项目设置中添加更多版本</span>
             <span
               className="lh-launch-dialog-plus-wrap"
               title="创建后可在 设置 → 版本兼容 中新增"
@@ -353,7 +353,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
           }}
           onKeyDown={submitOnEnter}
         />
-        <button type="button" className="lh-launch-dialog-btn lh-launch-dialog-browse" onClick={() => void browse()}>
+        <button type="button" className="lh-btn ghost lh-launch-dialog-browse" onClick={() => void browse()}>
           浏览
         </button>
       </div>

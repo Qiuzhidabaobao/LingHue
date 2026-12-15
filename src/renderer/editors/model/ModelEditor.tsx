@@ -6,7 +6,7 @@
 // top tabs, while element and property editing live in the right sidebar.
 //
 // blockstate files are not models: they show a short prompt that points at the
-// top 「json表单 / 文本」 tabs instead of a 3D canvas.
+// top 「JSON 表单 / 文本」 tabs instead of a 3D canvas.
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -346,7 +346,7 @@ export function ModelEditor(): React.ReactElement {
           <div className="lh-mmodel-blockstate-mark">▤</div>
           <div className="lh-mmodel-blockstate-title">blockstate 文件</div>
           <p className="lh-mmodel-blockstate-text">
-            blockstate 请在顶部的「json表单」或「文本」标签中编辑；3D 画布仅用于
+            blockstate 请在顶部的「JSON 表单」或「文本」标签中编辑；3D 画布仅用于
             <span className="lh-mono"> assets/&lt;命名空间&gt;/models/ </span>
             下的方块模型。
           </p>
@@ -356,7 +356,7 @@ export function ModelEditor(): React.ReactElement {
           {error && <div className="lh-mmodel-inline-error">{error}</div>}
           <div className="lh-mmodel-actions">
             <button className="lh-btn sm primary" onClick={() => openEditor('json')}>
-              打开 json表单
+              打开 JSON 表单
             </button>
             <button className="lh-btn sm" onClick={() => openEditor('text')}>
               打开文本
@@ -500,7 +500,7 @@ export function ModelEditor(): React.ReactElement {
                   重新读取
                 </button>
                 <button className="lh-btn sm" onClick={() => openEditor('json')}>
-                  用 json表单编辑
+                  用 JSON 表单编辑
                 </button>
                 <button className="lh-btn sm" onClick={() => openEditor('text')}>
                   用文本编辑

@@ -155,8 +155,15 @@ export interface ProjectSettings {
   modelGroups?: Record<string, ModelElementGroup[]>;
 }
 
+export interface TextWriteGuard {
+  projectPath: string;
+  /** null means create only. */
+  original: string | null;
+}
+
 /** Editor tab id persisted with the project's last session. */
 export type ProjectEditorView =
+  | 'bedrock-ui'
   | 'texture'
   | 'animation'
   | 'height-map'

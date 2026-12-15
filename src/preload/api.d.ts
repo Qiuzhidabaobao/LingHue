@@ -90,7 +90,8 @@ export interface LingHueApi {
     switchWorkMode(mode: Edition, activePath?: string): Promise<WorkModeSwitchResult>;
     listFiles(): Promise<FileEntry[]>;
     readFile(path: string): Promise<Uint8Array>;
-    writeFile(path: string, data: ArrayBuffer | Uint8Array): Promise<FileEntry>;
+    vanillaUi(path: string, refresh?: boolean): Promise<import('@shared/bedrock/uiPath').UiAsset>;
+    writeFile(path: string, data: ArrayBuffer | Uint8Array, guard?: import('@shared/types').TextWriteGuard): Promise<FileEntry>;
     /** Copies an external file (PNG) into the project and marks it modified. */
     importFile(sourcePath: string, targetPath: string): Promise<FileEntry>;
     deleteFile(path: string): Promise<void>;

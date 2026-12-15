@@ -17,13 +17,13 @@
   --mws-bg-2: var(--lh-panel-2, #08161f);
   --mws-bg-3: var(--lh-panel-2, #0b1a24);
   --mws-border: var(--lh-border, #243239);
-  --mws-frame: #415155;
+  --mws-frame: var(--lh-frame);
   --mws-sep: var(--lh-input-border, #3d494f);
   --mws-text: var(--lh-text, #e5e9e8);
   --mws-dim: var(--lh-text-dim, #bdc0c3);
   /* 运行时 --lh-text-weak 在深色主题下是 #7b8186：在 #07131d 上只有约 4.7:1，
      在 #18242d 面板上约 4.0:1。10–11px 说明文字统一提升到 #a8b0b5（约 6.4–8.5:1）。 */
-  --mws-faint: #a8b0b5;
+  --mws-faint: var(--lh-text-weak);
   --mws-muted: var(--lh-text-weak, #8f9a99);
   --mws-sage: var(--lh-sage, #7b8f8c);
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { TextureEditor } from '../../editors/texture/TextureEditor';
 import { ModelEditor } from '../../editors/model/ModelEditor';
 import { QueueBoard } from '../queue/QueueBoard';
@@ -13,6 +13,9 @@ import { saveBeforeSwitch } from '../../editors/autoSave';
 import { MaterialMapEditor } from '../../editors/materialMaps/MaterialMapEditor';
 import { isMapEditor } from '../../editors/materialMaps/maps';
 import { ResourceTools } from '../../editors/resourceTools/ResourceTools';
+import { useUiPaint } from '../../editors/bedrockUi/paintSession';
+const PaintPreview = lazy(() => import('../../editors/bedrockUi/PaintPreview'));
+const BedrockDesigner = lazy(() => import('../../editors/bedrockUi/BedrockDesigner'));
 
 /**
  * Switches the workspace centre column between editors.
@@ -28,6 +31,13 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
   const projectPath = useProjectStore((s) => s.info?.filePath);
   const hasPbr = useProjectStore((s) => Boolean(s.activePath && s.info?.config.materialGroups?.[s.activePath]));
   const referenceMode = activeSource === 'reference';
+  const paint = useUiPaint(s=>s.session);
+  const path = useProjectStore(s=>s.activePath);
+  useEffect(()=>{
+    if(paint&&(paint.project!==projectPath||paint.texture!==path||referenceMode||activeEditor!=='texture')){
+      useUiPaint.setState({session:null});
+    }
+  },[paint,projectPath,path,referenceMode,activeEditor]);
 
   // 记录上一个编辑器：切换标签后异步保存它的修改，保存失败不阻断切换。
   const previousEditorRef = useRef(activeEditor);
@@ -69,6 +79,8 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
       <div className={`lh-editor-host-layer${textureVisible ? '' : ' is-hidden'}`}>
         <TextureEditor
           focus={activeEditor === 'animation' ? 'animation' : 'paint'}
+          uiPreview={paint&&activeEditor==='texture'&&path===paint.texture&&projectPath===paint.project?
+            <Suspense fallback={null}><PaintPreview session={paint}/></Suspense>:undefined}
           previewWorkspace={activeEditor === 'preview'}
           materialPreview={materialEditor ? (
             <MaterialMapEditor key={projectPath} editor={materialEditor} properties={materialProperties ?? null} visible={!showDrawing} />
@@ -81,6 +93,14 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
       {activeEditor === 'model' && (
         <div className="lh-editor-host-layer">
           <ModelEditor />
+        </div>
+      )}
+
+      {activeEditor === 'bedrock-ui' && (
+        <div className="lh-editor-host-layer">
+          <Suspense fallback={<div className="lh-doc-empty">正在打开界面设计…</div>}>
+            <BedrockDesigner key={projectPath} sidebar={materialProperties ?? null} />
+          </Suspense>
         </div>
       )}
 

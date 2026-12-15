@@ -1069,6 +1069,11 @@ export function WorkspaceSidebar({ setMaterialProperties }: {
   if (activePath && activeSource === 'reference') {
     return <ReferenceSidebar path={activePath} />;
   }
+  if (activeEditor === 'bedrock-ui') {
+    return <aside className="lh-workspace-sidebar bu-side" aria-label="界面元素与属性">
+      <div ref={setMaterialProperties} />
+    </aside>;
+  }
 
   // Model / blockstate files swap in the dedicated 元素 / 属性 sidebar (图 1/2).
   // Texture files keep the existing 画板 / 属性 + layers panel untouched.
@@ -1128,7 +1133,7 @@ export function WorkspaceSidebar({ setMaterialProperties }: {
                 </div>
                 <div className="lh-ws-note">
                   {activePath && !isTexture
-                    ? '模型 / blockstate / JSON 请使用顶部的「模型」「json表单」标签页。'
+                    ? '模型 / blockstate / JSON 请使用顶部的「模型」「JSON 表单」标签页。'
                     : '从左侧文件树选择一张 .png 贴图，画板、属性与图层会显示在这里。'}
                 </div>
               </div>

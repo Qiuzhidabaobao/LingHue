@@ -13,19 +13,17 @@
   --bg-1: var(--lh-app-bg, #07131d);
   --bg-2: var(--lh-panel-2, #08161f);
   --bg-3: var(--lh-panel-3, #12242e);
-  --bg-hover: #12262f;
+  --bg-hover: var(--lh-hover);
   --border: var(--lh-border, #243239);
   --border-strong: var(--lh-input-border, #3d494f);
   --text: var(--lh-text, #e5e9e8);
   --text-dim: var(--lh-text-dim, #bdc0c3);
   --text-faint: var(--lh-text-weak, #7b8186);
   --accent: var(--lh-sage, #7b8f8c);
-  --accent-strong: #6c817e;
-  --accent-soft: rgba(123, 143, 140, 0.16);
-  --gold: #c9a86a;
-  --info: #6f9cb8;
+  --accent-strong: var(--lh-accent-strong);
+  --accent-soft: var(--lh-accent-soft);
   --radius: 4px;
-  --shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  --shadow: var(--lh-shadow);
 }
 
 /* Panels still using the shared primitives. */
@@ -38,7 +36,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
+  height: var(--lh-bar-height);
   padding: 0 12px;
   background: var(--bg-2);
   border-bottom: 1px solid var(--border);
@@ -136,7 +134,7 @@
 }
 
 .lh-workspace .lh-table td {
-  border-bottom-color: rgba(36, 50, 57, 0.85);
+  border-bottom-color: var(--lh-border);
   color: var(--text-dim);
 }
 

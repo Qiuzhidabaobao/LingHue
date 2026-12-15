@@ -598,8 +598,6 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const openPath = (path: string): void => {
     setActivePath(path);
     if (isBedrock) {
-      // Native Bedrock: PNG → texture, .lang → text, every .json → JSON editor
-      // (never the Java 3D model editor), everything else → text.
       openEditorForPath(path, workMode);
       return;
     }

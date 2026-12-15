@@ -69,11 +69,11 @@ export async function readTextFileContent(path: string): Promise<TextFileContent
 }
 
 /** Writes text back into the project (UTF-8, no BOM added). */
-export async function writeTextFileContent(path: string, text: string): Promise<void> {
+export async function writeTextFileContent(path: string, text: string, guard?: import('@shared/types').TextWriteGuard): Promise<void> {
   const previous = pendingWrites.get(path) ?? Promise.resolve();
   const task = previous
     .catch(() => undefined)
-    .then(() => api.project.writeFile(path, new TextEncoder().encode(text)))
+    .then(() => api.project.writeFile(path, new TextEncoder().encode(text), guard))
     .then(() => undefined);
   pendingWrites.set(path, task);
   try {

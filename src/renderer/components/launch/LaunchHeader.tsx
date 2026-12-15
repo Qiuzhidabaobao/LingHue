@@ -151,7 +151,7 @@ export function LaunchHeader({
       <div className="lh-launch-header-right">
         <div className="lh-launch-version-capsule">
           <span className="lh-launch-vlabel" id="lh-launch-java-label">
-            java
+            Java
           </span>
           <select
             className="lh-launch-select lh-launch-select-java"

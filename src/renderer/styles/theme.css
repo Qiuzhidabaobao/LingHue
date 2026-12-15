@@ -90,23 +90,16 @@
 /* Accent surfaces: always use the computed on-accent colour. */
 .lh-workspace-export,
 .lh-launch-btn,
-.lh-launch-dialog-header,
-.lh-launch-dialog-btn,
 .lh-modal-header,
 .lh-modal-close,
 .lh-modal .lh-btn.primary,
 .lh-modal .lh-btn.primary:hover,
-.lh-modal .lh-seg > button.active,
-.lh-ws-tab.active,
-.lh-ws-sidebar-tab.active,
-.lh-tex-rail-btn.active,
-.lh-mtool-btn.active {
+.lh-modal .lh-seg > button.active {
   color: var(--lh-on-accent, #ffffff);
 }
 
 .lh-workspace-export:hover,
 .lh-launch-btn:hover,
-.lh-launch-dialog-btn:hover,
 .lh-modal .lh-btn.primary:hover {
   background-color: var(--lh-sage-hover, #8a9c99);
   color: var(--lh-on-accent, #ffffff);
@@ -340,4 +333,113 @@
 :root[data-theme='light'] .lh-tree-row:hover,
 :root[data-theme='light'] .lh-launch-recent-row:hover {
   background-color: var(--lh-hover, #e3ded4);
+}
+
+/* Shared application chrome. Keep canvas content and swatches independent. */
+.lh-app :is(.lh-launch-header,.lh-workspace-header) {
+  background-color:var(--lh-panel-bg);
+  border-color:var(--lh-frame);
+}
+.lh-app :is(.lh-workspace-brand-sub,.lh-launch-brand-sub) { color:var(--lh-text-dim); }
+.lh-app :is(.lh-launch-version-capsule,.lh-workspace-mode-capsule) {
+  height:38px;
+  padding:0 var(--lh-gap);
+  gap:var(--lh-gap);
+  background:var(--lh-app-bg);
+  border-color:var(--lh-border);
+}
+.lh-app :is(.lh-launch-select,.lh-workspace-select) {
+  appearance:auto;
+  height:var(--lh-control-height);
+  padding:0 6px;
+  font-size:var(--lh-body);
+  border-radius:var(--radius);
+  background:var(--lh-panel-bg);
+}
+.lh-app :is(.lh-workspace-actions,.lh-workspace-mode-switch,.lh-workspace-mode-btn,
+  .lh-launch-dialog-mode-switch,.lh-launch-dialog-mode-btn,.lh-launch-btn) { border-radius:var(--radius); }
+.lh-app :is(.lh-workspace-mode-btn,.lh-launch-dialog-mode-btn).is-active,
+.lh-app :is(.lh-ws-seg,.lh-seg) > button.active,
+.lh-app .lh-workspace .lh-btn.primary,
+.lh-app .bu button.primary { color:var(--lh-on-accent); background:var(--lh-sage); }
+.lh-app :is(.bu button.primary,.lh-btn.primary):hover:not(:disabled) {
+  color:var(--lh-on-accent);
+  background:var(--lh-sage-hover);
+}
+.lh-app :is(.lh-launch-menu-item,.lh-workspace-menu-item,.lh-ws-menu button,.lh-workspace-hot,
+  .lh-launch-card,.lh-launch-thumb,.lh-launch-view-btn,.lh-modal .lh-btn.ghost):hover:not(:disabled) {
+  background:var(--lh-hover);
+  color:var(--lh-strong-text);
+}
+.lh-app :is(.lh-workspace-dropdown,.lh-launch-dropdown,.lh-ws-menu) {
+  padding:6px;
+  background:var(--lh-panel-bg);
+  border-color:var(--lh-frame);
+  border-radius:6px;
+  box-shadow:var(--lh-shadow);
+}
+.lh-app :is(.lh-workspace-editor-tab,.lh-workspace-extra-label,.lh-ws-tab,.lh-mws-tab,.lh-mws-subtab) {
+  font-size:var(--lh-heading);
+  letter-spacing:0;
+}
+.lh-app :is(.lh-workspace-editor-tab,.lh-workspace-extra-tab,.lh-ws-tab,.lh-mws-tab,.lh-mws-subtab):hover {
+  background:var(--lh-hover);
+}
+.lh-app :is(.lh-workspace-editor-tab,.lh-workspace-extra-tab,.lh-ws-tab,.lh-mws-tab,.lh-mws-subtab,.lh-tab).active {
+  background:var(--lh-accent-soft);
+  box-shadow:inset 0 -2px var(--lh-sage);
+  color:var(--lh-strong-text);
+  font-weight:600;
+}
+.lh-app :is(.lh-workspace-view-tab,.lh-tex-rail-btn,.lh-mtool-btn,.lh-launch-view-btn,.lh-btn,.lh-chip).active,
+.lh-app .lh-launch-view-btn.is-active,.lh-app .bu button.on {
+  background:var(--lh-accent-soft);
+  color:var(--lh-strong-text);
+  border-color:var(--lh-sage);
+}
+.lh-app :is(.lh-ws-section-title,.lh-ws-layers-title,.lh-mws-fp-title,.lh-qb-section-title,
+  .lh-brush-editor-title,.bu-section strong,.lh-modal .lh-section-title) {
+  font-size:var(--lh-heading);
+  font-weight:600;
+  color:var(--lh-strong-text);
+  letter-spacing:0;
+}
+.lh-app :is(.lh-ws-input,.lh-ws-select,.lh-mws-input,.lh-mws-select,.lh-ws-sidebar .lh-cp-hex-input,
+  .bu-create select,.bu-props input:not([type=checkbox],[type=range],[type=color]),.bu-bar select) {
+  border-radius:var(--radius);
+  border-color:var(--lh-input-border);
+  background-color:var(--lh-app-bg);
+  color:var(--lh-text);
+}
+.lh-app select option,.lh-app select optgroup { background:var(--lh-panel-bg); color:var(--lh-text); }
+.lh-modal :is(.lh-btn,select,input:not([type=range],[type=checkbox],[type=color])) {
+  height:var(--lh-dialog-control-height);
+  border-radius:var(--radius);
+}
+.lh-app :is(button,input,select,textarea,[tabindex]):focus-visible:not(.lh-modal,.bu-view *) {
+  outline:2px solid var(--lh-sage);
+  outline-offset:-2px;
+}
+.lh-app :is(button,input,select,textarea):disabled { cursor:default; }
+.lh-app :is(.lh-btn,.bu button,.lh-tex-rail-btn,.lh-mtool-btn,.lh-ws-input,.lh-ws-select):disabled { opacity:.48; }
+.lh-app :is(.lh-ws-tabs,.lh-mws-tabs,.bu-inspector > .bu-section:first-child) {
+  height:46px;
+  border-bottom:1px solid var(--lh-frame);
+}
+.lh-app :is(.lh-ws-tab,.lh-mws-tab) { height:100%; }
+.lh-app .lh-launch-header-actions { border-radius:var(--radius); }
+.lh-app :is(.lh-launch-hot,.lh-launch-export):disabled {
+  background:var(--lh-panel-2);
+  color:var(--lh-text-weak);
+}
+:root[data-theme=light] :is(.lh-workspace-mode-badge,.lh-mws-mini-btn,.lh-tex-rail-btn,.lh-mtool-btn,
+  .lh-launch-vlabel,.bu-list .current,.bu-foot small:last-child,.lh-modal .lh-btn.ghost) { color:var(--lh-text); }
+:root[data-theme=light] .lh-modal select { appearance:auto; background-image:none; padding-right:6px; }
+@media (max-width:1280px) {
+  .lh-app :is(.lh-workspace-editor-tab,.lh-mws-tab,.lh-ws-tab) { padding-inline:10px; }
+  .lh-app .lh-workspace-tabs-path { display:none; }
+  .lh-app :is(.lh-launch-header-right,.lh-workspace-header-right) { gap:var(--lh-gap); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .lh-app :is(button,input,select) { transition:none; }
 }

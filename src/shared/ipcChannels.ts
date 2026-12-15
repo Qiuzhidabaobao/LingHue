@@ -29,6 +29,7 @@ export const IPC = {
   projectListFiles: 'project:list-files',
   projectReadFile: 'project:read-file',
   projectWriteFile: 'project:write-file',
+  vanillaUi: 'project:vanilla-ui',
   projectImportFile: 'project:import-file',
   projectDeleteFile: 'project:delete-file',
   projectRenameFile: 'project:rename-file',

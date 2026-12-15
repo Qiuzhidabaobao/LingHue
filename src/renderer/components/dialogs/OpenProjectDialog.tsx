@@ -45,16 +45,15 @@ export function OpenProjectDialog({ onClose }: OpenProjectDialogProps): React.Re
   return (
     <LaunchDialog
       title="打开项目"
-      minHeight={444}
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="lh-launch-dialog-btn" onClick={onClose}>
+          <button type="button" className="lh-btn ghost" onClick={onClose}>
             取消
           </button>
           <button
             type="button"
-            className="lh-launch-dialog-btn"
+            className="lh-btn primary"
             disabled={busy}
             onClick={() => void open()}
           >
@@ -70,6 +69,7 @@ export function OpenProjectDialog({ onClose }: OpenProjectDialogProps): React.Re
         <input
           className="lh-launch-dialog-input lh-launch-dialog-grow"
           autoFocus
+          aria-label="项目位置"
           value={path}
           placeholder="选择或输入项目文件夹路径"
           onChange={(event) => {
@@ -80,7 +80,7 @@ export function OpenProjectDialog({ onClose }: OpenProjectDialogProps): React.Re
             if (event.key === 'Enter') void open();
           }}
         />
-        <button type="button" className="lh-launch-dialog-btn lh-launch-dialog-browse" onClick={() => void browse()}>
+        <button type="button" className="lh-btn ghost lh-launch-dialog-browse" onClick={() => void browse()}>
           浏览
         </button>
       </div>

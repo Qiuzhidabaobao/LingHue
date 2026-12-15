@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { IPC } from '@shared/ipcChannels';
+import { readVanillaUi } from './services/vanillaUi';
 import { APP_VERSION } from '@shared/appVersion';
 import type {
   AppEvent,
@@ -976,11 +977,21 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     }),
   );
 
+  ipcMain.handle(IPC.vanillaUi, wrap(async (file: string, refresh?: boolean) => {
+    if (requireStore().workMode !== 'bedrock') throw Error('请先切换到基岩版项目');
+    return readVanillaUi(file, {
+      source: getHomeService().state().preferences.vanillaSource,
+      cache: path.join(app.getPath('userData'), 'bedrock-ui'),
+      fetch: process.env.LINGHUE_SMOKE === '1' ? undefined : (url, init) => net.fetch(url, init),
+      refresh,
+    });
+  }));
+
   ipcMain.handle(
     IPC.projectWriteFile,
-    wrap(async (relPath: string, data: Uint8Array) => {
+    wrap(async (relPath: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard) => {
       const current = requireStore();
-      const entry = await current.writeFile(relPath, new Uint8Array(data));
+      const entry = await current.writeFile(relPath, new Uint8Array(data), guard);
       updateWindowTitle(current);
       return entry;
     }),

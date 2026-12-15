@@ -16,7 +16,7 @@
   justify-content: center;
   padding: 24px;
   background: rgba(4, 10, 15, 0.55);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(5px);
 }
 
 .lh-modal {
@@ -24,17 +24,15 @@
   --bg-1: var(--lh-dialog-bg, #04121d);
   --bg-2: var(--lh-panel-2, #08161f);
   --bg-3: var(--lh-panel-3, #12242e);
-  --bg-hover: #12262f;
+  --bg-hover: var(--lh-hover);
   --border: var(--lh-border, #243239);
   --border-strong: var(--lh-frame, #405155);
   --text: var(--lh-text, #e5e9e8);
   --text-dim: var(--lh-text-dim, #bdc0c3);
   --text-faint: var(--lh-text-weak, #7b8186);
   --accent: var(--lh-sage, #7b8f8c);
-  --accent-strong: #6c817e;
-  --accent-soft: rgba(123, 143, 140, 0.16);
-  --gold: #c9a86a;
-  --info: #6f9cb8;
+  --accent-strong: var(--lh-accent-strong);
+  --accent-soft: var(--lh-accent-soft);
   --radius: 4px;
   --shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 
@@ -45,7 +43,8 @@
   background: var(--lh-dialog-bg, #04121d);
   border: 1px solid var(--lh-frame, #405155);
   border-radius: 10px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--lh-shadow);
+  outline:none;
   overflow: hidden;
   color: #ffffff;
   user-select: text;
@@ -55,14 +54,14 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  height: 44px;
+  justify-content: flex-start;
+  height: var(--lh-bar-height);
   flex: none;
-  padding: 0 44px;
+  padding: 0 48px 0 20px;
   background: var(--lh-sage, #7b8f8c);
   color: #ffffff;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.4px;
   user-select: none;
 }
@@ -101,8 +100,8 @@
 .lh-modal-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 26px 30px 8px;
+  gap: var(--lh-inset);
+  padding: 18px 20px;
   overflow-y: auto;
   min-height: 0;
   background: var(--lh-dialog-bg, #04121d);
@@ -120,9 +119,10 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 14px;
+  gap: var(--lh-gap);
   flex: none;
-  padding: 10px 30px 26px;
+  border-top:1px solid var(--lh-border);
+  padding: 12px 20px;
   background: var(--lh-dialog-bg, #04121d);
 }
 

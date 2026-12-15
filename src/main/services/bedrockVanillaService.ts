@@ -257,7 +257,7 @@ export async function readLocalBedrockPack(root: string): Promise<BedrockVanilla
   }
 }
 
-function expandLocalRoots(roots: string[]): string[] {
+export function expandLocalRoots(roots: string[]): string[] {
   const expanded: string[] = [];
   for (const root of roots) {
     if (root.includes('*')) {

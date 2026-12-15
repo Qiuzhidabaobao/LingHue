@@ -5,12 +5,11 @@ import type { Edition } from '@shared/types';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../store/uiStore';
 import { projectWorkMode } from './workMode';
+import { isScreenPath } from '@shared/bedrock/uiPath';
 
 export function editorForPath(path: string, workMode: Edition = 'java'): WorkspaceEditor | null {
   if (workMode === 'bedrock') {
-    // Native Bedrock layout: no Java `assets/` tree and no Java 3D model editor.
-    // PNGs are textures, language files are plain text, every JSON (manifest,
-    // blocks, textures/*.json, models/**/*.json) uses the JSON editor.
+    if (isScreenPath(path)) return 'bedrock-ui';
     if (/\.png$/i.test(path)) return 'texture';
     if (/\.lang$/i.test(path)) return 'text';
     if (/\.json$/i.test(path)) return 'json';

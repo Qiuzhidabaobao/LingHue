@@ -155,7 +155,7 @@ export function LaunchPage(): React.ReactElement {
       <main className="lh-launch-main">
         <div className="lh-launch-content">
           <p className="lh-launch-greeting">Hello!!感谢你的使用 Ciallo! ~</p>
-          <h1 className="lh-launch-headline">开始你的第一个项目</h1>
+          <h1 className="lh-launch-headline">{recents.length?'继续创作':'开始你的第一个项目'}</h1>
 
           <div className="lh-launch-actions">
             <button type="button" className="lh-launch-btn" onClick={() => setDialog('newProject', true)}>

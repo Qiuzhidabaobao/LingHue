@@ -159,9 +159,6 @@ export function RecentProjects({
           >
             表格
           </button>
-          <span className="lh-launch-view-sep" aria-hidden="true">
-            \
-          </span>
           <button
             type="button"
             className={`lh-launch-view-btn${view === 'thumbnails' ? ' is-active' : ''}`}

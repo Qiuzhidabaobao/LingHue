@@ -10,6 +10,7 @@ import { useProjectStore } from '../../store/projectStore';
 import { useUiStore, type WorkspaceEditor } from '../../store/uiStore';
 import { isModelWorkspacePath } from './ModelWorkspaceSidebar';
 import { isMapEditor, MAP_TABS } from '../../editors/materialMaps/maps';
+import { isBedrockProject } from '../../utils/workMode';
 
 interface BaseTab {
   id: WorkspaceEditor;
@@ -21,7 +22,8 @@ const BASE_TABS: BaseTab[] = [
   { id: 'preview', label: '预览' },
   { id: 'animation', label: '动画' },
   { id: 'model', label: '模型' },
-  { id: 'json', label: 'json表单' },
+  { id: 'bedrock-ui', label: '界面设计' },
+  { id: 'json', label: 'JSON 表单' },
   { id: 'text', label: '文本' },
   ...MAP_TABS,
 ];
@@ -191,7 +193,8 @@ export function WorkspaceTabs(): React.ReactElement {
 
       <div className="lh-workspace-tabs-main">
         <nav className="lh-workspace-editor-tabs" aria-label="编辑器" ref={tabsRef}>
-          {BASE_TABS.filter((tab) => hasPbr || !isMapEditor(tab.id)).map((tab, index) => (
+          {BASE_TABS.filter((tab) => (tab.id !== 'bedrock-ui' || isBedrockProject(info))
+            && (hasPbr || !isMapEditor(tab.id))).map((tab, index) => (
             <Fragment key={tab.id}>
               {index > 0 && <span className="lh-workspace-tab-sep" aria-hidden="true" />}
               <button
@@ -260,7 +263,7 @@ export function WorkspaceTabs(): React.ReactElement {
         </nav>
 
         {(activeEditor === 'texture' || activeEditor === 'animation' || activeEditor === 'preview' || activeEditor === 'model') && <QueueAdvanceActions />}
-        {!referenceMode && activeEditor !== 'brush' && !isMapEditor(activeEditor) && (
+        {!referenceMode && activeEditor !== 'brush' && activeEditor !== 'bedrock-ui' && !isMapEditor(activeEditor) && (
           <div className="lh-workspace-zoom" role="group" aria-label="缩放">
             <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
               −

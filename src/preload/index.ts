@@ -58,7 +58,8 @@ const api: LingHueApi = {
       invoke<WorkModeSwitchResult>(IPC.projectSwitchWorkMode, mode, activePath),
     listFiles: () => invoke(IPC.projectListFiles),
     readFile: (path) => invoke(IPC.projectReadFile, path),
-    writeFile: (path, data) => invoke(IPC.projectWriteFile, path, data),
+    vanillaUi: (path, refresh) => invoke(IPC.vanillaUi, path, refresh),
+    writeFile: (path, data, guard) => invoke(IPC.projectWriteFile, path, data, guard),
     importFile: (sourcePath: string, targetPath: string) =>
       invoke(IPC.projectImportFile, sourcePath, targetPath),
     deleteFile: (path) => invoke(IPC.projectDeleteFile, path),

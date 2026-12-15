@@ -1,145 +1,14 @@
-/* ---------------------------------------------------------------------------
-   Launch-page modal shell (new project / open project).
-   All selectors are `lh-launch-dialog-*` so the workspace modal styles
-   (`.lh-modal`) are never reused or affected. Values follow dialog-spec §1.
---------------------------------------------------------------------------- */
-
-.lh-launch-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: rgba(4, 10, 15, 0.55);
-  backdrop-filter: blur(16px);
-}
-
-.lh-launch-dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(820px, 92vw);
-  max-height: calc(100vh - 48px);
-  background: var(--lh-dialog-bg, #04121d);
-  border: 1px solid var(--lh-frame, #405155);
-  border-radius: 10px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
-  overflow: hidden;
-  color: #ffffff;
-  user-select: text;
-}
-
-.lh-launch-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 44px;
-  flex: none;
-  background: var(--lh-sage, #7b8f8c);
-  color: #ffffff;
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: 0.4px;
-  user-select: none;
-}
-
-.lh-launch-dialog-body {
-  padding: 34px 32px 10px;
-  background: var(--lh-dialog-bg, #04121d);
-  color: #ffffff;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.lh-launch-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  flex: none;
-  padding: 10px 32px 34px;
-}
-
-/* ---------- controls ---------- */
-
-.lh-launch-dialog-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  padding: 0 28px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--lh-sage, #7b8f8c);
-  color: #ffffff;
-  font-size: 14px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.lh-launch-dialog-btn:hover:not(:disabled) {
-  background: var(--lh-sage-hover, #8a9c99);
-}
-
-.lh-launch-dialog-btn:disabled {
-  opacity: 0.62;
-  cursor: default;
-}
-
-.lh-launch-dialog-input {
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  background: var(--lh-dialog-bg, #04121d);
-  border: 1px solid var(--lh-frame, #405155);
-  border-radius: 3px;
-  color: #ffffff;
-  font-size: 14px;
-  outline: none;
-  box-shadow: none;
-}
-
-.lh-launch-dialog-input::placeholder {
-  color: #586168;
-}
-
-.lh-launch-dialog-input:focus {
-  border-color: var(--lh-sage, #7b8f8c);
-  box-shadow: none;
-  outline: none;
-}
-
-.lh-launch-dialog-select {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 96px;
-  height: 36px;
-  padding: 0 24px 0 10px;
-  flex: none;
-  background-color: var(--lh-dialog-bg, #04121d);
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d0d0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  border: 1px solid var(--lh-frame, #405155);
-  border-radius: 3px;
-  color: #ffffff;
-  font-size: 14px;
-  cursor: pointer;
-  outline: none;
-  box-shadow: none;
-}
-
-.lh-launch-dialog-select:focus {
-  border-color: var(--lh-sage, #7b8f8c);
-  box-shadow: none;
-  outline: none;
-}
-
-.lh-launch-dialog-select option {
-  background: var(--lh-dialog-bg, #04121d);
-  color: #ffffff;
+.lh-launch-dialog-input { width:100%; }
+.lh-launch-dialog-select { width:112px; flex:none; }
+.lh-launch-dialog-plus-wrap { margin-left:auto; }
+.lh-launch-dialog-plus:disabled {
+  width:28px;
+  height:28px;
+  border:1px solid var(--lh-frame);
+  border-radius:50%;
+  background:transparent;
+  color:var(--lh-text-weak);
+  pointer-events:none;
 }
 
 /* ---------- layout ---------- */
@@ -159,17 +28,17 @@
 .lh-launch-dialog-label {
   display: block;
   margin-bottom: 8px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.35;
   color: var(--lh-text, #e5e9e8);
 }
 
 .lh-launch-dialog-section {
-  margin: 22px 0 12px;
-  font-size: 15px;
+  margin: 4px 0 0;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
-  color: #ffffff;
+  color: var(--lh-strong-text);
 }
 
 .lh-launch-dialog-inline {
@@ -207,7 +76,7 @@
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: #c9d0d0;
+  color: var(--lh-text-dim);
   font-size: 14px;
   line-height: 1;
   white-space: nowrap;
@@ -216,12 +85,12 @@
 
 .lh-launch-dialog-mode-btn:hover:not(.is-active) {
   background: rgba(255, 255, 255, 0.07);
-  color: #ffffff;
+  color: var(--lh-strong-text);
 }
 
 .lh-launch-dialog-mode-btn.is-active {
-  background: var(--lh-sage, #7b8f8c);
-  color: #ffffff;
+  background: var(--lh-sage);
+  color: var(--lh-on-accent);
 }
 
 .lh-launch-dialog-mode-btn:focus-visible {
@@ -231,7 +100,7 @@
 
 .lh-launch-dialog-mode-hint {
   min-width: 0;
-  color: #8a9096;
+  color: var(--lh-text-dim);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -242,13 +111,13 @@
   border: 1px solid rgba(201, 168, 106, 0.3);
   border-radius: 4px;
   background: rgba(201, 168, 106, 0.07);
-  color: #d8c49a;
+  color: var(--gold);
   font-size: 12.5px;
   line-height: 1.6;
 }
 
 .lh-launch-dialog-compat-note code {
-  color: #f0e2c4;
+  color: var(--gold);
 }
 
 .lh-launch-dialog-initial {
@@ -264,15 +133,15 @@
 
 .lh-launch-dialog-vlabel {
   flex: none;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.2;
-  color: #ffffff;
+  color: var(--lh-strong-text);
 }
 
 .lh-launch-dialog-hint {
   font-size: 13px;
   line-height: 1.55;
-  color: #8a9096;
+  color: var(--lh-text-dim);
 }
 
 /* Composite “最低版本 | 1.21.1 最高版本 | 1.21.1” control from the design. */
@@ -288,82 +157,17 @@
 
 .lh-launch-dialog-range-label {
   padding: 0 10px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   color: var(--lh-text, #e5e9e8);
   white-space: nowrap;
 }
 
-.lh-launch-dialog-range-select {
-  appearance: none;
-  -webkit-appearance: none;
-  height: 100%;
-  width: 104px;
-  margin: 0;
-  padding: 0 24px 0 10px;
-  background-color: transparent;
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d0d0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  border: 0;
-  border-left: 1px solid var(--lh-frame, #405155);
-  border-radius: 0;
-  color: #ffffff;
-  font-size: 14px;
-  cursor: pointer;
-  outline: none;
-  box-shadow: none;
-}
-
-.lh-launch-dialog-range-select:focus {
-  background-color: rgba(123, 143, 140, 0.12);
-  box-shadow: none;
-  outline: none;
-}
-
-.lh-launch-dialog-range-select option {
-  background: var(--lh-dialog-bg, #04121d);
-  color: #ffffff;
-}
-
-.lh-launch-dialog-compat .lh-launch-dialog-hint {
-  margin-left: 2px;
-}
-
-.lh-launch-dialog-plus-wrap {
-  display: flex;
-  align-items: center;
-  flex: none;
-  margin-left: auto;
-}
-
-.lh-launch-dialog-plus {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  padding: 0;
-  border: 1px solid var(--lh-sage, #7b8f8c);
-  border-radius: 50%;
-  background: transparent;
-  color: #ffffff;
-  font-size: 17px;
-  font-weight: 400;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.lh-launch-dialog-plus:hover:not(:disabled) {
-  background: rgba(123, 143, 140, 0.18);
-}
-
-.lh-launch-dialog-plus:disabled {
-  opacity: 0.66;
-  cursor: default;
-  /* Let the wrapper receive hover so its tooltip still explains the state. */
-  pointer-events: none;
+.lh-modal .lh-launch-dialog-range-select {
+  width:112px;
+  border:0;
+  border-left:1px solid var(--lh-input-border);
+  border-radius:0;
 }
 
 .lh-launch-dialog-location {
@@ -387,22 +191,14 @@
   margin-top: 22px;
   font-size: 13px;
   line-height: 1.7;
-  color: #cdd0d2;
+  color: var(--lh-text-dim);
 }
 
 .lh-launch-dialog-error {
   margin-top: 12px;
   font-size: 13px;
   line-height: 1.5;
-  color: #e2686c;
-}
-
-/* While the launch page is mounted (no project open), blur every existing
-   workspace modal backdrop strongly too — e.g. Settings opened from the
-   launch page gear. The `:has()` scope keeps workspace dialogs unchanged. */
-.lh-app:has(.lh-launch) .lh-modal-backdrop {
-  background: rgba(4, 10, 15, 0.55);
-  backdrop-filter: blur(16px);
+  color: var(--danger);
 }
 
 @media (max-width: 720px) {

@@ -23,6 +23,7 @@ export interface TextureEditorProps {
    */
   focus?: 'paint' | 'animation';
   previewWorkspace?: boolean;
+  uiPreview?: React.ReactNode;
   materialPreview?: React.ReactNode;
   showDrawing?: boolean;
   toggleDrawing?(): void;
@@ -44,7 +45,7 @@ function AnimationEmptyBar(): React.ReactElement {
 }
 
 /** §4.3 pixel editor: layers, tools, undo, palette, symmetry, animation. */
-export function TextureEditor({ focus = 'paint', previewWorkspace, materialPreview, showDrawing, toggleDrawing }: TextureEditorProps): React.ReactElement {
+export function TextureEditor({ focus = 'paint', previewWorkspace, uiPreview, materialPreview, showDrawing, toggleDrawing }: TextureEditorProps): React.ReactElement {
   const activePath = useProjectStore((s) => s.activePath);
   const activeSource = useProjectStore((s) => s.activeSource);
   const projectPath = useProjectStore((s) => s.info?.filePath ?? null);
@@ -167,7 +168,10 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, materialPrevi
               </button>
             </div>
           )}
-          {previewWorkspace ? (
+          {uiPreview?<div className="lh-ui-paint-split">
+            <div className="lh-tex-main"><CanvasStage showReference={false} /></div>
+            {uiPreview}
+          </div>:previewWorkspace ? (
             <PreviewWorkspace key={doc.path} doc={doc} drawingCanvas={<CanvasStage showReference={false} preserveViewportOnResize />} />
           ) : (!materialPreview || showDrawing) && <CanvasStage />}
           {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
