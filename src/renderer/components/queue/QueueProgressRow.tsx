@@ -26,7 +26,7 @@ export function QueueProgressRow(): React.ReactElement | null {
     <div
       className="lh-tree-queue-progress"
       role="status"
-      title={`已完成 ${summary.completed} / ${summary.total} 项（已修改 / 沿用原版，或项目内已存在）。点击 ✕ 可在文件树隐藏，在绘制队列面板重新打开。`}
+      title={`已完成 ${summary.completed} / ${summary.total} 项（含沿用原版） · 覆盖率 ${summary.coverage}%`}
     >
       <span className="lh-tree-queue-progress-label">
         绘制进度 <strong>{summary.percent}%</strong>
@@ -40,7 +40,7 @@ export function QueueProgressRow(): React.ReactElement | null {
       <button
         type="button"
         className="lh-tree-queue-progress-close"
-        title="隐藏文件树进度行（可在绘制队列中重新打开）"
+        title="隐藏进度，可在绘制队列中恢复"
         aria-label="隐藏绘制进度"
         onClick={() => useQueueStore.getState().setVisibleInTree(false)}
       >

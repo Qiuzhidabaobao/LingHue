@@ -1,3 +1,4 @@
+import { shapeParent, approximateShape } from './sceneShapes';
 import { javaAsset } from '@shared/resourceTools';
 import { builtinPreviewModel, collectBlockstateVariants, flattenModelChain, modelPathFromRef, resolveFaceTexture, textureRefToPath, type BlockstateFile, type BlockstateVariant, type FlatModel, type JavaModel } from '@shared/model/modelFormat';
 
@@ -7,6 +8,7 @@ export interface PreviewModelPart {
   x: number;
   y: number;
   offset?: [number, number, number];
+  uvlock?: boolean;
 }
 
 export interface PreviewModelChoice {
@@ -25,12 +27,25 @@ export function flattenPreviewModels(models: Map<string, JavaModel>): Map<string
       const parentPath = modelPathFromRef(ref);
       if (seen.has(parentPath)) break;
       seen.add(parentPath);
-      const parent = models.get(parentPath) ?? builtinPreviewModel(ref);
+      const parent = models.get(parentPath) ?? builtinPreviewModel(ref) ?? shapeParent(ref);
       if (!parent) break;
       chain.push(parent);
       ref = parent.parent;
     }
     const flat = flattenModelChain(chain);
+    // Incomplete user packs sometimes omit custom parents that supply the shape. Recover only
+    // unambiguous non-cubes with a real texture, never empty templates or particle-only aliases.
+    if (!flat.elements.length && ref && !chain.some(part=>part.elements)) {
+      const name = file.split('/').pop()!.replace(/\.json$/,'');
+      const slot = ['texture','all','side','cross','pane','top','bottom', ...Object.keys(flat.textures)]
+        .find(key=>key!=='particle' && !!resolveFaceTexture('#'+key,flat.textures));
+      if (slot && /trap_?door|stairs?|slab|fence|button|pressure_plate|carpet|pane/.test(name)) {
+        flat.elements = approximateShape(name);
+        for (const element of flat.elements) for (const face of Object.values(element.faces)) {
+          if (face) face.texture='#'+slot;
+        }
+      }
+    }
     if (flat.elements.length) resolved.set(file, flat);
   }
   return resolved;
@@ -94,15 +109,72 @@ export function findEditablePreviewModel(
   return listEditablePreviewModels(choices, projectPaths, texturePath)[0]?.path;
 }
 
+type PreviewIndex = { models: Map<string, FlatModel>; states: Map<string, BlockstateFile> };
+export interface PreviewAssetIndex extends PreviewIndex {
+  paths: Map<string, string>;
+  /** Canonical texture paths in the effective project and reference pack. */
+  assets?: Set<string>;
+}
+type Relations = { modelsByTexture: Map<string, Set<string>>; statesByModel: Map<string, Set<string>> };
+const relationCache = new WeakMap<PreviewIndex, Relations>();
+
+/** Asset indexes are immutable snapshots. Walk all model faces and states only once per snapshot. */
+function relations(index: PreviewIndex): Relations {
+  const cached = relationCache.get(index);
+  if (cached) return cached;
+  const modelsByTexture = new Map<string, Set<string>>();
+  const statesByModel = new Map<string, Set<string>>();
+  function add(dest: Map<string, Set<string>>, key: string, value: string) {
+    if (!dest.has(key)) dest.set(key, new Set());
+    dest.get(key)!.add(value);
+  }
+  for (const [path, model] of index.models) {
+    for (const element of model.elements) for (const face of Object.values(element.faces)) {
+      const ref = face && resolveFaceTexture(face.texture, model.textures);
+      const texture = ref && textureRefToPath(ref);
+      if (texture) add(modelsByTexture, texture, path);
+    }
+  }
+  for (const [path, state] of index.states) {
+    for (const { variant } of collectBlockstateVariants(state)) {
+      add(statesByModel, modelPathFromRef(variant.model), path);
+    }
+  }
+  const result = { modelsByTexture, statesByModel };
+  relationCache.set(index, result);
+  return result;
+}
+
+function variantPreference(id: string): number {
+  // Pick an upright, closed, straight block by default, regardless of JSON insertion order.
+  const props = stateProperties(id.split(':')[1] ?? '');
+  const defaults: Record<string, string> = {
+    open: 'false', powered: 'false', axis: 'y', type: 'bottom', half: 'bottom', shape: 'straight',
+    facing: 'north', waterlogged: 'false', snowy: 'false', lit: 'false',
+  };
+  return Object.entries(props).reduce((score, [key, value]) =>
+    score + (defaults[key] === value ? (key === 'facing' ? 1 : 2) : 0), 0);
+}
+
 export function findPreviewModels(
-  index: { models: Map<string, FlatModel>; states: Map<string, BlockstateFile> },
+  index: PreviewIndex,
   texturePath: string,
+  /** Resolve exactly this block, even if it uses a differently named texture. */
+  blockStatePath?: string,
 ): PreviewModelChoice[] {
   const target = javaAsset(texturePath)?.inner;
-  if (!target) return [];
-  const matching = new Set<string>();
-  for (const [path, model] of index.models) {
-    if (displaysTexture(model, target)) matching.add(path);
+  if (!target && !blockStatePath) return [];
+  const statePaths = new Set<string>();
+  let matching: ReadonlySet<string>;
+  if (blockStatePath) {
+    const state = index.states.get(blockStatePath);
+    if (!state) return [];
+    statePaths.add(blockStatePath);
+    matching = new Set(collectBlockstateVariants(state).map(({variant}) => modelPathFromRef(variant.model)));
+  } else {
+    const { modelsByTexture, statesByModel } = relations(index);
+    matching = modelsByTexture.get(target!) ?? new Set();
+    for (const model of matching) for (const path of statesByModel.get(model) ?? []) statePaths.add(path);
   }
 
   const choices: PreviewModelChoice[] = [];
@@ -116,20 +188,21 @@ export function findPreviewModels(
       const model = index.models.get(path);
       if (!model) continue;
       paths.push(path);
-      parts.push({ path, model, x: variant.x ?? 0, y: variant.y ?? 0, offset: variant.offset });
+      parts.push({ path, model, x: variant.x ?? 0, y: variant.y ?? 0, offset: variant.offset, uvlock: variant.uvlock });
     }
     if (!paths.some((path) => matching.has(path))) return;
-    const signature = variants.map((variant) => [modelPathFromRef(variant.model), variant.x ?? 0, variant.y ?? 0, variant.offset?.join(',') ?? '0,0,0'].join(':')).join('|');
+    const signature = variants.map((variant) => [modelPathFromRef(variant.model), variant.x ?? 0, variant.y ?? 0, variant.uvlock ?? false, variant.offset?.join(',') ?? '0,0,0'].join(':')).join('|');
     if (seen.has(signature)) return;
     seen.add(signature);
     paths.forEach((path) => foundInState.add(path));
     choices.push({ id, label, parts });
   };
 
-  const textureId = javaAsset(target)?.id.replace(/:block[s]?\//, ':');
-  const states = [...index.states].sort(([a], [b]) =>
+  const textureId = target && javaAsset(target)?.id.replace(/:block[s]?\//, ':');
+  const states = [...statePaths].sort((a, b) =>
     Number(javaAsset(b)?.id === textureId) - Number(javaAsset(a)?.id === textureId) || a.localeCompare(b));
-  for (const [path, state] of states) {
+  for (const path of states) {
+    const state = index.states.get(path)!;
     const stateId = javaAsset(path)?.id ?? path;
     const multipart = state.multipart ?? [];
     const applies = multipart.map((entry) => Array.isArray(entry.apply) ? entry.apply[0] : entry.apply);
@@ -183,10 +256,22 @@ export function findPreviewModels(
   }
 
   for (const path of [...matching].sort()) {
-    if (foundInState.has(path)) continue;
+    if (blockStatePath || foundInState.has(path)) continue;
     const model = index.models.get(path)!;
     choices.push({ id: path, label: javaAsset(path)?.id ?? path, parts: [{ path, model, x: 0, y: 0 }] });
   }
   const isAssembly = (choice: PreviewModelChoice): boolean => choice.parts.some((part) => Boolean(part.offset));
-  return choices.sort((a, b) => Number(isAssembly(b)) - Number(isAssembly(a)));
+  const isItem = !!target && /\/textures\/items?\//.test(target);
+  const family = textureId?.replace(/_(bottom|top|lower|upper|end|front|back|side|overlay)$/,'');
+  const rank = (choice: PreviewModelChoice): number => {
+    const file = choice.id.split(':')[0];
+    const id = javaAsset(file)?.id.replace(/:blocks?\//, ':');
+    const rightKind = isItem === /\/models\/items?\//.test(file);
+    const sameNamespace = !!textureId && id?.split(':')[0]===textureId.split(':')[0];
+    return (rightKind ? 300 : 0) + (id===textureId ? 160 : id===family ? 100 : 0)
+      + (sameNamespace ? 40 : 0) + (isAssembly(choice) ? 50 : 0)
+      + (choice.id.includes('/blockstates/') ? 20 : 0) + variantPreference(choice.id);
+  };
+  const scores = new Map(choices.map(choice => [choice, rank(choice)]));
+  return choices.sort((a, b) => scores.get(b)! - scores.get(a)!);
 }

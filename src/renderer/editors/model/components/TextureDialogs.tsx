@@ -263,7 +263,7 @@ function TextureCreateDialog({ onClose }: { onClose(): void }): React.ReactEleme
       <div className="lh-hint">
         {'将创建 '}
         <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'new_texture'}.png`}</code>
-        {'；创建后会自动加入当前模型的贴图槽位并绑定到选中的面，随后打开贴图绘制界面。'}
+        {'，绑定选中面后打开。'}
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
@@ -379,7 +379,7 @@ function TextureImportDialog({ onClose }: { onClose(): void }): React.ReactEleme
           已选择：<code>{nativeBaseName(source)}</code>
         </div>
       ) : (
-        <div className="lh-hint">请选择一张 PNG 贴图；默认从项目的 textures 文件夹开始浏览。</div>
+        <div className="lh-hint">请选择 PNG 贴图。</div>
       )}
       <div className="lh-field">
         <span>导入到</span>
@@ -403,7 +403,7 @@ function TextureImportDialog({ onClose }: { onClose(): void }): React.ReactEleme
       <div className="lh-hint">
         {'将导入为 '}
         <code>{`${folder}/${name.trim().replace(/\.png$/i, '') || 'texture'}.png`}</code>
-        {'；同名文件会自动追加序号，不会覆盖现有贴图。导入后会自动加入当前模型的贴图槽位并绑定到选中的面。'}
+        {'，并绑定选中面。同名文件自动编号。'}
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>

@@ -46,6 +46,7 @@ import {
   writeModelGroups,
 } from './elementGroups';
 import { useModelSession } from './session';
+import { patchSelectedFaces } from './faceSelection';
 import { cloneElementsWithTextureSlots, mergeTextureSlots } from './textureSlotMerge';
 
 /** Unique per drop, so two merges of the same source are separate undo steps. */
@@ -105,25 +106,28 @@ export async function bindTextureToOpenModel(
   if (!model) return null;
   const ref = textureRefFromPath(target);
   if (!ref) return null;
+  const elementIndex = options.elementIndex !== undefined ? options.elementIndex
+    : session.selectedElement >= 0 ? session.selectedElement : null;
   const binding = bindTextureToModel(model, ref, {
-    elementIndex:
-      options.elementIndex !== undefined
-        ? options.elementIndex
-        : session.selectedElement >= 0
-          ? session.selectedElement
-          : null,
+    elementIndex,
     faces: options.faces ?? session.selectedFaces,
   });
+  // Keep slot allocation and pruning from the shared binder, but only bind
+  // the texture in this editor. Copying UVs is a separate explicit action.
+  if (elementIndex !== null && binding.elements && model.elements?.[elementIndex]) {
+    const element = model.elements[elementIndex];
+    const faces = patchSelectedFaces(element, binding.boundFaces, { texture: '#' + binding.slot });
+    if (!faces) binding.elements = null;
+    else binding.elements[elementIndex] = { ...element, faces };
+  }
   if (binding.createdSlot || binding.elements) {
     session.mutateModel((draft) => {
       draft.textures = binding.textures;
       if (binding.elements) draft.elements = binding.elements;
     }, `texture-bind-${target}`);
-    // Write the model JSON back immediately; on failure the in-memory binding is
-    // kept (still undoable) and the user is told to save from the model editor.
-    const saved = await useModelSession.getState().save();
-    if (!saved) {
-      notify('warning', '贴图已加入模型，但模型未保存', '槽位绑定保留在内存中，请在模型编辑器中手动保存');
+    // Keep generated models in memory until the user explicitly creates one.
+    if (!session.textureDraft && !(await useModelSession.getState().save())) {
+      notify('warning', '模型未保存', '已保留贴图绑定，请手动保存');
     }
   }
   return { slot: binding.slot, boundFaces: binding.boundFaces, createdSlot: binding.createdSlot };
@@ -165,7 +169,7 @@ export async function addTextureToOpenModel(
  * Drop target helper for the sidebar 贴图 area: bind the dropped PNG to the
  * currently selected element's face(s), replacing the existing material.
  *
- * - a specific face row/chip wins (only that face is replaced);
+ * - dropping on a selected chip targets the group, an unselected chip targets only itself;
  * - otherwise every enabled face in the current multi-selection is replaced;
  * - no element / no enabled face is a visible Chinese warning, never a silent
  *   no-op.
@@ -177,12 +181,12 @@ async function attachTextureToSelectedFace(
   const notify = useUiStore.getState().notify;
   const session = useModelSession.getState();
   if (session.kind !== 'model' || !session.model) {
-    notify('warning', '当前没有打开的模型', '请先打开一个方块模型，再把贴图拖到贴图区');
+    notify('warning', '当前没有打开的模型', '请先打开方块模型');
     return;
   }
   const element = session.model.elements?.[session.selectedElement];
   if (session.selectedElement < 0 || !element) {
-    notify('warning', '请先选中一个元素', '在右侧元素列表选择一个元素后，贴图会附着到它的选中面');
+    notify('warning', '请先选中一个元素', '贴图将绑定到选中面');
     return;
   }
   let faces: FaceName[];
@@ -191,12 +195,12 @@ async function attachTextureToSelectedFace(
       notify('warning', '该面未启用', `无法把贴图附着到 ${face} 面：该元素没有这个面`);
       return;
     }
-    faces = [face];
+    faces = session.selectedFaces.includes(face) ? session.selectedFaces : [face];
   } else {
     faces = session.selectedFaces.filter((name) => Boolean(element.faces[name]));
   }
   if (faces.length === 0) {
-    notify('warning', '没有可附着的面', '请先在「贴图」页选中至少一个已启用的面');
+    notify('warning', '没有可附着的面', '请选择已启用的面');
     return;
   }
   await addTextureToOpenModel(target, notify, { faces });
@@ -238,7 +242,7 @@ export async function mergeModelAssetIntoCurrent(sourcePath: string): Promise<bo
   }
   const sourceElements = source.elements ?? [];
   if (sourceElements.length === 0) {
-    notify('warning', '源模型没有自己的 elements', '它可能只继承父模型，无法复制元素');
+    notify('warning', '源模型没有可复制的元素', '请检查父模型');
     return false;
   }
   // Re-read after the async file read: a model switch must not receive the merge.
@@ -262,7 +266,7 @@ export async function mergeModelAssetIntoCurrent(sourcePath: string): Promise<bo
   notify(
     'success',
     `已从 ${normalized} 合并 ${clone.length} 个元素`,
-    '可 Ctrl+Z 撤销，保存后写入磁盘',
+    'Ctrl+Z 撤销',
   );
   return true;
 }
@@ -314,7 +318,7 @@ export async function implantModelTexturesIntoCurrent(sourcePath: string): Promi
     added.length > 0 ? 'success' : 'info',
     added.length > 0 ? `已把 ${normalized} 的贴图植入当前模型` : '没有新的贴图槽位可植入',
     added.length > 0
-      ? `新增 ${added.length} 个贴图槽位 · 可 Ctrl+Z 撤销，保存后写入磁盘`
+      ? `新增 ${added.length} 个贴图槽位 · Ctrl+Z 撤销`
       : `当前模型已包含 ${normalized} 的全部贴图槽位`,
   );
   return true;
@@ -453,7 +457,7 @@ export function pasteModelElement(): boolean {
     useUiStore.getState().notify(
       'warning',
       '剪贴板里没有元素或组',
-      '先在元素列表选中一个元素或组，按 Ctrl+C 或点击行内的「复制」',
+      '先按 Ctrl+C 复制元素或组',
     );
     return false;
   }
@@ -461,7 +465,7 @@ export function pasteModelElement(): boolean {
     useUiStore.getState().notify(
       'warning',
       '当前文件不能粘贴元素',
-      'blockstate 文件没有 elements，请切换到方块模型后再粘贴',
+      '请切换到方块模型后粘贴',
     );
     return false;
   }
@@ -469,7 +473,7 @@ export function pasteModelElement(): boolean {
     useUiStore.getState().notify(
       'warning',
       '该模型没有 elements',
-      '当前模型仅继承父模型几何；请先在元素列表点「＋」新增一个元素',
+      '请先点击「＋」新增元素',
     );
     return false;
   }
@@ -821,7 +825,7 @@ export function useModelAssetDrop(): ModelAssetDrop {
             createElement(
               'span',
               { className: 'lh-mmodel-drop-overlay-text' },
-              '松开：贴图加入贴图库 / 模型合并到当前模型（空编辑器则打开；合并可 Ctrl+Z 撤销）',
+              '松开添加贴图或合并模型 · Ctrl+Z 撤销',
             ),
           )
         : null,

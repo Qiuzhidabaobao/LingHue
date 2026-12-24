@@ -1,3 +1,7 @@
+import TextureRulesTool from './TextureRulesTool';
+import BitmapFontTool from './BitmapFontTool';
+import LanguageTool from './LanguageTool';
+import SoundTool from './SoundTool';
 import { useMemo, useState } from 'react';
 import { overlayDirectories } from '@shared/packmeta';
 import { findResourceLogIssues, javaAsset, traceJavaAsset, type ResourceLogIssue, type ResourceRenamePreview } from '@shared/resourceTools';
@@ -17,7 +21,11 @@ import './resourceTools.css';
 
 const TOOLS = [
   { id: 'batch', title: '批量贴图' },
-  { id: 'recolor', title: '批量换色' },
+  { id: 'recolor', title: '风格与批量换色' },
+  { id: 'rules', title: '连接与随机纹理' },
+  { id: 'font', title: '位图字体' },
+  { id: 'languages', title: '语言对照' },
+  { id: 'sounds', title: '音效' },
   { id: 'versions', title: '版本生效文件' },
   { id: 'logs', title: '游戏日志定位' },
   { id: 'rename', title: '联动重命名' },
@@ -114,7 +122,7 @@ function BatchTool({ info }: { info: ProjectSessionInfo }): React.ReactElement {
           setPreset('');
         }}>删除预设</button>}
       </div>
-      <p>在任一贴图生成页的「属性」里保存当前参数，即可作为批量预设使用。同名输出会跳过。</p>
+      <p>在贴图生成页的「属性」中保存预设。跳过同名文件。</p>
       <div className="lh-resource-columns">
         <section>
           <label>查找 PNG <input value={filter} onChange={(event) => setFilter(event.currentTarget.value)} /></label>
@@ -125,7 +133,7 @@ function BatchTool({ info }: { info: ProjectSessionInfo }): React.ReactElement {
           <div className="lh-resource-list" aria-label="批量来源">
             {filtered.map((path) => <label key={path}><input type="checkbox" disabled={busy} checked={selected.has(path)}
               onChange={(event) => mark(path, event.currentTarget.checked)} />{path}</label>)}
-            {!filtered.length && <p>没有匹配的 PNG。</p>}
+            {!filtered.length && <p>无匹配 PNG。</p>}
           </div>
         </section>
         <section>
@@ -159,7 +167,7 @@ function VersionTool({ info }: { info: ProjectSessionInfo }): React.ReactElement
   const format = versions?.java.find((version) => version.id === target)?.packFormat;
   const choice = javaAsset(asset, directories) ? asset : '';
   const trace = choice && format !== undefined ? traceJavaAsset(info.packMeta, existing, choice, [format, minor]) : null;
-  if (projectWorkMode(info) !== 'java') return <p>切换到 Java 工作模式后，可查询覆盖目录的生效顺序。</p>;
+  if (projectWorkMode(info) !== 'java') return <p>覆盖目录仅限 Java 版。</p>;
   return (
     <div className="lh-resource-tool-body">
       <div className="lh-resource-actions">
@@ -178,14 +186,14 @@ function VersionTool({ info }: { info: ProjectSessionInfo }): React.ReactElement
           .map((path) => <option key={path} value={path}>{path}</option>)}
       </select>
       {trace && <>
-        <h3>这个版本实际使用</h3>
-        {trace.effective ? <FileLink path={trace.effective} /> : <p>当前资源包没有会生效的副本。</p>}
+        <h3>生效文件</h3>
+        {trace.effective ? <FileLink path={trace.effective} /> : <p>当前包无生效文件。</p>}
         <ul className="lh-resource-list">
           <li>{trace.canonical}<small>{trace.base ? '基础文件存在' : '基础文件缺失'}</small></li>
           {trace.overlays.map((overlay, index) => <li key={overlay.directory + ':' + index}>{overlay.path}
             <small>{overlay.matches ? (overlay.exists ? '匹配且存在' : '匹配，文件缺失') : '版本不匹配'}</small></li>)}
         </ul>
-        <p>结果只比较当前项目。匹配的覆盖目录中，靠后的目录优先。</p>
+        <p>仅查当前项目，后匹配的目录优先。</p>
       </>}
     </div>
   );
@@ -202,7 +210,7 @@ function LogTool({ info }: { info: ProjectSessionInfo }): React.ReactElement {
   const shown = unmatched ? issues : issues.filter((issue: ResourceLogIssue) => issue.paths.length);
   return (
     <div className="lh-resource-tool-body">
-      <p>选择 Java 的 latest.log 或基岩版内容日志，点击匹配的项目文件可打开编辑器。</p>
+      <p>支持 Java 版 latest.log 和基岩版内容日志。</p>
       <label>打开日志 <input type="file" accept=".log,.txt" disabled={busy} onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         if (!file) return;
@@ -214,10 +222,10 @@ function LogTool({ info }: { info: ProjectSessionInfo }): React.ReactElement {
           (reason) => setError(errorMessage(reason)),
         ).finally(() => setBusy(false));
       }} /></label>
-      <label><input type="checkbox" checked={unmatched} onChange={(event) => setUnmatched(event.currentTarget.checked)} /> 显示未匹配项目文件的错误</label>
+      <label><input type="checkbox" checked={unmatched} onChange={(event) => setUnmatched(event.currentTarget.checked)} /> 显示未匹配文件的错误</label>
       {error && <p role="alert">{error}</p>}
       {log && <p>{log.name} · {shown.length} 条{log.truncated ? ' · 仅显示最近 2 MB' : ''}</p>}
-      {log && !shown.length && <p>没有符合当前筛选条件的错误。</p>}
+      {log && !shown.length && <p>无匹配错误。</p>}
       <ul className="lh-resource-list">
         {shown.map((issue, index) => <li key={index}><div>{issue.message}</div>{issue.paths.map((path) => <FileLink key={path} path={path} />)}</li>)}
       </ul>
@@ -240,7 +248,7 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
     return asset && (asset.kind === 'texture' || asset.kind === 'model');
   });
   const source = files.some((file) => file.path === selected) ? selected : '';
-  if (projectWorkMode(info) !== 'java') return <p>联动重命名适用于 Java 贴图和模型。</p>;
+  if (projectWorkMode(info) !== 'java') return <p>仅支持 Java 版贴图和模型。</p>;
   const preview = async () => {
     setBusy(true);
     setError('');
@@ -261,7 +269,7 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
       const to = await api.project.applyResourceRename(info.filePath, source, name.trim(), plan.revision);
       await useProjectStore.getState().refresh();
       useProjectStore.getState().setActivePath(to);
-      notify('success', '重命名与引用更新已完成', to);
+      notify('success', '已重命名并更新引用', to);
       setSelected(to);
       setName('');
       setPlan(undefined);
@@ -275,14 +283,14 @@ function RenameTool({ info }: { info: ProjectSessionInfo }): React.ReactElement 
 
   return (
     <div className="lh-resource-tool-body">
-      <p>同名版本覆盖文件和对应的动画元数据会一起迁移。预览会列出命中的模型与方块状态。</p>
+      <p>同名覆盖文件和动画配置会一起迁移。</p>
       <label>查找资源 <input value={query} disabled={busy} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
       <label>重命名的文件 <select value={source} disabled={busy} onChange={(event) => { setSelected(event.currentTarget.value); setPlan(undefined); }}>
         <option value="">选择贴图或模型</option>
         {files.filter((file) => file.path === source || normalizePackSearch(file.path).includes(normalizePackSearch(query)))
           .map((file) => <option key={file.path} value={file.path}>{file.path}</option>)}
       </select></label>
-      <label>新文件名或子目录路径（省略扩展名） <input value={name} disabled={busy} onChange={(event) => { setName(event.currentTarget.value); setPlan(undefined); }} /></label>
+      <label>新名称或路径（不含扩展名） <input value={name} disabled={busy} onChange={(event) => { setName(event.currentTarget.value); setPlan(undefined); }} /></label>
       <div className="lh-resource-actions">
         <button type="button" className="lh-btn ghost sm" disabled={busy || !source || !name.trim()} onClick={() => void preview()}>预览受影响文件</button>
         <button type="button" className="lh-btn primary sm" disabled={busy || !plan || !!plan.warnings.length} onClick={() => void apply()}>执行重命名</button>
@@ -309,6 +317,10 @@ export function ResourceTools(): React.ReactElement | null {
         {TOOLS.map(({ id, title }) => <button type="button" key={id} className="lh-btn ghost sm"
           aria-pressed={tool === id} onClick={() => setTool(id)}>{title}</button>)}
       </div></header>
+      {tool === 'rules' && <TextureRulesTool key={info.filePath}/>}
+      {tool === 'font' && <BitmapFontTool key={info.filePath}/>}
+      {tool === 'languages' && <LanguageTool key={info.filePath}/>}
+      {tool === 'sounds' && <SoundTool key={info.filePath}/>}
       {tool === 'batch' && <BatchTool key={info.filePath} info={info} />}
       {tool === 'recolor' && <BatchRecolorTool key={info.filePath} info={info} />}
       {tool === 'versions' && <VersionTool key={info.filePath} info={info} />}

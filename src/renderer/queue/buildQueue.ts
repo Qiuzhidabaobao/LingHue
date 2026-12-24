@@ -94,7 +94,7 @@ export function countProgress(
   files: readonly (FileEntry | string)[],
   progress: ProgressMap,
 ): Record<ProgressState, number> {
-  const counts: Record<ProgressState, number> = { todo: 0, modified: 0, vanilla: 0 };
+  const counts: Record<ProgressState, number> = { todo: 0, finished: 0, modified: 0, vanilla: 0 };
   for (const item of files) {
     const path = toPath(item);
     if (!TEXTURE_EXTENSION.test(path)) continue;

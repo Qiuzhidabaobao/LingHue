@@ -1,0 +1,29 @@
+.lh-atlas {display:flex;flex-direction:column;color:var(--lh-text);overflow:hidden;container-type:inline-size}
+.lh-atlas :is(header,nav,footer) {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px}
+.lh-atlas header {background:var(--lh-panel-2)}
+.lh-atlas header input {flex:1;min-width:160px}
+.lh-atlas :is(h2,h3){font-size:15px;margin:0 0 5px}
+.lh-atlas h3{font-size:13px;margin:20px 0 8px}
+.lh-atlas :is(button,input,select){padding:7px 10px;min-width:0;border:1px solid var(--lh-border);background:var(--lh-app-bg);border-radius:5px;color:inherit;font:inherit}
+.lh-atlas button{font-size:12px;cursor:pointer}
+.lh-atlas button:disabled{opacity:.5;cursor:default}
+.lh-atlas button:hover,.lh-atlas button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
+.lh-atlas small{display:block;color:var(--lh-text-dim);font-size:11px;overflow-wrap:anywhere}
+.lh-atlas nav{padding:10px 16px;border-bottom:1px solid var(--lh-border)}
+.lh-atlas nav button{padding:5px 10px;border-color:transparent}
+.lh-atlas-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,28%);min-height:0;flex:1}
+.lh-atlas-main>section{display:flex;flex-direction:column;min-height:0}
+.lh-atlas-grid{flex:1;display:grid;overflow:auto;min-height:0;align-content:start;gap:10px;padding:16px;grid-template-columns:repeat(auto-fill,minmax(122px,1fr))}
+.lh-atlas-grid button{display:grid;grid-template-rows:76px 18px 16px 16px;gap:4px;align-items:center;justify-items:center;overflow:hidden}
+.lh-atlas-grid :is(small,strong){max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lh-atlas-grid em{color:var(--lh-sage);font-size:11px;font-style:normal}
+.lh-atlas img{width:68px;height:68px;object-fit:contain;image-rendering:pixelated}
+.lh-atlas footer{justify-content:center;border-top:1px solid var(--lh-border)}
+.lh-atlas aside{background:var(--lh-panel-2);overflow:auto;padding:16px;min-width:0;overflow-wrap:anywhere;border-left:1px solid var(--lh-border)}
+.lh-atlas-hero{display:grid;place-items:center;padding:16px;margin:14px 0;background:repeating-conic-gradient(#ffffff0b 0 25%,transparent 0 50%) 0/20px 20px}
+.lh-atlas-hero img{width:136px;height:136px}
+.lh-atlas-file{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--lh-border);padding:6px 0}
+.lh-atlas-file img{width:32px;height:32px}
+.lh-atlas-file button{background:transparent;border-color:transparent;padding:5px;overflow-wrap:anywhere;text-align:left}
+.lh-atlas-file button:first-of-type{flex:1}
+@container (max-width:580px){.lh-atlas-main{display:flex;flex-direction:column;overflow:auto}.lh-atlas-main>section{min-height:300px}.lh-atlas aside{overflow:visible}}

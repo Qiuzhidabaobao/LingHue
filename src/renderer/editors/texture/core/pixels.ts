@@ -348,6 +348,10 @@ export function clipAllows(clip: SelectionMask | null | undefined, x: number, y:
  * or multiplied out (erase), so soft / noise brushes blend instead of producing
  * hard holes.
  */
+export function wrapPixel(value: number, start: number, span: number): number {
+  return start + ((value - start) % span + span) % span;
+}
+
 export function stampBrush(
   image: RgbaImage,
   cx: number,
@@ -358,6 +362,7 @@ export function stampBrush(
   area: Rect,
   brush?: BrushMask | null,
   clip?: SelectionMask | null,
+  wrap?: PaintOptions['wrap'],
 ): Rect | null {
   const edge = normalizeBrushSize(size, BRUSH_SIZE_HARD_MAX);
   const offset = brushOffset(edge, BRUSH_SIZE_HARD_MAX);
@@ -367,10 +372,10 @@ export function stampBrush(
   let maxX = -1;
   let maxY = -1;
   for (let by = 0; by < edge; by++) {
-    const y = cy + offset + by;
+    const y = wrap?.y ? wrapPixel(cy + offset + by, area.y, area.h) : cy + offset + by;
     if (y < area.y || y >= area.y + area.h || y < 0 || y >= image.height) continue;
     for (let bx = 0; bx < edge; bx++) {
-      const x = cx + offset + bx;
+      const x = wrap?.x ? wrapPixel(cx + offset + bx, area.x, area.w) : cx + offset + bx;
       if (x < area.x || x >= area.x + area.w || x < 0 || x >= image.width) continue;
       if (!clipAllows(clip, x, y)) continue;
       const alpha = mask ? mask.alpha[brushCellIndex(mask, edge, bx, by)] ?? 0 : 255;
@@ -445,6 +450,7 @@ export function paintPoint(image: RgbaImage, x: number, y: number, options: Pain
         options.area,
         options.brush,
         options.clip,
+        options.wrap,
       ),
     );
   }

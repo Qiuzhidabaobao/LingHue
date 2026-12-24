@@ -1,3 +1,5 @@
+import { useAtlas } from '../../editors/atlas/useAtlas';
+import { ensureResourceEditsHaveNoDrafts } from '../../utils/resourceDrafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QueueAdvanceActions } from './QueueAdvanceActions';
 import type { ProgressState, ReferenceSourceKind } from '@shared/types';
@@ -39,7 +41,8 @@ const SCOPE_LABEL: Record<QueueScope, string> = {
 
 const STATE_LABEL: Record<ProgressState, string> = {
   todo: '未开始',
-  modified: '已修改',
+  modified: '绘制中',
+  finished: '已完成',
   vanilla: '沿用原版',
 };
 
@@ -68,7 +71,7 @@ function folderLabel(folder: string): string {
   return folder === 'textures' ? 'textures（贴图）' : folder;
 }
 
-/** Drawing queue + three-state progress board (§4.5). */
+/** Drawing queue with separate coverage and completion indicators. */
 export function QueueBoard(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const activePath = useProjectStore((s) => s.activePath);
@@ -126,24 +129,20 @@ export function QueueBoard(): React.ReactElement {
   );
   const boardByPath = useMemo(() => new Map(boardItems.map((item) => [item.path, item])), [boardItems]);
   const counts = useMemo(() => countDrawQueueBoardItems(boardItems), [boardItems]);
-  // "全部" is what the board can still act on: done rows are excluded so the
-  // chip and the `all` filter always describe the same list.
-  const activeCount = boardItems.length - counts.done;
+  const activeCount = boardItems.length;
   const summary = useMemo(
     () => computeQueueProgress(queue, projectFiles, progress),
     [queue, projectFiles, progress],
   );
-  const filteredItems = useMemo(
-    () => filterDrawQueueBoardItems(boardItems, stateFilter, query),
-    [boardItems, stateFilter, query],
-  );
-  // Batch marking must not pretend to move automatically completed rows back
-  // to "未开始": they stay done because the project already has the file.
-  const batchTargets = useMemo(
-    () => filteredItems.filter((item) => displayQueueState(item) !== 'done'),
-    [filteredItems],
-  );
-  const skippedDoneCount = filteredItems.length - batchTargets.length;
+  const names = useAtlas(Boolean(query.trim()));
+  const filteredItems = useMemo(() => {
+    const items = filterDrawQueueBoardItems(boardItems, stateFilter);
+    const terms = query.trim().toLowerCase().split(/\s+/);
+    if (!query.trim()) return items;
+    return items.filter(({path}) => terms.every(term => (names.get(path)?.search ?? path.toLowerCase()).includes(term)));
+  }, [boardItems, stateFilter, query, names]);
+  const batchTargets = filteredItems;
+  const finishable = filteredItems.filter(item => item.inProject && !item.completed);
   const folderOptions = useMemo(
     () => listCompareFolders(referenceFiles.length > 0 ? referenceFiles : projectFiles),
     [referenceFiles, projectFiles],
@@ -217,7 +216,7 @@ export function QueueBoard(): React.ReactElement {
       await refresh();
       const fresh = useProjectStore.getState().info?.reference ?? null;
       if (!fresh?.available) {
-        notify('warning', '尚未导入原版包', '点击顶部 jar / zip / 文件夹按钮导入');
+        notify('warning', '请先导入原版包');
         return;
       }
       if (!fresh.readable) {
@@ -243,7 +242,7 @@ export function QueueBoard(): React.ReactElement {
       return;
     }
     if (!reference?.available) {
-      notify('warning', '尚未导入原版包', '先导入原版 jar / zip / 文件夹，再复制同路径文件');
+      notify('warning', '请先导入原版包');
       return;
     }
     if (!targetInReference) {
@@ -286,32 +285,19 @@ export function QueueBoard(): React.ReactElement {
   };
 
   const handleBatch = async (state: ProgressState): Promise<void> => {
-    if (batchTargets.length === 0) {
-      notify(
-        'warning',
-        '当前筛选没有可批量标记的项目',
-        skippedDoneCount > 0
-          ? '「已完成」的项目内已有文件，标记为未开始后仍会显示为已完成。'
-          : undefined,
-      );
-      return;
-    }
+    const targets = state === 'finished' ? finishable : batchTargets;
+    if (!targets.length) return;
     const label = STATE_LABEL[state];
-    const skippedText =
-      skippedDoneCount > 0 ? `\n已跳过 ${skippedDoneCount} 项「已完成」（项目内已有文件，无法改回未开始）。` : '';
-    if (
-      !window.confirm(`将当前筛选的 ${batchTargets.length} 项全部标记为「${label}」？${skippedText}`)
-    ) {
-      return;
-    }
+    if (!window.confirm("将当前筛选的 " + targets.length + " 项标记为「" + label + "」？")) return;
     setActionBusy(`batch:${state}`);
     try {
-      await api.project.setProgressBulk(batchTargets.map((item) => ({ path: item.path, state })));
+      if (state === 'finished') ensureResourceEditsHaveNoDrafts(targets.map(item => item.path));
+      await api.project.setProgressBulk(targets.map((item) => ({ path: item.path, state })));
       await useProjectStore.getState().refresh();
       notify(
         'success',
-        `已标记 ${batchTargets.length} 项`,
-        `${label}${skippedDoneCount > 0 ? ` · 跳过 ${skippedDoneCount} 项已完成` : ''}`,
+        `已标记 ${targets.length} 项`,
+        label,
       );
     } catch (err) {
       notify('error', '批量标记失败', errorMessage(err));
@@ -350,13 +336,13 @@ export function QueueBoard(): React.ReactElement {
     const saved = await flushDrawQueue();
     const state = useQueueStore.getState();
     if (!saved) {
-      notify('warning', '队列已生成，但保存到项目失败', '重新打开项目后可能读取到旧队列');
+      notify('warning', '队列保存失败', '重新打开项目时可能恢复为旧队列');
     }
     if (count === 0) {
       notify(
         'warning',
-        `「${folderLabel(state.compareFolder)}」范围内没有可加入队列的文件`,
-        reference?.available ? '可换一个文件夹或范围再生成。' : '项目内没有对应文件；导入原版包后可按原版生成。',
+        `「${folderLabel(state.compareFolder)}」没有符合条件的文件`,
+        reference?.available ? '请更换范围。' : '可导入原版包后重试。',
       );
       return;
     }
@@ -416,7 +402,7 @@ export function QueueBoard(): React.ReactElement {
   const renderReferenceSection = (): React.ReactElement => (
     <div className="lh-qb-section">
       <div className="lh-qb-section-head">
-        <span className="lh-qb-section-title">原版包（队列默认对比来源）</span>
+        <span className="lh-qb-section-title">原版包</span>
         {reference && (
           <span className={`lh-chip ${reference.readable ? 'active' : ''}`}>
             {reference.readable ? '可读' : '不可读'}
@@ -427,9 +413,9 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm ghost"
           disabled={!info || actionBusy === 'rescan'}
           onClick={() => void handleRescanReference()}
-          title="检查当前原版参考包是否还能读取，并重新读取文件列表。"
+          title="检查原版包并刷新文件列表"
         >
-          {actionBusy === 'rescan' ? '检查中…' : '检查原版参考包'}
+          {actionBusy === 'rescan' ? '检查中…' : '检查原版包'}
         </button>
       </div>
       {reference ? (
@@ -442,13 +428,12 @@ export function QueueBoard(): React.ReactElement {
             来源：{reference.sourcePath ?? '—'}
           </div>
           {!reference.readable && (
-            <div className="lh-inline-error">原版包路径已不可读，请重新导入原版 jar / zip / 文件夹。</div>
+            <div className="lh-inline-error">原版包不可读，请重新导入。</div>
           )}
         </div>
       ) : (
         <div className="lh-hint">
-          尚未导入原版包：队列只能使用项目内已有文件。导入后即可按原版 <span className="lh-mono">textures</span>{' '}
-          等文件夹生成队列。
+          未导入原版包，仅使用项目文件。
         </div>
       )}
       <div className="lh-row" style={{ flexWrap: 'wrap', gap: 6 }}>
@@ -456,7 +441,7 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm primary"
           disabled={!targetPath || Boolean(actionBusy)}
           onClick={() => void handleCopyFromReference()}
-          title="将原版包中与当前选中项路径相同的文件复制到项目并打开编辑。已有项目文件会保留，原版中没有同路径文件时会提示。"
+          title="复制并打开同路径的原版文件，保留项目已有文件"
         >
           {actionBusy === 'copy' ? '复制中…' : '复制原版文件到项目'}
         </button>
@@ -464,9 +449,9 @@ export function QueueBoard(): React.ReactElement {
           className="lh-btn sm ghost"
           disabled={!targetPath || Boolean(actionBusy)}
           onClick={() => void handleMarkVanilla()}
-          title="将当前选中项标记为使用原版，计入队列完成进度。点击只会更新队列状态。"
+          title="计入完成进度，保留项目文件"
         >
-          标记此项使用原版
+          沿用原版
         </button>
         <span className="lh-hint">
           当前：{targetPath ? displayBoardPath(targetPath) : '未选择'}
@@ -484,7 +469,7 @@ export function QueueBoard(): React.ReactElement {
           绘制队列
         </span>
         <span className="lh-qb-counter">{queue.length > 0 ? `${queuePosition} / ${queue.length}` : '—'}</span>
-        <span className="lh-qb-visibility" title="队列存在时，在文件树顶部显示「绘制进度 NN%」">
+        <span className="lh-qb-visibility" title="在文件树显示绘制进度">
           <input
             type="checkbox"
             checked={visibleInTree}
@@ -525,7 +510,6 @@ export function QueueBoard(): React.ReactElement {
           <div className="lh-panel-empty">
             <div style={{ fontSize: 28, opacity: 0.4 }}>☰</div>
             <div>尚未打开项目</div>
-            <div className="lh-hint">打开或新建项目后，可在这里选择范围、生成依次绘制队列，并用三态看板跟踪进度。</div>
           </div>
         ) : (
           <>
@@ -545,7 +529,7 @@ export function QueueBoard(): React.ReactElement {
                     className="lh-select lh-qb-folder"
                     value={normalizeCompareFolder(compareFolder)}
                     onChange={(event) => setCompareFolder(event.target.value)}
-                    title="从原版包已有文件夹中选择；默认 textures 只取 PNG 贴图"
+                    title="textures 目录只包含 PNG 贴图"
                   >
                     {!folderOptions.includes(normalizeCompareFolder(compareFolder)) && (
                       <option value={normalizeCompareFolder(compareFolder)}>{compareFolder}</option>
@@ -594,16 +578,8 @@ export function QueueBoard(): React.ReactElement {
                   <option key={option} value={`${option}/`} />
                 ))}
               </datalist>
-              <div className="lh-hint">
-                {reference?.available
-                  ? `默认使用已导入的原版包作为对比来源：从「${compareFolder}」中取文件；项目中已有同路径文件的项会直接算作已完成。`
-                  : '尚未导入原版包：队列只能用项目内文件生成；导入原版后可生成包含缺失贴图的队列。'}
-              </div>
               {scope === 'todo' && (
-                <div className="lh-hint">只包含尚未完成的项（未标记且项目中不存在）；已修改 / 沿用原版 / 项目已有会被排除。</div>
-              )}
-              {scope === 'directory' && (
-                <div className="lh-hint">按路径前缀匹配（自动补成以 / 结尾）；可从下拉建议选择目录。</div>
+                <div className="lh-hint">包含待绘制、待确认和绘制中。</div>
               )}
             </div>
 
@@ -640,19 +616,19 @@ export function QueueBoard(): React.ReactElement {
               </div>
               <div className="lh-qb-queue-list" ref={queueListRef}>
                 {queue.length === 0 ? (
-                  <div className="lh-empty-note">选择上方来源与范围后点击「生成队列」；生成后再次进入会保留队列与当前进度。</div>
+                  <div className="lh-empty-note">暂无队列</div>
                 ) : (
                   visibleQueue.map((path, position) => {
                     const item = boardByPath.get(path);
                     const state = item?.state ?? 'todo';
-                    const projectDone = Boolean(item?.completed) && state === 'todo';
+                    const existingFile = Boolean(item?.inProject) && state === 'todo';
                     return (
                       <button
                         key={path}
                         className={`lh-qb-queue-item ${position === index ? 'current' : ''}`}
                         onClick={() => handleQueueOpen(position)}
                         title={`${path}\n${STATE_LABEL[state]}${
-                          projectDone ? '（项目内已有，计入已完成）' : ''
+                          existingFile ? '（已有待确认）' : ''
                         }${item && !item.inProject ? '\n项目中尚未创建（仅原版）' : ''}`}
                       >
                         <span className="lh-qb-queue-num">
@@ -661,8 +637,8 @@ export function QueueBoard(): React.ReactElement {
                         <span className="lh-qb-queue-path">{displayBoardPath(path)}</span>
                         {item && !item.inProject && <span className="lh-qb-missing-flag">仅原版</span>}
                         <span
-                          className={`lh-qb-dot ${projectDone ? 'completed' : state}`}
-                          title={projectDone ? '项目内已有（已完成）' : STATE_LABEL[state]}
+                          className={`lh-qb-dot ${existingFile ? 'existing' : state}`}
+                          title={existingFile ? '已有待确认' : STATE_LABEL[state]}
                         />
                       </button>
                     );
@@ -670,11 +646,11 @@ export function QueueBoard(): React.ReactElement {
                 )}
                 {queue.length > QUEUE_LIST_LIMIT && (
                   <div className="lh-qb-queue-more">
-                    仅显示前 {QUEUE_LIST_LIMIT} 项（共 {queue.length} 项）；用进度看板的搜索缩小范围。
+                    显示前 {QUEUE_LIST_LIMIT} 项，共 {queue.length} 项。
                   </div>
                 )}
               </div>
-              <div className="lh-hint">快捷键：← 上一项 · → 下一项 · S 跳过（不改变进度；点击本面板后生效）。</div>
+              <div className="lh-hint">← 上一项 · → 下一项 · S 跳过</div>
             </div>
 
             {renderReferenceSection()}
@@ -683,12 +659,12 @@ export function QueueBoard(): React.ReactElement {
               <div className="lh-qb-section-head">
                 <span className="lh-qb-section-title">3. 进度看板</span>
                 <span className="lh-hint">
-                  已完成 {summary.completed} / {summary.total} · {summary.percent}%
+                  覆盖率 {summary.coverage}% · 制作进度 {summary.completed}/{summary.total}（{summary.percent}%）
                 </span>
                 <div className="lh-toolbar-spacer" />
                 <input
                   className="lh-qb-search"
-                  placeholder="搜索队列路径…"
+                  placeholder="中文、拼音、ID 或路径…"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
@@ -703,7 +679,7 @@ export function QueueBoard(): React.ReactElement {
                     className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`}
                     aria-pressed={stateFilter === 'all'}
                     onClick={() => setStateFilter('all')}
-                    title="显示未开始 / 已修改 / 沿用原版，不含自动完成的「已完成」项"
+                    title="显示全部队列项"
                   >
                     全部 {activeCount}
                   </button>
@@ -718,21 +694,24 @@ export function QueueBoard(): React.ReactElement {
                   </button>
                   <button
                     type="button"
-                    className={`lh-chip ${stateFilter === 'done' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'done'}
-                    onClick={() => setStateFilter('done')}
-                    title="显示项目中已有该文件的项（自动完成，未标记）"
+                    className={`lh-chip ${stateFilter === 'existing' ? 'active' : ''}`}
+                    aria-pressed={stateFilter === 'existing'}
+                    onClick={() => setStateFilter('existing')}
+                    title="已有文件，等待确认"
                   >
-                    已完成 {counts.done}
+                    已有 {counts.existing}
+                  </button>
+                  <button type="button" className={'lh-chip ' + (stateFilter === 'finished' ? 'active' : '')} onClick={() => setStateFilter('finished')}>
+                    已完成 {counts.finished}
                   </button>
                   <button
                     type="button"
                     className={`lh-chip ${stateFilter === 'modified' ? 'active' : ''}`}
                     aria-pressed={stateFilter === 'modified'}
                     onClick={() => setStateFilter('modified')}
-                    title="显示已标记为已修改的项"
+                    title="已修改但还未确认完成"
                   >
-                    已修改 {counts.modified}
+                    绘制中 {counts.modified}
                   </button>
                   <button
                     type="button"
@@ -752,12 +731,15 @@ export function QueueBoard(): React.ReactElement {
                   title={
                     batchTargets.length === 0
                       ? '当前筛选没有可批量标记的项目'
-                      : `把当前筛选的 ${batchTargets.length} 项标记为未开始${
-                          skippedDoneCount > 0 ? `（跳过 ${skippedDoneCount} 项已完成）` : ''
-                        }`
+                      : `把当前筛选的 ${batchTargets.length} 项标记为未开始`
                   }
                 >
-                  全部标记未开始
+                  重置筛选项状态
+                </button>
+                <button className="lh-btn sm ghost" disabled={!finishable.length || Boolean(actionBusy)}
+                  onClick={() => void handleBatch('finished')}
+                  title="仅确认项目中未完成的文件，保留沿用原版的选择">
+                  确认完成 {finishable.length} 项
                 </button>
                 <button
                   className="lh-btn sm ghost"
@@ -766,17 +748,14 @@ export function QueueBoard(): React.ReactElement {
                   title={
                     batchTargets.length === 0
                       ? '当前筛选没有可批量标记的项目'
-                      : `把当前筛选的 ${batchTargets.length} 项标记为沿用原版${
-                          skippedDoneCount > 0 ? `（跳过 ${skippedDoneCount} 项已完成）` : ''
-                        }`
+                      : `把当前筛选的 ${batchTargets.length} 项标记为沿用原版`
                   }
                 >
                   全部标记沿用原版
                 </button>
               </div>
               <div className="lh-hint">
-                计数：未开始 + 已完成 + 已修改 + 沿用原版 = 队列总数；「全部」不含「已完成」。进度摘要仍按
-                completed / total 计算，已修改、沿用原版与项目内已有文件都算完成。
+                覆盖率按已有文件计算，进度按已完成和沿用原版计算。
               </div>
               <ProgressTable
                 items={filteredItems}

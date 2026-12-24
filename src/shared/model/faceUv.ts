@@ -5,7 +5,77 @@
 // ever samples the first frame, so the mapping below is always relative to that
 // frame's pixel size.
 
-import type { Vec4 } from './modelFormat';
+import { faceUvOrDefault, type FaceName, type ModelElement, type ModelFace, type Vec4 } from './modelFormat';
+
+export type MappingEdit = { texture?: string; uv?: Vec4 | null; rotation?: ModelFace['rotation'] };
+
+/** The first enabled face supplies the mapping. Never recreate deleted faces or
+ * share a mutable UV array. Tint, culling and extension data stay per face. */
+export function mappedFaces(element: ModelElement, names: readonly FaceName[], edit: MappingEdit = {}) {
+  const enabled = [...new Set(names)].filter(name => element.faces[name]);
+  if (!enabled.length) return null;
+  const primary = enabled[0];
+  const source = element.faces[primary]!;
+  const texture = edit.texture ?? source.texture;
+  const uv = edit.uv !== undefined ? edit.uv :
+    enabled.length > 1 ? faceUvOrDefault(source, primary, element) : source.uv;
+  const faces = { ...element.faces };
+  let changed = false;
+  for (const name of enabled) {
+    const face = element.faces[name]!;
+    const rotation = edit.rotation ?? face.rotation;
+    const sameUv = uv ? face.uv && uv.every((v, i) => v === face.uv![i]) : !face.uv;
+    if (texture === face.texture && sameUv && (rotation ?? 0) === (face.rotation ?? 0)) continue;
+    const next = { ...face, texture };
+    if (uv) next.uv = [...uv];
+    else delete next.uv;
+    if (edit.rotation !== undefined) {
+      if (edit.rotation) next.rotation = edit.rotation;
+      else delete next.rotation;
+    }
+    faces[name] = next;
+    changed = true;
+  }
+  return changed ? faces : null;
+}
+
+export const UV_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
+export type UvHandle = (typeof UV_HANDLES)[number];
+
+/** Screen-space handles stay apart even for a subpixel UV rectangle. */
+export const MIN_UV_GRIP_SIZE = 32;
+
+export function uvHitTest(uv: Vec4, [u, v]: [number, number], width: number, height: number): UvHandle | 'move' | 'create' {
+  const box = uvToPixelRect(uv, width, height);
+  const x = u * width / 16 - (box.x + box.width / 2);
+  const y = v * height / 16 - (box.y + box.height / 2);
+  const rx = Math.max(MIN_UV_GRIP_SIZE, box.width) / 2;
+  const ry = Math.max(MIN_UV_GRIP_SIZE, box.height) / 2;
+  if (Math.abs(x) > rx + 6 || Math.abs(y) > ry + 6) return 'create';
+  const horizontal = x <= 6 - rx ? 'w' : x >= rx - 6 ? 'e' : '';
+  const vertical = y <= 6 - ry ? 'n' : y >= ry - 6 ? 's' : '';
+  return (vertical + horizontal || 'move') as UvHandle | 'move';
+}
+
+/** Resize in visual coordinates without reversing the original mirror flags. */
+export function resizeUv(uv: Vec4, handle: UvHandle, [dx, dy]: [number, number], frame: TextureFrameSize): Vec4 {
+  const next: Vec4 = [...uv];
+  const left = uv[0] <= uv[2] ? 0 : 2;
+  const top = uv[1] <= uv[3] ? 1 : 3;
+  const right = 2 - left;
+  const bottom = 4 - top;
+  const du = 16 / frame.frameWidth;
+  const dv = 16 / frame.frameHeight;
+  // The pointer may start outside the true selection (or outside the image).
+  // Snap the displacement, never the handle's absolute screen position.
+  const x = Math.round(dx / du) * du;
+  const y = Math.round(dy / dv) * dv;
+  if (x && handle.includes('w')) next[left] = clampUv(Math.min(uv[left] + x, uv[right] - du));
+  if (x && handle.includes('e')) next[right] = clampUv(Math.max(uv[right] + x, uv[left] + du));
+  if (y && handle.includes('n')) next[top] = clampUv(Math.min(uv[top] + y, uv[bottom] - dv));
+  if (y && handle.includes('s')) next[bottom] = clampUv(Math.max(uv[bottom] + y, uv[top] + dv));
+  return next;
+}
 
 export interface UvRect {
   /** Left edge in UV space (0–16). */

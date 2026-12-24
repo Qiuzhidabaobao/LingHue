@@ -108,7 +108,7 @@ export function GradientPanel(): React.ReactElement | null {
         <button
           type="button"
           className="lh-btn sm"
-          title="按当前角度填充选区（没有选区时填充整个当前帧）"
+          title="按设定角度填充选区或整帧"
           onClick={() => state().gradientByAngle()}
         >
           按角度填充
@@ -116,7 +116,7 @@ export function GradientPanel(): React.ReactElement | null {
       </div>
 
       <div className="lh-tex-gradient-hint">
-        在画布上拖动：起点为第一色、终点为第二色；单击则按上方角度填充选区 / 当前帧。
+        拖动设置方向，单击按设定角度填充。
       </div>
     </div>
   );

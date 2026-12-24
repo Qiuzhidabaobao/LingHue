@@ -430,6 +430,10 @@
   font-weight: 600;
 }
 
+/* Virtual rows have a fixed stride, including overlay directory headings. */
+.lh-tree-virtual { overflow-anchor: none; }
+.lh-tree-embedded .lh-tree-virtual .lh-tree-row.overlay-group { margin-top: 0; }
+
 .lh-tree-embedded .lh-tree-row.overlay-group .lh-tree-count {
   font-weight: 400;
 }

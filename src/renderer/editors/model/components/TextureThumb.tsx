@@ -2,7 +2,7 @@ import { bytesToObjectUrl } from '../../../utils/image';
 // Thumbnails for the texture slots table + "open in texture editor" action.
 
 import { useEffect, useState } from 'react';
-import { textureRefToPath } from '@shared/model/modelFormat';
+import { modelTexturePath } from '../textureToModelPaths';
 import { api, toBytes } from '../../../api';
 import { useProjectStore } from '../../../store/projectStore';
 import { useUiStore } from '../../../store/uiStore';
@@ -56,11 +56,11 @@ function modelReturnTarget(): string | null {
  * the model and refreshes its texture previews (round 2 requirement M1).
  */
 export function openTextureInEditor(ref: string): boolean {
-  const path = textureRefToPath(ref);
+  const path = modelTexturePath(ref);
   if (!path) return false;
   const info = useProjectStore.getState().info;
   if (!info?.files.some((file) => file.path === path)) {
-    useUiStore.getState().notify('warning', '贴图不在项目内', '可先从原版包复制到项目后再编辑');
+    useUiStore.getState().notify('warning', '贴图不在项目内', '请先从原版包复制贴图');
     return false;
   }
   const returnPath = modelReturnTarget();
@@ -78,7 +78,7 @@ export function TextureThumb(props: {
   title?: string;
 }): React.ReactElement {
   // Bare texture references default to `minecraft:` (vanilla resource location rule).
-  const path = props.ref && !props.ref.startsWith('#') ? textureRefToPath(props.ref) : null;
+  const path = props.ref && !props.ref.startsWith('#') ? modelTexturePath(props.ref) : null;
   const [url, setUrl] = useState<string | null>(() => (path ? thumbCache.get(path) ?? null : null));
 
   useEffect(() => {
@@ -101,7 +101,7 @@ export function TextureThumb(props: {
       <span
         className="lh-mthumb empty"
         style={{ width: size, height: size }}
-        title={props.ref?.startsWith('#') ? `槽位引用 ${props.ref}（继承 / 需手动选择贴图）` : '无贴图'}
+        title={props.ref?.startsWith('#') ? `槽位引用 ${props.ref} · 请选择贴图` : '无贴图'}
       >
         #
       </span>

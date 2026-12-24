@@ -31,9 +31,9 @@ const CHANNELS: { id: HeightChannel; label: string }[] = [
 ];
 
 const DESCRIPTIONS: Record<MapEditorId, string> = {
-  'height-map': '将贴图的亮度或单个颜色通道转换成灰度高度，白色代表较高的位置。',
-  'normal-map': '根据相邻像素的高度差生成切线空间法线。绿色通道方向可按渲染器调整。',
-  'parallax-map': '生成独立的灰度深度图。倾斜预览可检查高度差产生的位移效果。',
+  'height-map': '以亮度或颜色通道生成，越亮越高。',
+  'normal-map': '按高度差生成法线，可翻转绿色通道。',
+  'parallax-map': '倾斜预览可查看视差。',
 };
 
 function imageCanvas(image: RgbaImage): HTMLCanvasElement {
@@ -290,7 +290,7 @@ export function MaterialMapEditor({ editor, properties, visible }: {
             <p className="lh-map-empty" role={current?.error ? 'alert' : 'status'}>
               {current?.error
                 ? '读取贴图失败：' + current.error
-                : selectedPath ? '正在读取贴图…' : '先导入一张 PNG 贴图，再生成贴图。'}
+                : selectedPath ? '正在读取贴图…' : '请先导入 PNG 贴图。'}
             </p>
           )}
       </div>

@@ -1114,6 +1114,17 @@
   pointer-events: auto;
 }
 
+.lh-mmodel-texture-draft {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.lh-mmodel-texture-draft .lh-mono {
+  margin: 3px 0;
+  color: var(--lh-text, #e5e9e8);
+  user-select: text;
+}
+
 .lh-mmodel-float-note.warn {
   color: #c9a86a;
   border-color: rgba(201, 168, 106, 0.4);

@@ -134,16 +134,15 @@ describe('buildDrawQueue', () => {
     expect(result.items).toContain(ITEM_D);
   });
 
-  it('todo scope excludes already completed items (marked or present in project)', () => {
+  it('todo scope includes unfinished existing and modified files', () => {
     const progress: Record<string, { state: ProgressState }> = {
       [BLOCK_B]: { state: 'modified' },
     };
-    // BLOCK_A exists in the project, BLOCK_B is marked → only missing items remain.
-    expect(buildDrawQueue({ projectFiles, referenceFiles, progress, scope: 'todo' }).items).toEqual([]);
+    expect(buildDrawQueue({ projectFiles, referenceFiles, progress, scope: 'todo' }).items).toEqual([BLOCK_A, BLOCK_B, ITEM_D]);
     const withMissingInProject = projectFiles.filter((entry) => entry.path !== BLOCK_A);
     expect(
       buildDrawQueue({ projectFiles: withMissingInProject, referenceFiles, progress, scope: 'todo' }).items,
-    ).toEqual([BLOCK_A]);
+    ).toEqual([BLOCK_A, BLOCK_B, ITEM_D]);
   });
 
   it('directory scope matches a normalized path prefix', () => {
@@ -207,20 +206,20 @@ describe('queue progress', () => {
     [BLOCK_B]: { state: 'modified' },
   };
 
-  it('counts marked and project-existing items as completed', () => {
+  it('counts coverage separately from explicit completion', () => {
     const summary = computeQueueProgress(items, projectFiles, progress);
     // BLOCK_A + ITEM_D exist in the project, BLOCK_B is marked.
-    expect(summary).toEqual({ completed: 3, total: 3, percent: 100 });
+    expect(summary).toEqual({ covered: 2, coverage: 67, completed: 0, total: 3, percent: 0 });
   });
 
   it('reports 0% for an empty queue', () => {
-    expect(computeQueueProgress([], projectFiles, progress)).toEqual({ completed: 0, total: 0, percent: 0 });
+    expect(computeQueueProgress([], projectFiles, progress)).toEqual({ covered: 0, coverage: 0, completed: 0, total: 0, percent: 0 });
   });
 
   it('rounds the percentage', () => {
     const project = [file(BLOCK_A)];
-    expect(computeQueueProgress(items, project, progress).percent).toBe(67);
-    expect(isQueueItemCompleted(BLOCK_A, progress, project)).toBe(true);
+    expect(computeQueueProgress(items, project, {[BLOCK_A]: {state:"finished"},[BLOCK_B]:{state:"vanilla"}}).percent).toBe(67);
+    expect(isQueueItemCompleted(BLOCK_A, progress, project)).toBe(false);
     expect(isQueueItemCompleted(BLOCK_C, progress, project)).toBe(false);
   });
 
@@ -256,14 +255,14 @@ describe('board display states', () => {
   );
 
   it('classifies each row into exactly one of the four display states', () => {
-    expect(rows.map(displayQueueState)).toEqual(['done', 'modified', 'vanilla', 'todo']);
+    expect(rows.map(displayQueueState)).toEqual(['existing', 'modified', 'vanilla', 'todo']);
     expect(new Set(rows.map(displayQueueState)).size).toBe(4);
   });
 
   it('counts the four display states exclusively and sums to the queue length', () => {
     const counts = countDrawQueueBoardItems(rows);
-    expect(counts).toEqual({ todo: 1, done: 1, modified: 1, vanilla: 1 });
-    const sum = counts.todo + counts.done + counts.modified + counts.vanilla;
+    expect(counts).toEqual({ todo: 1, existing: 1, finished: 0, modified: 1, vanilla: 1 });
+    const sum = counts.todo + counts.existing + counts.finished + counts.modified + counts.vanilla;
     expect(sum).toBe(rows.length);
     expect(sum).toBe(4);
   });
@@ -276,36 +275,37 @@ describe('board display states', () => {
       progress,
     );
     // Both files exist in the project, but their explicit marks still win.
-    expect(markedOnly.every((row) => row.completed)).toBe(true);
+    expect(markedOnly.map((row) => row.completed)).toEqual([false,true]);
     expect(countDrawQueueBoardItems(markedOnly)).toEqual({
       todo: 0,
-      done: 0,
+      existing: 0, finished: 0,
       modified: 1,
       vanilla: 1,
     });
   });
 
-  it('excludes done rows from `all` and only shows them under `done`', () => {
+  it('includes all entries, including existing rows', () => {
     expect(filterDrawQueueBoardItems(rows, 'all').map((row) => row.path)).toEqual([
+      BLOCK_A,
       BLOCK_B,
       BLOCK_C,
       ITEM_D,
     ]);
-    expect(filterDrawQueueBoardItems(rows, 'done').map((row) => row.path)).toEqual([BLOCK_A]);
+    expect(filterDrawQueueBoardItems(rows, 'existing').map((row) => row.path)).toEqual([BLOCK_A]);
     expect(filterDrawQueueBoardItems(rows, 'todo').map((row) => row.path)).toEqual([ITEM_D]);
     expect(filterDrawQueueBoardItems(rows, 'modified').map((row) => row.path)).toEqual([BLOCK_B]);
     expect(filterDrawQueueBoardItems(rows, 'vanilla').map((row) => row.path)).toEqual([BLOCK_C]);
   });
 
   it('stacks the search query with the display-state filter', () => {
-    // Search alone: `all` still hides the done row even when the query matches it.
     expect(filterDrawQueueBoardItems(rows, 'all', 'block').map((row) => row.path)).toEqual([
+      BLOCK_A,
       BLOCK_B,
       BLOCK_C,
     ]);
-    expect(filterDrawQueueBoardItems(rows, 'all', 'block/a')).toEqual([]);
+    expect(filterDrawQueueBoardItems(rows, 'all', 'block/a').map(row=>row.path)).toEqual([BLOCK_A]);
     // The same query under `done` finds it.
-    expect(filterDrawQueueBoardItems(rows, 'done', 'block/a').map((row) => row.path)).toEqual([
+    expect(filterDrawQueueBoardItems(rows, 'existing', 'block/a').map((row) => row.path)).toEqual([
       BLOCK_A,
     ]);
     // State + query must both match.
@@ -315,4 +315,12 @@ describe('board display states', () => {
     expect(filterDrawQueueBoardItems(rows, 'todo', 'block')).toEqual([]);
     expect(filterDrawQueueBoardItems(rows, 'modified', 'item')).toEqual([]);
   });
+});
+
+it('includes native Bedrock paths, supports directory scope and handles deleted finished items', () => {
+ const files = ['textures/blocks/stone.png','textures/items/axe.png'];
+ expect(buildDrawQueue({projectFiles: files}).items).toEqual(files);
+ expect(buildDrawQueue({projectFiles: files, scope:'directory', directory:'textures/items'}).items).toEqual([files[1]]);
+ expect(computeQueueProgress(files, files, {})).toMatchObject({coverage:100, percent:0});
+ expect(buildDrawQueue({scope:'todo',projectFiles:[files[0]],referenceFiles:files, progress:Object.fromEntries(files.map(f=>[f,{state:'finished' as const}]))}).items).toEqual([files[1]]);
 });

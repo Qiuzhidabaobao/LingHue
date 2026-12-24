@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useUiStore } from '../../store/uiStore';
 import { useLayoutStore } from '../../store/layoutStore';
 import { useProjectStore } from '../../store/projectStore';
 import { useUpdateStore } from '../../store/updateStore';
@@ -12,10 +13,14 @@ import './workspace.css';
 
 /** Header 68 → tabs 46 → body(tree / editor / sidebar, widths customisable) → footer 30. */
 export function WorkspaceShell(): React.ReactElement | null {
+  const wide = useUiStore(s => ['atlas','maintenance','resource-tools','queue','diff'].includes(s.activeEditor));
   const info = useProjectStore((s) => s.info);
   const appInfo = useProjectStore((s) => s.appInfo);
   const updateInfo = useUpdateStore((s) => s.info);
+  const updateStatus = useUpdateStore(s => s.downloaded ? '重启以更新到' : s.downloading ? '正在下载' : '发现新版本');
   const openUpdateDialog = useUpdateStore((s) => s.openDialog);
+  const indexStatus = useProjectStore(s => s.indexStatus);
+  const indexMessage = useProjectStore(s => s.indexMessage);
   const referenceAuto = useProjectStore((s) => s.referenceAuto);
   const referenceAutoMessage = useProjectStore((s) => s.referenceAutoMessage);
   const treeWidth = useLayoutStore((s) => s.treeWidth);
@@ -34,18 +39,23 @@ export function WorkspaceShell(): React.ReactElement | null {
         style={
           {
             '--lh-tree-width': `${treeWidth}px`,
-            '--lh-sidebar-width': `${sidebarWidth}px`,
+            '--lh-sidebar-width': wide ? '0px' : `${sidebarWidth}px`,
           } as React.CSSProperties
         }
       >
         <WorkspaceTabs />
         <ProjectTree embedded />
         <EditorHost materialProperties={materialProperties} />
-        <WorkspaceSidebar setMaterialProperties={setMaterialProperties} />
+        {!wide && <WorkspaceSidebar setMaterialProperties={setMaterialProperties} />}
         <ResizeSplitter side="left" label="调整文件树宽度" />
-        <ResizeSplitter side="right" label="调整右侧栏宽度" />
+        {!wide && <ResizeSplitter side="right" label="调整右侧栏宽度" />}
       </div>
       <footer className="lh-workspace-footer">
+        {indexStatus === 'checking' && <span role="status" className="lh-workspace-reference-status">
+          <span className="lh-spinner lh-spinner-xs" />后台核对文件中
+        </span>}
+        {indexStatus === 'error' && <span role="status" className="lh-workspace-reference-status is-error"
+          title={indexMessage}>文件核对未完成，切回窗口将重试</span>}
         <span className="lh-workspace-footer-spacer" />
         {referenceAuto === 'running' && (
           <span className="lh-workspace-reference-status" title={referenceAutoMessage ?? ''}>
@@ -60,7 +70,7 @@ export function WorkspaceShell(): React.ReactElement | null {
         )}
         {updateInfo?.available && (
           <button type="button" className="lh-workspace-update-badge" onClick={openUpdateDialog}>
-            发现新版本 v{updateInfo.latestVersion}
+            {updateStatus} v{updateInfo.latestVersion}
           </button>
         )}
         {info.dirty && <span className="lh-workspace-footer-dirty">未保存</span>}

@@ -14,6 +14,7 @@ import type {
   WorkModeConversionStatus,
 } from '@shared/types';
 import { mapExportPath } from '@shared/export/pathMap';
+import { captureSyncBaseline } from './maintenanceBaseline';
 import { resolvePackVersion } from '@shared/packVersion';
 import { ProjectStore, PROJECT_INTERNAL_DIR, defaultProjectUiState } from './projectStore';
 import { materializeExportToFolder } from './exportEngine';
@@ -631,6 +632,7 @@ async function populateWorkspace(
     warnings,
   });
   await writeConversionRecord(dir, record);
+  await captureSyncBaseline(source, dir, record);
   return { record, warnings };
 }
 

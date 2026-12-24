@@ -61,7 +61,28 @@ export interface CompositeLayer {
   visible: boolean;
 }
 
+export interface LayerSnapshot {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blend: BlendMode;
+  image: RgbaImage;
+}
+
+export interface DocSnapshot {
+  width: number;
+  height: number;
+  frameHeight: number;
+  frameIndex: number;
+  activeLayerId: string;
+  animation: import('./animation').AnimationState | null;
+  layers: LayerSnapshot[];
+}
+
 export interface PaintOptions {
+  /** Wrap after line interpolation and before selection clipping. */
+  wrap?: { x: boolean; y: boolean };
   /** Frame band (for animated sheets) or the full image. All writes and the
    * symmetry mirror axes are clipped to this rectangle. */
   area: Rect;

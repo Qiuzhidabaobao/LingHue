@@ -8,16 +8,16 @@ type Mode = 'folder' | 'zip' | 'jar' | 'legacy';
 
 const MODE_LABEL: Record<Mode, string> = {
   folder: '材质包文件夹',
-  zip: '资源包 zip',
+  zip: 'ZIP / MCPACK',
   jar: 'Minecraft jar',
   legacy: '旧版 .mcproj',
 };
 
 const MODE_HINT: Record<Mode, string> = {
-  folder: '就地打开：不复制文件，.linghue 会写进该文件夹，适合已经在 resourcepacks 里的包。',
-  zip: '解包到目标文件夹（完整保留包内文件），然后作为项目打开。',
-  jar: '从原版 jar 中只提取 textures / lang / models / blockstates，生成可编辑项目。',
-  legacy: '旧的单文件 ZIP 项目会解包到同目录下的同名文件夹并转换为材质包结构（原文件保留不动）。',
+  folder: '就地打开，项目配置写入原文件夹。',
+  zip: '解包到目标文件夹并打开。',
+  jar: '仅提取贴图、语言、模型和方块状态。',
+  legacy: '转换到同目录下的同名文件夹，保留原文件。',
 };
 
 export function ImportPackDialog({ onClose }: { onClose(): void }): React.ReactElement {
@@ -136,8 +136,7 @@ export function ImportPackDialog({ onClose }: { onClose(): void }): React.ReactE
       )}
 
       <div className="lh-hint">
-        导入后会自动生成/补全 <code>pack.mcmeta</code> 与 <code>.linghue/</code>（项目配置、快照、原版索引）。
-        {mode === 'folder' ? ' 原文件夹位置不会改变，可直接用于游戏内热测试。' : ''}
+        导入时会补全 <code>pack.mcmeta</code> 和 <code>.linghue/</code>。
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>

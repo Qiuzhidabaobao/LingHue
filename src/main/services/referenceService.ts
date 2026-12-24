@@ -13,6 +13,7 @@ import { hashBytes } from '../utils/hash';
 import { pathExists, walkFiles } from '../utils/fsx';
 import { assertPackFile, auditPackDirectory, isIgnoredClientJarEntry, reportUnexpectedPackFiles, resolvePackFile, type PackSecurityWarning } from './packSecurity';
 import { MAX_ARCHIVE_BYTES } from '../utils/zip';
+import { readMaintenancePack } from './maintenanceSource';
 import { readZipFile } from '../utils/readZipFile';
 
 /**
@@ -253,27 +254,40 @@ export async function importReference(
   };
 }
 
-async function ensureCache(
-  store: ProjectStore,
-): Promise<{ manifest: ReferenceManifest; cache: Map<string, Uint8Array> }> {
+// A newly opened preview can ask for faces, models and blockstates at once.
+// Share a single archive read and never install an old result over a new reference.
+const referenceReads = new WeakMap<ProjectStore, {
+  manifest: ReferenceManifest;
+  job: Promise<Map<string, Uint8Array>>;
+}>();
+
+async function ensureCache(store: ProjectStore): Promise<Map<string, Uint8Array>> {
   const manifest = await store.loadReferenceManifest();
   if (!manifest) throw new Error('项目尚未导入原版包');
-  let cache = store.getReferenceCache();
-  if (!cache || cache.size === 0) {
+  const cached = store.getReferenceCache();
+  if (cached?.size) return cached;
+  const pending = referenceReads.get(store);
+  if (pending?.manifest === manifest) return pending.job;
+
+  const job = (async () => {
     if (!(await pathExists(manifest.sourcePath))) {
-      throw new Error(`原版包已不可读（文件可能被移动）：${manifest.sourcePath}`);
+      throw new Error('原版包已不可读（文件可能被移动）：' + manifest.sourcePath);
     }
-    cache = await readSourceEntries(manifest.sourceKind, manifest.sourcePath);
-    if (cache.size === 0) {
-      throw new Error('原版包已不可读（没有找到可索引的资源），请重新导入');
-    }
+    const cache = manifest.nativeLayout === 'java' || manifest.nativeLayout === 'bedrock'
+      ? (await readMaintenancePack(manifest.sourcePath, manifest.nativeLayout)).contents
+      : await readSourceEntries(manifest.sourceKind, manifest.sourcePath);
+    if (!cache.size) throw new Error('原版包已不可读（没有找到可索引的资源），请重新导入');
+    if (await store.loadReferenceManifest() !== manifest) throw new Error('原版包已切换，请重新打开文件');
     store.setReferenceCache(cache);
-  }
-  return { manifest, cache };
+    return cache;
+  })();
+  referenceReads.set(store,{manifest,job});
+  try { return await job; }
+  finally { if (referenceReads.get(store)?.job === job) referenceReads.delete(store); }
 }
 
 export async function readReferenceFile(store: ProjectStore, canonicalPath: string): Promise<Uint8Array> {
-  const { cache } = await ensureCache(store);
+  const cache = await ensureCache(store);
   let data = cache.get(canonicalPath);
   if (!data) {
     // Tolerate case-only mismatches (e.g. the index kept `Stone.png` but the

@@ -1,9 +1,11 @@
+import { flushCurrentDocument, openValidatedExport, saveWorkspace } from './utils/workspaceSave';
 import { useEffect } from 'react';
 import { LaunchPage } from './components/launch/LaunchPage';
 import { Toasts } from './components/Toasts';
 import { DialogHost } from './components/dialogs/DialogHost';
 import { WorkspaceShell } from './components/workspace/WorkspaceShell';
 import { ProjectScanOverlay } from './components/ProjectScanOverlay';
+import { PackDrop } from './components/PackDrop';
 import { api, errorMessage } from './api';
 import { applyTheme } from './theme';
 import { useProjectStore } from './store/projectStore';
@@ -37,15 +39,19 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     void bootstrap();
     void useUpdateStore.getState().bootstrap();
-    // Fallback for a slow/blocked startup event: if the main-process check has
-    // not reached us after a few seconds, run one silent check ourselves. The
-    // store honours the "跳过此版本" preference for non-manual checks.
-    const timer = window.setTimeout(() => {
-      const update = useUpdateStore.getState();
-      if (update.preferences.autoCheck && !update.info && !update.checking) void update.check(false);
-    }, 6000);
-    return () => window.clearTimeout(timer);
   }, [bootstrap]);
+
+  useEffect(() => {
+    const confirmDirtyDocument = (event: BeforeUnloadEvent) => {
+      const model = useModelSession.getState();
+      if (model.dirty || model.saving || document.querySelector('.lh-doc-badge.is-dirty, [data-ui-unsaved="true"], [data-ui-writing="true"]')) {
+        event.preventDefault();
+        event.returnValue = 'unsaved';
+      }
+    };
+    window.addEventListener('beforeunload', confirmDirtyDocument);
+    return () => window.removeEventListener('beforeunload', confirmDirtyDocument);
+  }, []);
 
   // `requestPanel` already routes legacy dockview panel ids onto workspace
   // editors inside the store; here we only clear the pending request slot.
@@ -118,8 +124,9 @@ export default function App(): React.ReactElement {
 
   return (
     <div className="lh-app">
-      {info ? <WorkspaceShell /> : <LaunchPage />}
+      {info ? <WorkspaceShell key={info.filePath} /> : <LaunchPage />}
       <ProjectScanOverlay />
+      <PackDrop />
       <Toasts />
       <DialogHost />
     </div>
@@ -155,12 +162,12 @@ async function handleMenu(command: string, filePath?: string): Promise<void> {
         else ui.notify('warning', '请先打开项目');
         return;
       case 'save':
-        if (store.info) await store.save();
+        if (store.info) await saveWorkspace();
         return;
       case 'save-as': {
         if (!store.info) return;
         const targetPath = await api.dialog.chooseDirectory('另存为新的材质包文件夹（父目录）');
-        if (!targetPath) return;
+        if (!targetPath || !(await flushCurrentDocument())) return;
         const name = `${store.info.config.name}-副本`;
         await store.saveAs(`${targetPath.replace(/[\\/]+$/, '')}/${name}`);
         return;
@@ -172,7 +179,7 @@ async function handleMenu(command: string, filePath?: string): Promise<void> {
         if (store.info) ui.setDialog('snapshot', true);
         return;
       case 'export':
-        if (store.info) ui.setDialog('export', true);
+        if (store.info) await openValidatedExport();
         else ui.notify('warning', '请先打开项目');
         return;
       case 'check-update':

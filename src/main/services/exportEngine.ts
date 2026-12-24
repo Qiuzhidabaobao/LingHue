@@ -201,7 +201,7 @@ function javaTextureNames(sourcePath: string): string[] {
  * 例：Java `granite.png` 在基岩版里是 `textures/blocks/stone_granite`，
  * 而 `granite` 只是图集键——内置改名表不知道这层关系，索引可以。
  */
-function resolveBedrockTexture(
+export function resolveBedrockTexture(
   sourcePath: string,
   mappedPath: string,
   index: BedrockVanillaIndex | null,
@@ -1807,7 +1807,7 @@ async function buildPlan(
   const autoIncluded: string[] = [];
   for (const candidate of candidates) {
     const { file } = candidate;
-    const marked = progress[file.path]?.state === 'modified';
+    const marked = progress[file.path]?.state === 'modified' || progress[file.path]?.state === 'finished';
     let include = mode === 'full' || marked;
     let auto = false;
 

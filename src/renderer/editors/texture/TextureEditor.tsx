@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useWorkspaceSidebarStore } from '../../components/workspace/WorkspaceSidebar';
 import { PreviewWorkspace } from '../preview/PreviewWorkspace';
 import { CanvasStage } from './components/CanvasStage';
 import { EditorToolbar } from './components/EditorToolbar';
-import { FrameStrip } from './components/FrameStrip';
+import { FrameStrip, FrameImport } from './components/FrameStrip';
 import { useTextureShortcuts } from './hooks/useTextureShortcuts';
 import {
   loadTexture,
@@ -32,14 +32,16 @@ export interface TextureEditorProps {
 /** Prompt shown above the canvas when 动画 is opened for a still texture. */
 function AnimationEmptyBar(): React.ReactElement {
   const state = useTextureEditorStore.getState;
+  const bedrock = useProjectStore(s => s.info?.workMode === 'bedrock');
 
   return (
     <div className="lh-tex-anim-bar">
-      <span className="lh-tex-anim-bar-title">当前贴图还没有动画</span>
+      <span className="lh-tex-anim-bar-title">静态贴图</span>
       <button className="lh-btn sm" onClick={() => state().createAnimation()}>
         创建动画
       </button>
-      <span className="lh-hint">创建后会写入 .mcmeta，并在「写回项目」时一并保存。</span>
+      <FrameImport />
+      <span className="lh-hint">保存时更新{bedrock ? '基岩版 flipbook' : ' .mcmeta'}。</span>
     </div>
   );
 }
@@ -57,7 +59,6 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, uiPreview, ma
   const zoom = useTextureEditorStore((s) => s.zoom);
   const setSidebarTab = useWorkspaceSidebarStore((s) => s.setTab);
   const setStatus = useUiStore((s) => s.setStatus);
-  const projectRef = useRef<string | null>(null);
   useTextureShortcuts(Boolean(materialPreview && showDrawing), Boolean(previewWorkspace));
 
   useEffect(() => {
@@ -66,33 +67,20 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, uiPreview, ma
   }, [focus, setSidebarTab]);
 
   useEffect(() => {
-    const projectChanged = projectRef.current !== projectPath;
-    projectRef.current = projectPath;
-    if (!projectPath) {
-      useTextureEditorStore.getState().clearDocument();
+    if (!projectPath || activeSource === 'reference' || !activePath || !/\.png$/i.test(activePath)) {
+      const editor = useTextureEditorStore.getState();
+      if (editor.loadState !== 'idle') {
+        stashCurrentDraft();
+        editor.clearDocument();
+      }
       return;
     }
-    if (projectChanged) {
-      // Documents and drafts never carry over between projects.
-      useTextureEditorStore.getState().clearDocument();
-    }
-    if (activeSource === 'reference') {
-      // A vanilla/reference file is read-only; keep any unsaved project draft
-      // in memory but never try to read the reference path from the project.
-      if (!projectChanged) stashCurrentDraft();
-      useTextureEditorStore.getState().clearDocument();
-      return;
-    }
-    if (!activePath || !/\.png$/i.test(activePath)) {
-      if (!projectChanged) stashCurrentDraft();
-      useTextureEditorStore.getState().clearDocument();
-      return;
-    }
-    void loadTexture(activePath, projectChanged ? { force: true } : undefined);
+    // Switching between painting, animation and previews retains history and viewport.
+    void loadTexture(activePath);
   }, [activePath, activeSource, projectPath]);
 
   useEffect(() => {
-    if (!doc) return;
+    if (!doc || doc !== useTextureEditorStore.getState().doc) return;
     void refreshReferenceForActive();
   }, [referenceStamp, doc]);
 
@@ -120,12 +108,7 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, uiPreview, ma
         <div className="lh-panel lh-tex-editor">
           <div className="lh-panel-empty">
             <div className="lh-tex-empty-mark">▧</div>
-            <div>{activePath ? '该文件不是贴图' : '从左侧文件树选择一张贴图开始编辑'}</div>
-            <div className="lh-hint">
-              {activePath
-                ? '模型 / blockstate 请在「模型」标签页编辑。'
-                : '支持铅笔 / 橡皮 / 填充 / 直线 / 矩形 / 圆形 / 移动、多图层、动画与调色板。'}
-            </div>
+            <div>{activePath ? '该文件不是贴图' : '请选择 PNG 贴图'}</div>
           </div>
         </div>
       );
@@ -174,7 +157,7 @@ export function TextureEditor({ focus = 'paint', previewWorkspace, uiPreview, ma
           </div>:previewWorkspace ? (
             <PreviewWorkspace key={doc.path} doc={doc} drawingCanvas={<CanvasStage showReference={false} preserveViewportOnResize />} />
           ) : (!materialPreview || showDrawing) && <CanvasStage />}
-          {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
+          {(!materialPreview || showDrawing) && (doc.animation ? <FrameStrip key={doc.path} /> : focus === 'animation' ? <AnimationEmptyBar /> : null)}
           {materialPreview && <div className="lh-map-preview-slot" hidden={showDrawing}>{materialPreview}</div>}
         </div>
       </div>

@@ -1,8 +1,8 @@
+import { useAtlas } from '../editors/atlas/useAtlas';
 import { createThumbnailCache } from '../utils/thumbnailCache';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileEntry, ProgressState } from '@shared/types';
 import { mapExportPath } from '@shared/export/pathMap';
-import { api } from '../api';
 import { useProjectStore } from '../store/projectStore';
 import { useUiStore } from '../store/uiStore';
 import type { FileView } from '../store/uiStore';
@@ -13,7 +13,11 @@ import { assetDragPayload, setAssetDragData, type AssetDragPayload } from '../ut
 import { QueueProgressRow } from './queue/QueueProgressRow';
 import {
   collectTextureEntries,
-  collectVisibleFilePaths,
+  buildTree,
+  collectTreeRows,
+  treeThumbnailKey,
+  type TreeRow,
+  type TreeNode,
   fileNameOf,
   findOverlayForPath,
   formatTreeFileSize,
@@ -24,99 +28,30 @@ import {
 import { applyRangeSelection, pruneRangeSelection, type RangeSelectionState } from '../utils/rangeSelection';
 import { openEditorForPath } from '../utils/openFile';
 import { projectWorkMode } from '../utils/workMode';
+import { ProjectTreeBody } from './ProjectTreeBody';
+import { canOpenTreePath } from '../editors/model/switchBoundModel';
 import './projectTree.css';
 
-interface TreeNode {
-  name: string;
+const thumbCache = createThumbnailCache(384);
+const EMPTY_PROGRESS: Record<string, { state: ProgressState }> = {};
+
+interface ThumbProps {
   path: string;
-  dir: boolean;
-  file?: FileEntry;
-  originalPath?: string;
-  children: TreeNode[];
+  source: FileView;
+  cacheKey: string;
 }
 
-function buildTree(
-  files: FileEntry[],
-  bedrockPaths?: Map<string, string>,
-  directories: string[] = [],
-): TreeNode {
-  const root: TreeNode = { name: '', path: '', dir: true, children: [] };
-  const ensureDirNode = (displayPath: string): void => {
-    const segments = displayPath.split('/');
-    let node = root;
-    for (const segment of segments) {
-      const nextPath = node.path ? `${node.path}/${segment}` : segment;
-      let child = node.children.find((c) => c.name === segment && c.dir);
-      if (!child) {
-        child = { name: segment, path: nextPath, dir: true, children: [] };
-        node.children.push(child);
-      }
-      node = child;
-    }
-  };
-  for (const file of files) {
-    const displayPath = bedrockPaths?.get(file.path) ?? file.path;
-    const segments = displayPath.split('/');
-    let node = root;
-    segments.forEach((segment, index) => {
-      const isLeaf = index === segments.length - 1;
-      const nextPath = node.path ? `${node.path}/${segment}` : segment;
-      let child = node.children.find((c) => c.name === segment && c.dir !== isLeaf);
-      if (!child) {
-        child = { name: segment, path: nextPath, dir: !isLeaf, children: [] };
-        node.children.push(child);
-      }
-      if (isLeaf) {
-        child.file = file;
-        child.originalPath = file.path;
-      }
-      node = child;
-    });
-  }
-  // Empty folders only exist in the directory list, not in the file index.
-  for (const directory of directories) ensureDirNode(directory);
-  const sortNode = (node: TreeNode): void => {
-    node.children.sort((a, b) => {
-      if (a.dir !== b.dir) return a.dir ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-    node.children.forEach(sortNode);
-  };
-  sortNode(root);
-  return root;
-}
-
-const thumbCache = createThumbnailCache();
-
-function cachedThumb(path: string, source: 'project' | 'reference'): string | null {
-  return thumbCache.get(`${source}:${path}`);
-}
-
-function ThumbImage({
-  path,
-  source,
-  className,
-}: {
-  path: string;
-  source: 'project' | 'reference';
-  className: string;
-}): React.ReactElement {
-  const [url, setUrl] = useState<string | null>(() => cachedThumb(path, source));
+function ThumbImage({ path, source, cacheKey, className }: ThumbProps & { className: string }): React.ReactElement {
+  const [url, setUrl] = useState<string | null>(() => thumbCache.get(cacheKey));
   useEffect(() => {
     let alive = true;
-    void thumbCache.load(`${source}:${path}`, path, source).then((result) => {
+    void thumbCache.load(cacheKey, path, source).then((result) => {
       if (alive) setUrl(result);
     });
-    return () => {
-      alive = false;
-    };
-  }, [path, source]);
+    return () => { alive = false; };
+  }, [cacheKey, path, source]);
   if (!url) return <div className={className} />;
   return <img className={className} src={url} alt="" draggable={false} loading="lazy" />;
-}
-
-function Thumb({ path, source }: { path: string; source: 'project' | 'reference' }): React.ReactElement {
-  return <ThumbImage path={path} source={source} className="lh-tree-thumb" />;
 }
 
 /**
@@ -124,17 +59,9 @@ function Thumb({ path, source }: { path: string; source: 'project' | 'reference'
  * when the file is a texture and a muted placeholder for other file kinds.
  * Loading is viewport-gated so opening a pack does not read hundreds of PNGs.
  */
-function TreeFileIcon({
-  path,
-  source,
-  texture,
-}: {
-  path: string;
-  source: 'project' | 'reference';
-  texture: boolean;
-}): React.ReactElement {
+function TreeFileIcon({ path, source, cacheKey, texture }: ThumbProps & { texture: boolean }): React.ReactElement {
   const boxRef = useRef<HTMLSpanElement | null>(null);
-  const [visible, setVisible] = useState<boolean>(() => cachedThumb(path, source) !== null);
+  const [visible, setVisible] = useState<boolean>(() => thumbCache.get(cacheKey) !== null);
   useEffect(() => {
     if (!texture || visible) return undefined;
     const node = boxRef.current;
@@ -158,7 +85,7 @@ function TreeFileIcon({
   if (!texture) return <span className="lh-tree-icon doc" aria-hidden />;
   return (
     <span className="lh-tree-icon texture" ref={boxRef}>
-      {visible && <ThumbImage path={path} source={source} className="lh-tree-icon-img" />}
+      {visible && <ThumbImage key={cacheKey} cacheKey={cacheKey} path={path} source={source} className="lh-tree-icon-img" />}
     </span>
   );
 }
@@ -167,45 +94,31 @@ function TreeFileIcon({
  * Larger gallery tile thumbnail. Reuses the shared blob-URL cache and only
  * starts reading the file once the tile approaches the sidebar viewport.
  */
-function LazyGalleryThumb({
-  path,
-  source,
-}: {
-  path: string;
-  source: 'project' | 'reference';
-}): React.ReactElement {
+function LazyGalleryThumb({ path, source, cacheKey }: ThumbProps): React.ReactElement {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState<boolean>(() => cachedThumb(path, source) !== null);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (visible) return undefined;
     const node = boxRef.current;
-    if (!node) return undefined;
+    if (!node) return;
     if (typeof IntersectionObserver === 'undefined') {
       setVisible(true);
-      return undefined;
+      return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '0px' },
-    );
+    const observer = new IntersectionObserver(entries => setVisible(entries.some(entry => entry.isIntersecting)), { rootMargin: '120px' });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [visible]);
+  }, []);
   return (
     <div className="lh-gallery-thumb-box" ref={boxRef}>
-      {visible && <ThumbImage path={path} source={source} className="lh-gallery-thumb" />}
+      {visible && <ThumbImage key={cacheKey} cacheKey={cacheKey} path={path} source={source} className="lh-gallery-thumb" />}
     </div>
   );
 }
 
 const PROGRESS_LABEL: Record<ProgressState, string> = {
   todo: '未开始',
-  modified: '已修改',
+  modified: '绘制中',
+  finished: '已完成',
   vanilla: '沿用原版',
 };
 
@@ -215,7 +128,8 @@ type TreeView = 'list' | 'gallery';
 const FILTER_LABEL: Record<FilterState, string> = {
   all: '全部',
   todo: '未开始',
-  modified: '已修改',
+  modified: '绘制中',
+  finished: '已完成',
   vanilla: '沿用',
 };
 
@@ -256,7 +170,12 @@ export interface ProjectTreeProps {
   embedded?: boolean;
 }
 
-export function ProjectTree({ embedded = false }: ProjectTreeProps): React.ReactElement {
+export function ProjectTree(props: ProjectTreeProps): React.ReactElement {
+  const root = useProjectStore(s => s.info?.filePath);
+  return <ProjectTreeContents key={root} {...props} />;
+}
+
+function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const referenceFiles = useProjectStore((s) => s.referenceFiles);
   const activePath = useProjectStore((s) => s.activePath);
@@ -274,7 +193,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const [bedrockView, setBedrockView] = useState(false);
   const [filter, setFilter] = useState<FilterState>('all');
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expansion, setExpansion] = useState<Partial<Record<FileView, Set<string>>>>({});
   const fileMenu = useFileMenu(activePath);
   const [refMenu, setRefMenu] = useState<{
     x: number;
@@ -283,8 +202,8 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
     isDir: boolean;
   } | null>(null);
 
-  const [view, setView] = useState<TreeView>(readStoredView);
-  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<TreeView>(() => info?.config.uiState?.treeView ?? readStoredView());
+  const [collapsedDirs, setCollapsedDirs] = useState(() => new Set(info?.config.uiState?.collapsedGalleryDirs ?? []));
 
   // Multi-selection is component-local: `activePath` (project store) stays the
   // primary selection that drives editors, `selected` only adds highlights.
@@ -325,7 +244,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const bedrockPaths = useMemo(() => {
     // Native Bedrock projects already use their real paths: the Java → Bedrock
     // export-path preview only applies to Java-authored packs.
-    if (isBedrock || !bedrockView || !versions) return undefined;
+    if (isBedrock || !isProject || !bedrockView || !versions || info?.partialIndex) return undefined;
     const map = new Map<string, string>();
     for (const file of info?.files ?? []) {
       const mapped = mapExportPath(file.path, { edition: 'bedrock', versionId: bedrockTarget, versions });
@@ -333,22 +252,24 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       map.set(file.path, mapped.path);
     }
     return map;
-  }, [isBedrock, bedrockView, versions, info?.files, bedrockTarget]);
+  }, [isBedrock, isProject, bedrockView, versions, info?.files, info?.partialIndex, bedrockTarget]);
 
-  const progress = info?.config.progress ?? {};
-
+  const progress = info?.config.progress ?? EMPTY_PROGRESS;
+  const pendingIndex = Boolean(info?.partialIndex);
+  const term = query.trim().toLowerCase();
+  const atlas = useAtlas(!pendingIndex && Boolean(term));
+  const filterProgress = isProject && filter !== 'all' ? progress : null;
   const visibleFiles = useMemo(() => {
+    if (pendingIndex) return [];
     const source = isProject ? info?.files ?? [] : referenceFiles;
+    if (!term && !filterProgress && !bedrockPaths) return source;
     return source.filter((file) => {
-      if (query && !file.path.toLowerCase().includes(query.toLowerCase())) return false;
-      if (isProject && filter !== 'all') {
-        const state = progress[file.path]?.state ?? 'todo';
-        if (state !== filter) return false;
-      }
+      if (term && !(atlas.get(file.path)?.search ?? file.path.toLowerCase()).includes(term)) return false;
+      if (filterProgress && (filterProgress[file.path]?.state ?? 'todo') !== filter) return false;
       if (bedrockPaths && !bedrockPaths.has(file.path)) return false;
       return true;
     });
-  }, [info?.files, referenceFiles, isProject, query, filter, progress, bedrockPaths]);
+  }, [pendingIndex, info?.files, referenceFiles, isProject, term, filter, filterProgress, bedrockPaths, atlas]);
 
   const projectDirectories = useMemo(
     () =>
@@ -357,33 +278,42 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   );
 
   const tree = useMemo(
-    () => buildTree(visibleFiles, bedrockPaths, projectDirectories),
-    [visibleFiles, bedrockPaths, projectDirectories],
+    () => view === 'list' && !pendingIndex ? buildTree(visibleFiles, bedrockPaths, projectDirectories) : buildTree([]),
+    [view, pendingIndex, visibleFiles, bedrockPaths, projectDirectories],
   );
 
-  // One post-order walk instead of re-counting every subtree for every row.
-  const fileCounts = useMemo(() => {
-    const countsByPath = new Map<string, number>();
-    const walk = (node: TreeNode): number => {
-      if (!node.dir) return 1;
-      let total = 0;
-      for (const child of node.children) total += walk(child);
-      countsByPath.set(node.path, total);
-      return total;
-    };
-    walk(tree);
-    return countsByPath;
-  }, [tree]);
+  // Do not commit expansion defaults from the temporary startup index.
+  const expanded = useMemo(() => {
+    const changed = expansion[fileView];
+    if (changed) return changed;
+    const saved = info?.config.uiState;
+    if (saved?.expandedInitialized) {
+      return new Set(isProject ? saved.expandedProject : saved.expandedReference);
+    }
+    const result = new Set<string>();
+    const maxDepth = embedded && visibleFiles.length <= 1200 ? 5 : 3;
+    function visit(node: TreeNode, depth: number) {
+      if (depth >= maxDepth) return;
+      for (const child of node.children) {
+        if (!child.dir) break; // Directories are sorted before files.
+        result.add(child.path);
+        visit(child, depth + 1);
+      }
+    }
+    if (!pendingIndex) visit(tree, 0);
+    return result;
+  }, [expansion, fileView, info?.config.uiState?.expandedInitialized, info?.config.uiState?.expandedProject,
+    info?.config.uiState?.expandedReference, isProject, embedded, visibleFiles.length, tree, pendingIndex]);
 
   /** Overlays only describe the project pack; the reference tab has no overlays. */
   const overlays = isProject ? info?.overlays : null;
 
   const galleryEntries = useMemo(
-    () => collectTextureEntries(visibleFiles, bedrockPaths),
-    [visibleFiles, bedrockPaths],
+    () => view === 'gallery' ? collectTextureEntries(visibleFiles, bedrockPaths) : [],
+    [view, visibleFiles, bedrockPaths],
   );
 
-  const galleryGroups = useMemo(() => groupTextureEntries(galleryEntries, overlays), [galleryEntries, overlays]);
+  const galleryGroups = useMemo(() => view === 'gallery' ? groupTextureEntries(galleryEntries, overlays) : [], [view, galleryEntries, overlays]);
 
   /**
    * Multi-selection order = the exact order rows are rendered in the current
@@ -391,10 +321,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
    * order for the gallery (collapsed groups are skipped). Hidden rows are never
    * part of a Shift range.
    */
-  const visibleTreePaths = useMemo(
-    () => collectVisibleFilePaths(tree, expanded),
-    [tree, expanded],
-  );
+  const list = useMemo(() => collectTreeRows(tree, expanded), [tree, expanded]);
   const galleryVisiblePaths = useMemo(
     () =>
       galleryGroups.flatMap((group) =>
@@ -402,12 +329,13 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       ),
     [galleryGroups, collapsedDirs],
   );
-  const visibleOrder = view === 'gallery' ? galleryVisiblePaths : visibleTreePaths;
+  const visibleOrder = view === 'gallery' ? galleryVisiblePaths : list.paths;
 
   // Filter / search / fold / view changes: keep only rows that are still visible.
   useEffect(() => {
-    setSelection((previous) => pruneRangeSelection(visibleOrder, previous));
-  }, [visibleOrder]);
+    if (!pendingIndex) setSelection(previous => previous.selected.length || previous.anchor ?
+      pruneRangeSelection(visibleOrder, previous) : previous);
+  }, [visibleOrder, pendingIndex]);
 
   // Switching project ↔ reference, list ↔ gallery (or opening another pack)
   // drops the multi-selection: the two views have different row orders.
@@ -420,65 +348,6 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   useEffect(() => {
     if (isBedrock) setBedrockView(false);
   }, [isBedrock]);
-
-  // Expand the first directory levels once files arrive. Embedded mode goes one
-  // level deeper because every overlay folder adds a level before `assets`;
-  // huge packs fall back to the shallow default to keep the tree snappy.
-  // Expansion sets are kept per (project, project/reference view) so toggling
-  // the workspace tabs does not collapse the other side.
-  const expandedViews = useRef<Map<string, Set<string>>>(new Map());
-  const expandedProject = useRef<string | null>(null);
-  const activeExpandKey = useRef<string | null>(null);
-  useEffect(() => {
-    if (visibleFiles.length === 0 && projectDirectories.length === 0) return;
-    const projectKey = info?.filePath ?? '';
-    if (expandedProject.current !== projectKey) {
-      expandedProject.current = projectKey;
-      expandedViews.current = new Map();
-      activeExpandKey.current = null;
-    }
-    const viewKey = `${projectKey}:${fileView}`;
-    const saved = expandedViews.current.get(viewKey);
-    if (saved) {
-      if (activeExpandKey.current !== viewKey) {
-        activeExpandKey.current = viewKey;
-        setExpanded(new Set(saved));
-      }
-      return;
-    }
-    const uiState = info?.config.uiState;
-    if (uiState?.expandedInitialized) {
-      const persisted =
-        fileView === 'project' ? uiState.expandedProject : uiState.expandedReference;
-      const next = new Set(persisted);
-      expandedViews.current.set(viewKey, next);
-      activeExpandKey.current = viewKey;
-      setExpanded(next);
-      return;
-    }
-    const maxDepth = embedded ? (visibleFiles.length > 1200 ? 3 : 5) : 3;
-    const next = new Set<string>();
-    const walk = (node: TreeNode, depth: number): void => {
-      for (const child of node.children) {
-        if (child.dir && depth < maxDepth) {
-          next.add(child.path);
-          walk(child, depth + 1);
-        }
-      }
-    };
-    walk(tree, 0);
-    expandedViews.current.set(viewKey, next);
-    activeExpandKey.current = viewKey;
-    setExpanded(new Set(next));
-  }, [
-    tree,
-    visibleFiles.length,
-    projectDirectories.length,
-    embedded,
-    fileView,
-    info?.filePath,
-    info?.config.uiState,
-  ]);
 
   // Restore the project-specific list/gallery mode and gallery group collapse
   // state. ProjectTree still keeps a localStorage fallback for standalone use.
@@ -521,12 +390,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   }, [searchOpen]);
 
   const toggle = (path: string): void => {
+    if (pendingIndex) return;
     const next = new Set(expanded);
     if (next.has(path)) next.delete(path);
     else next.add(path);
-    setExpanded(next);
-    const viewKey = `${info?.filePath ?? ''}:${fileView}`;
-    expandedViews.current.set(viewKey, new Set(next));
+    setExpansion(old => ({ ...old, [fileView]: next }));
     if (fileView === 'project') {
       useProjectStore.getState().updateUiState({
         expandedProject: [...next],
@@ -659,10 +527,12 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   }, [refMenu]);
 
   const counts = useMemo(() => {
-    const result: Record<ProgressState, number> = { todo: 0, modified: 0, vanilla: 0 };
-    for (const file of info?.files ?? []) result[progress[file.path]?.state ?? 'todo'] += 1;
+    const result: Record<ProgressState, number> = { todo: 0, finished: 0, modified: 0, vanilla: 0 };
+    if (!embedded && !pendingIndex) {
+      for (const file of info?.files ?? []) result[progress[file.path]?.state ?? 'todo'] += 1;
+    }
     return result;
-  }, [info?.files, progress]);
+  }, [embedded, pendingIndex, info?.files, progress]);
 
   // Geometry per design image 1: 14px indent steps, files sit exactly at their
   // parent folder's indent (icon takes the twisty slot) in embedded mode.
@@ -671,99 +541,98 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
   const fileRowPadding = (depth: number): number =>
     rowBase + depth * indentPerLevel + (embedded ? 0 : 12);
 
-  const renderNodes = (node: TreeNode, depth: number): React.ReactNode[] => {
-    const rows: React.ReactNode[] = [];
-    for (const child of node.children) {
-      if (child.dir) {
-        const open = expanded.has(child.path);
-        const overlay = depth === 0 ? findOverlayForPath(child.path, overlays) : null;
-        const count = fileCounts.get(child.path) ?? 0;
-        rows.push(
-          <div
-            key={`d:${child.path}`}
-            className={`lh-tree-row lh-tree-dir${overlay ? ' overlay-group' : ''}`}
-            style={{ paddingLeft: rowBase + depth * indentPerLevel }}
-            onClick={() => toggle(child.path)}
-            onContextMenu={(event) =>
-              isProject
-                ? fileMenu.openMenu(event, child.path, true)
-                : openReferenceMenu(event, child.path, true)
-            }
-            title={overlay ? `${child.path}\n${overlayTooltip(overlay)}` : child.path}
-          >
-            <span className={`lh-tree-twisty${open ? ' open' : ''}`} aria-hidden>
-              {open ? '▾' : '▸'}
+  const thumbKey = (path: string, hash?: string) => treeThumbnailKey(
+    info?.filePath ?? '', fileView, path, isProject ? hash ?? '' : (info?.reference?.importedAt ?? '') + ':' + (hash ?? ''),
+  );
+  const renderRow = ({ node: child, depth }: TreeRow): React.ReactNode => {
+    if (child.dir) {
+      const open = expanded.has(child.path);
+      const overlay = depth === 0 ? findOverlayForPath(child.path, overlays) : null;
+      const count = child.count;
+      return (
+        <div
+          key={`d:${child.path}`}
+          className={`lh-tree-row lh-tree-dir${overlay ? ' overlay-group' : ''}`}
+          style={{ paddingLeft: rowBase + depth * indentPerLevel }}
+          onClick={() => toggle(child.path)}
+          onContextMenu={(event) =>
+            isProject
+              ? fileMenu.openMenu(event, child.path, true)
+              : openReferenceMenu(event, child.path, true)
+          }
+          title={overlay ? `${child.path}\n${overlayTooltip(overlay)}` : child.path}
+        >
+          <span className={`lh-tree-twisty${open ? ' open' : ''}`} aria-hidden>
+            {open ? '▾' : '▸'}
+          </span>
+          <span className="lh-tree-label">{child.name}</span>
+          {overlay && (
+            <span className="lh-tree-badge overlay" title={overlayTooltip(overlay)}>
+              {overlayBadgeText(overlay)}
             </span>
-            <span className="lh-tree-label">{child.name}</span>
-            {overlay && (
-              <span className="lh-tree-badge overlay" title={overlayTooltip(overlay)}>
-                {overlayBadgeText(overlay)}
-              </span>
-            )}
-            <span className="lh-tree-count" title={`${count} 个文件`}>
-              {count}
+          )}
+          <span className="lh-tree-count" title={`${count} 个文件`}>
+            {count}
+          </span>
+        </div>
+      );
+    } else if (child.file) {
+      const file = child.file;
+      const state = progress[file.path]?.state ?? 'todo';
+      const isActive = activePath === file.path;
+      const isSelected = isActive || selectedPathSet.has(file.path);
+      const isTexture = /\.png$/i.test(file.path);
+      // Only project assets are draggable: reference paths do not exist inside
+      // the project, so dropping them into the canvas/model panel would fail.
+      const dragPayload = isProject ? assetDragPayload(file.path) : null;
+      return (
+        <div
+          key={`f:${file.path}`}
+          className={`lh-tree-row lh-tree-file ${isSelected ? 'selected' : ''} ${
+            isActive ? 'is-primary' : ''
+          } ${isSelected && selectedPaths.length > 1 ? 'is-multi' : ''} ${
+            state === 'vanilla' && isProject ? 'muted' : ''
+          }`}
+          aria-selected={isSelected}
+          style={{ paddingLeft: fileRowPadding(depth) }}
+          title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
+          draggable={dragPayload !== null}
+          onDragStart={(event) => beginAssetDrag(event, dragPayload)}
+          onDragEnd={endAssetDrag}
+          onClick={(event) => {
+            if (consumeDragClick() || !canOpenTreePath(file.path, fileView)) return;
+            selectPath(file.path, event);
+            if (isProject) openFile(file);
+            else openReferencePath(file.path);
+          }}
+          onContextMenu={(event) => {
+            if (isProject) fileMenu.openMenu(event, file.path, false);
+            else openReferenceMenu(event, file.path, false);
+          }}
+        >
+          {embedded ? (
+            <TreeFileIcon path={file.path} source={fileView} cacheKey={isTexture ? thumbKey(file.path, file.hash) : ''} texture={isTexture} />
+          ) : (
+            <>
+              <span className="lh-tree-twisty" aria-hidden />
+              {isTexture ? (
+                <ThumbImage key={thumbKey(file.path, file.hash)} path={file.path} source={fileView} cacheKey={thumbKey(file.path, file.hash)} className="lh-tree-thumb" />
+              ) : (
+                <span style={{ width: 16 }} />
+              )}
+            </>
+          )}
+          <span className="lh-tree-label">{child.name}</span>
+          {isProject && state !== 'todo' && (
+            <span className={`lh-tree-badge ${state}`} title={PROGRESS_LABEL[state]}>
+              {embedded ? (state === 'modified' ? '改' : state === 'finished' ? '完' : '原') : PROGRESS_LABEL[state]}
             </span>
-          </div>,
-        );
-        if (open) rows.push(...renderNodes(child, depth + 1));
-      } else if (child.file) {
-        const file = child.file;
-        const state = progress[file.path]?.state ?? 'todo';
-        const isActive = activePath === file.path;
-        const isSelected = isActive || selectedPathSet.has(file.path);
-        const isTexture = /\.png$/i.test(file.path);
-        // Only project assets are draggable: reference paths do not exist inside
-        // the project, so dropping them into the canvas/model panel would fail.
-        const dragPayload = isProject ? assetDragPayload(file.path) : null;
-        rows.push(
-          <div
-            key={`f:${file.path}`}
-            className={`lh-tree-row lh-tree-file ${isSelected ? 'selected' : ''} ${
-              isActive ? 'is-primary' : ''
-            } ${isSelected && selectedPaths.length > 1 ? 'is-multi' : ''} ${
-              state === 'vanilla' && isProject ? 'muted' : ''
-            }`}
-            aria-selected={isSelected}
-            style={{ paddingLeft: fileRowPadding(depth) }}
-            title={`${file.path}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
-            draggable={dragPayload !== null}
-            onDragStart={(event) => beginAssetDrag(event, dragPayload)}
-            onDragEnd={endAssetDrag}
-            onClick={(event) => {
-              if (consumeDragClick()) return;
-              selectPath(file.path, event);
-              if (isProject) openFile(file);
-              else openReferencePath(file.path);
-            }}
-            onContextMenu={(event) => {
-              if (isProject) fileMenu.openMenu(event, file.path, false);
-              else openReferenceMenu(event, file.path, false);
-            }}
-          >
-            {embedded ? (
-              <TreeFileIcon path={file.path} source={isProject ? 'project' : 'reference'} texture={isTexture} />
-            ) : (
-              <>
-                <span className="lh-tree-twisty" aria-hidden />
-                {isTexture ? (
-                  <Thumb path={file.path} source={isProject ? 'project' : 'reference'} />
-                ) : (
-                  <span style={{ width: 16 }} />
-                )}
-              </>
-            )}
-            <span className="lh-tree-label">{child.name}</span>
-            {isProject && state !== 'todo' && (
-              <span className={`lh-tree-badge ${state}`} title={PROGRESS_LABEL[state]}>
-                {embedded ? (state === 'modified' ? '改' : '原') : PROGRESS_LABEL[state]}
-              </span>
-            )}
-            {embedded && <span className="lh-tree-size">{formatTreeFileSize(file.size)}</span>}
-          </div>,
-        );
-      }
+          )}
+          {embedded && <span className="lh-tree-size">{formatTreeFileSize(file.size)}</span>}
+        </div>
+      );
     }
-    return rows;
+    return null;
   };
 
   const renderGallery = (): React.ReactNode => {
@@ -772,11 +641,11 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
         <div className="lh-empty-note">
           {!isProject
             ? referenceFiles.length === 0
-              ? '尚未导入原版包。\n工具栏 → 原版对照导入后，可在这里按原版目录浏览。'
-              : '当前筛选范围内没有 .png 贴图。\n清除搜索或切换筛选试试。'
+              ? '尚未导入原版包'
+              : '没有匹配的 PNG 贴图'
             : (info?.files.length ?? 0) === 0
-              ? '项目里还没有文件。\n用画布新建贴图，或从原版包复制贴图进来。'
-              : '当前筛选范围内没有 .png 贴图。\n清除搜索或切换筛选试试。'}
+              ? '项目暂无文件'
+              : '没有匹配的 PNG 贴图'}
         </div>
       );
     }
@@ -819,6 +688,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                     const showProgress = isProject && state !== 'todo';
                     const dragPayload = isProject ? assetDragPayload(item.path) : null;
                     const activate = (modifiers: typeof NO_MODIFIERS | React.MouseEvent = NO_MODIFIERS): void => {
+                      if (!canOpenTreePath(item.path, fileView)) return;
                       selectPath(item.path, modifiers);
                       if (isProject) openPath(item.path);
                       else openReferencePath(item.path);
@@ -853,10 +723,10 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                           else openReferenceMenu(event, item.path, false);
                         }}
                       >
-                        <LazyGalleryThumb path={item.path} source={isProject ? 'project' : 'reference'} />
+                        <LazyGalleryThumb path={item.path} source={fileView} cacheKey={thumbKey(item.path, item.hash)} />
                         {showProgress && (
                           <span className={`lh-gallery-flag ${state}`} title={PROGRESS_LABEL[state]}>
-                            {state === 'modified' ? '改' : '原'}
+                            {state === 'modified' ? '改' : state === 'finished' ? '完' : '原'}
                           </span>
                         )}
                         <span className="lh-gallery-name">{fileNameOf(item.displayPath)}</span>
@@ -877,7 +747,8 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
       ? ([
           { label: `${filter === 'all' ? '●' : '○'} 全部文件`, onClick: () => changeFilter('all') },
           { label: `${filter === 'todo' ? '●' : '○'} 未开始`, onClick: () => changeFilter('todo') },
-          { label: `${filter === 'modified' ? '●' : '○'} 已修改`, onClick: () => changeFilter('modified') },
+    { label: (filter === 'finished' ? '●' : '○') + ' 已完成', onClick: () => changeFilter('finished') },
+          { label: `${filter === 'modified' ? '●' : '○'} 绘制中`, onClick: () => changeFilter('modified') },
           { label: `${filter === 'vanilla' ? '●' : '○'} 沿用原版`, onClick: () => changeFilter('vanilla') },
           { label: '', separator: true, onClick: () => undefined },
         ] satisfies MenuItem[])
@@ -947,7 +818,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
             <button
               type="button"
               className={`lh-tree-mini-btn${searchOpen || query ? ' active' : ''}`}
-              title="搜索路径（Ctrl+F）"
+              title="搜索名称、拼音、路径（Ctrl+F）"
               onClick={() => setSearchOpen((open) => !open)}
             >
               ⌕
@@ -990,7 +861,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
               <input
                 ref={searchInputRef}
                 className="lh-tree-search"
-                placeholder="搜索路径…"
+                placeholder="名称、拼音、ID 或路径…"
                 value={query}
                 onChange={(e) => changeQuery(e.target.value)}
                 onKeyDown={(event) => {
@@ -1030,7 +901,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
           <div className="lh-tree-search-row">
             <input
               className="lh-tree-search"
-              placeholder="搜索路径…"
+              placeholder="名称、拼音、ID 或路径…"
               value={query}
               onChange={(e) => changeQuery(e.target.value)}
             />
@@ -1065,7 +936,7 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
                 className={`lh-chip ${filter === 'modified' ? 'active' : ''}`}
                 onClick={() => changeFilter('modified')}
               >
-                已修改 {counts.modified}
+                绘制中 {counts.modified}
               </span>
               <span
                 className={`lh-chip ${filter === 'vanilla' ? 'active' : ''}`}
@@ -1080,29 +951,30 @@ export function ProjectTree({ embedded = false }: ProjectTreeProps): React.React
 
       {isProject && <QueueProgressRow />}
 
-      <div
-        className={`lh-sidebar-body ${view === 'gallery' ? 'lh-gallery' : 'lh-tree'}`}
+      <ProjectTreeBody
+        project={info?.filePath}
+        scope={['@tree', fileView, view, embedded, Boolean(bedrockPaths)].join('/')}
+        ready={!pendingIndex && (visibleFiles.length > 0 || projectDirectories.length > 0)}
+        filtered={Boolean(term || filterProgress)}
+        embedded={embedded}
+        gallery={view === 'gallery'}
+        selected={selectedPaths.length}
+        rows={list.rows}
+        renderRow={renderRow}
         onClick={handleBodyClick}
       >
-        {selectedPaths.length > 1 ? (
-          <div className="lh-tree-multi-note" role="status">
-            已选 {selectedPaths.length} 项 · Shift 连选 / Ctrl 多选
-          </div>
-        ) : null}
-        {view === 'gallery' ? (
+        {pendingIndex ? <div className="lh-empty-note">正在整理文件目录…</div> : view === 'gallery' ? (
           renderGallery()
         ) : visibleFiles.length === 0 && projectDirectories.length === 0 ? (
           <div className="lh-empty-note">
             {!isProject
-              ? '尚未导入原版包。\n工具栏 → 原版对照导入后，可在这里按原版目录浏览。'
+              ? '尚未导入原版包'
               : info?.files.length === 0
-                ? '项目里还没有文件。\n用画布新建贴图，或从原版包复制贴图进来。'
-                : '没有匹配的文件。'}
+                ? '项目暂无文件'
+                : '没有匹配的文件'}
           </div>
-        ) : (
-          renderNodes(tree, 0)
-        )}
-      </div>
+        ) : null}
+      </ProjectTreeBody>
 
       {!embedded && (
         <div style={{ borderTop: '1px solid var(--border)', padding: '5px 8px', display: 'flex', gap: 6 }}>

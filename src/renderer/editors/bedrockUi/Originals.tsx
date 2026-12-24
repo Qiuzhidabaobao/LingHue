@@ -84,7 +84,7 @@ export function Originals({files,images,close,open}:{
     if(!current)return {groups:[],message:''};
     try {
       const groups=designs(current.text,current.file,shared);
-      return {groups,message:groups.length?'':'这个文件没有可绘制的控件组。'};
+      return {groups,message:groups.length?'':'无可绘制的控件组。'};
     }catch(e){return {groups:[],message:errorMessage(e)};}
   },[current,shared]);
   const sheet=parsed.groups[group]??parsed.groups[0];
@@ -92,7 +92,7 @@ export function Originals({files,images,close,open}:{
   const boxes=useMemo(()=>sheet?viewBoxes(sheet,frame):[],[sheet,frame]);
   return createPortal(<Modal title="选择原版界面" width={960} onClose={()=>{if(!busy)close();}}
     footer={<div className="bu bu-actions">
-      <small>{existing?'项目中已有同名文件，将直接打开，保留你的修改。':'加入后会复制整个界面文件。不同游戏版本可能有差异，请在游戏内验证。'}</small>
+      <small>{existing?'同名文件已存在，将直接打开。':'将复制整个界面文件。请在游戏内核对版本差异。'}</small>
       <button disabled={busy} onClick={close}>取消</button>
       <button className="primary" disabled={busy||!(existing||current&&sheet)} onClick={()=>{
         setBusy(true);
@@ -101,7 +101,7 @@ export function Originals({files,images,close,open}:{
     </div>}>
     <div className="bu bu-originals">
       <div className="bu-files">
-        <input autoFocus aria-label="搜索原版界面" placeholder="搜索箱子、背包、HUD 或文件名" value={query} onChange={e=>search(e.target.value)}/>
+        <input autoFocus aria-label="搜索原版界面" placeholder="搜索界面或文件名" value={query} onChange={e=>search(e.target.value)}/>
         <div className="bu-actions"><small>{status}</small><button onClick={()=>retry(n=>n+1)}>刷新</button></div>
         <div className="bu-list">{results.map(p=><button key={p} title={p} className={p===file?'current':''} onClick={()=>choose(p)}>
           {screenName(p)}{files.includes(p)&&'　✓'}<small>{p}</small></button>)}</div>
@@ -115,8 +115,8 @@ export function Originals({files,images,close,open}:{
             {parsed.groups.map((g,i)=><option key={i} value={i}>{title(g)}</option>)}
           </select></div>
           <Canvas key={file+group} viewport={frame} whole={!!sheet.scene} {...{boxes,images}} preview grid={false} scene={!!sheet.scene} zoom={1} edit={noop} drop={noop} select={noop}/>
-        </>:<div className="bu-intro">{!file?'换个关键词试试，也可以搜索英文文件名。':problem||parsed.message||'正在读取界面…'}</div>}
-        <small>选择完整界面或单独的控件组。游戏内置画面和动态数据为模拟效果。</small>
+        </>:<div className="bu-intro">{!file?'无匹配界面。':problem||parsed.message||'正在读取界面…'}</div>}
+        <small>内置画面和动态数据仅供预览。</small>
       </div>
     </div>
   </Modal>,document.querySelector('.lh-workspace')??document.body);

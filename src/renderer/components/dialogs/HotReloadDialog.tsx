@@ -1,3 +1,5 @@
+import { isBedrockProject } from '../../utils/workMode';
+import { HotLog } from './HotLog';
 import { useEffect, useRef, useState } from 'react';
 import type { HotInstallResult } from '@shared/types';
 import { Modal } from '../ui/Modal';
@@ -66,7 +68,7 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
   };
 
   useEffect(() => {
-    if (checkedOnOpen.current || lastTarget?.mode !== 'junction') return;
+    if (isBedrockProject(info) || checkedOnOpen.current || lastTarget?.mode !== 'junction') return;
     checkedOnOpen.current = true;
     void install('junction', lastTarget.dir);
   }, [lastTarget, install]);
@@ -77,7 +79,7 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
 
   return (
     <Modal
-      title="热测试（游戏内直接预览，无需打包）"
+      title={isBedrockProject(info) ? "基岩版内容日志" : "热测试"}
       width={640}
       onClose={onClose}
       footer={
@@ -87,7 +89,7 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
       }
     >
       <div className="lh-field">
-        <span>项目文件夹（即材质包根目录）</span>
+        <span>项目文件夹</span>
         <div className="lh-row">
           <input className="lh-mono lh-grow" value={info.filePath} readOnly />
           <button className="lh-btn ghost sm" onClick={() => void api.shell.openPath(info.filePath)}>
@@ -96,6 +98,8 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
         </div>
       </div>
 
+      <HotLog root={info.filePath} close={onClose}/>
+      {isBedrockProject(info) ? <div className="lh-hint">请在游戏中启用内容日志并加载 .mcpack。</div> : <>
       <div className="lh-field">
         <span>Minecraft 资源包目录（resourcepacks）</span>
         <div className="lh-row">
@@ -115,7 +119,7 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
           </button>
         </div>
         {!targetDir && !appInfo?.minecraftResourcePacksDir && (
-          <span className="lh-hint">未自动检测到 `.minecraft/resourcepacks`，请手动选择。</span>
+          <span className="lh-hint">未找到资源包目录，请手动选择。</span>
         )}
       </div>
 
@@ -129,9 +133,8 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
       </div>
 
       <div className="lh-hint">
-        <strong>目录联接</strong>：游戏读取的就是你的工程目录，改完贴图回到游戏按 <span className="lh-kbd">F3+T</span> 即可看到效果，
-        不需要导出或复制。<strong>复制</strong>：将项目复制到游戏目录。再次同步时会覆盖修改过的文件，并清理上次同步记录中已移除的文件。
-        如果游戏正在运行，首次添加资源包后需要在「选项 → 资源包」里启用一次。
+        <strong>目录联接</strong>直接读取项目。首次启用资源包后，按 <span className="lh-kbd">F3+T</span> 重载。
+        <strong>同步副本</strong>会覆盖已修改的文件，并删除项目中已移除的同步文件。
       </div>
 
       {result && (
@@ -160,6 +163,7 @@ export function HotReloadDialog({ onClose }: { onClose(): void }): React.ReactEl
           </button>
         </div>
       )}
+      </>}
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
   );

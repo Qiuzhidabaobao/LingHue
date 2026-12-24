@@ -277,7 +277,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
       project.setActivePath(path, 'reference');
       useUiStore.getState().setFileView('reference');
       useUiStore.getState().openEditor('reference');
-      notify('warning', '该文件只在原版包中', `${path}\n可回到绘制队列点「从原版新建当前贴图」重试。`);
+      notify('warning', '该文件只在原版包中', `${path}\n请在绘制队列中从原版新建贴图。`);
     })();
     scheduleSave();
   },
@@ -285,7 +285,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   next() {
     const { index, queue } = get();
     if (queue.length === 0) {
-      notify('info', '还没有绘制队列', '在绘制队列中选择范围并生成');
+      notify('info', '请先生成绘制队列');
       return;
     }
     if (index + 1 >= queue.length) {
@@ -298,7 +298,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   prev() {
     const { index, queue } = get();
     if (queue.length === 0) {
-      notify('info', '还没有绘制队列', '在绘制队列中选择范围并生成');
+      notify('info', '请先生成绘制队列');
       return;
     }
     if (index <= 0) {
@@ -311,7 +311,7 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   skip() {
     const { index, queue } = get();
     if (queue.length === 0) {
-      notify('info', '还没有绘制队列', '在绘制队列中选择范围并生成');
+      notify('info', '请先生成绘制队列');
       return;
     }
     if (index + 1 >= queue.length) {

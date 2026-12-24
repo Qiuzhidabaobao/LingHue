@@ -227,9 +227,6 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
             基岩
           </button>
         </div>
-        <span className="lh-launch-dialog-mode-hint">
-          未选择时默认使用最新 Java 版本；创建后可在工作区顶部切换工作模式。
-        </span>
       </div>
 
       <div className="lh-launch-dialog-section">初始项目版本</div>
@@ -251,7 +248,6 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
                 </option>
               ))}
             </select>
-            <span className="lh-launch-dialog-hint">此项会决定参考包使用的游戏版本</span>
           </div>
         )}
 
@@ -275,7 +271,6 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
                 </option>
               ))}
             </select>
-            <span className="lh-launch-dialog-hint">此项会决定基岩版参考包与导出目标版本</span>
           </div>
         )}
       </div>
@@ -317,7 +312,6 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
                 ))}
               </select>
             </div>
-            <span className="lh-launch-dialog-hint">创建后可在项目设置中添加更多版本</span>
             <span
               className="lh-launch-dialog-plus-wrap"
               title="创建后可在 设置 → 版本兼容 中新增"
@@ -336,8 +330,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
         </>
       ) : (
         <div className="lh-launch-dialog-compat-note">
-          基岩模式不使用 Java 兼容范围；版本兼容由 <code>manifest.json</code> 的{' '}
-          <code>min_engine_version</code> 决定。
+          基岩版最低兼容版本由 <code>manifest.json</code> 的 <code>min_engine_version</code> 决定。
         </div>
       )}
 
@@ -346,7 +339,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
         <input
           className="lh-launch-dialog-input lh-launch-dialog-grow"
           value={location}
-          placeholder="留空会在默认位置创建"
+          placeholder="默认位置"
           onChange={(event) => {
             setLocation(event.target.value);
             if (error) setError(null);
@@ -359,8 +352,7 @@ export function NewProjectDialog({ onClose }: NewProjectDialogProps): React.Reac
       </div>
 
       <div className="lh-launch-dialog-note">
-        <div>当前会在{displayDir || '默认位置'}中创建项目</div>
-        <div>项目会以 minecraft 默认材质包结构创建文件目录</div>
+        <div>{displayDir || '默认位置'}</div>
       </div>
 
       {error && <div className="lh-launch-dialog-error">{error}</div>}

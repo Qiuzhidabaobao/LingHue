@@ -672,12 +672,6 @@
   font-size: var(--lh-heading);
 }
 
-.lh-launch-empty-hint {
-  font-size: 12.5px;
-  color: var(--lh-launch-text-weak);
-  opacity: 0.82;
-}
-
 /* ---------- footer ---------- */
 
 .lh-launch-footer {

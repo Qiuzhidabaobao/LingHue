@@ -286,9 +286,9 @@ export class UpdateService {
     }
   }
 
-  /** True when the startup check should prompt the user. */
+  /** Only offer a stable release the user has not skipped. */
   shouldOffer(info: UpdateInfo | null | undefined): boolean {
-    if (!info?.available) return false;
+    if (!info?.available || !/^\d+\.\d+\.\d+$/.test(info.latestVersion)) return false;
     return info.latestVersion !== this.stateValue.preferences.skippedVersion;
   }
 
@@ -323,8 +323,11 @@ export class UpdateService {
         typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) {
       throw new Error('更新签名清单格式无效');
     }
-    if (compareVersions(version, this.currentVersion) <= 0) throw new Error('安装包版本必须高于当前版本');
     return { name, version, sha256 };
+  }
+
+  private requireUpgrade(version: string): void {
+    if (compareVersions(version, this.currentVersion) <= 0) throw new Error('安装包版本必须高于当前版本');
   }
 
   async download(
@@ -337,6 +340,7 @@ export class UpdateService {
     if (!this.publicKey) throw new Error('尚未配置发布公钥，请手动安装官方版本');
     const signedManifest = await this.fetchText(info.checksumAsset.url);
     const manifest = this.verifyManifest(signedManifest);
+    this.requireUpgrade(manifest.version);
     if (manifest.name !== info.asset.name || manifest.version !== trimVersion(info.latestVersion)) {
       throw new Error('安装包名称或版本与签名清单不符');
     }
@@ -344,13 +348,11 @@ export class UpdateService {
     const finalPath = path.join(this.updatesDir, manifest.name);
     const partPath = path.join(this.updatesDir, crypto.randomUUID() + '.part');
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
     const response = await this.fetchImpl(info.asset.url, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(10 * 60 * 1000),
       headers: { 'user-agent': `${USER_AGENT}/${this.currentVersion}` },
       redirect: 'follow',
-    }).finally(() => clearTimeout(timer));
+    });
     if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status}`);
 
     const total = Number(response.headers.get('content-length')) || info.asset.size || 0;
@@ -403,6 +405,7 @@ export class UpdateService {
     try {
       await writeFileAtomic(finalPath + '.signed.json', signedManifest);
       await fs.rename(partPath, finalPath);
+      await fs.rm(finalPath + '.attempted', { force: true });
     } finally {
       await fs.rm(partPath, { force: true });
     }
@@ -410,20 +413,46 @@ export class UpdateService {
       version: info.latestVersion,
       received,
       total: total || received,
-      message: '下载完成，可以开始安装',
+      message: '更新已验证，重启后生效',
     });
     return { filePath: finalPath, version: info.latestVersion, bytes: received, sha256, checksumVerified: true };
   }
 
-  private async verifyInstaller(filePath: string): Promise<string> {
+  private async verifyInstaller(filePath: string, purpose: 'install' | 'cleanup'): Promise<string> {
     const stat = await fs.lstat(filePath);
     if (!stat.isFile()) throw new Error('安装包必须是普通文件');
+    if (!(await fs.lstat(filePath + '.signed.json')).isFile()) throw new Error('签名清单必须是普通文件');
     const manifest = this.verifyManifest(await fs.readFile(filePath + '.signed.json', 'utf8'));
     if (manifest.name !== path.basename(filePath)) throw new Error('安装包名称与签名清单不符');
+    if (purpose === 'install') this.requireUpgrade(manifest.version);
+    else if (compareVersions(manifest.version, this.currentVersion) > 0) throw new Error('保留待安装的新版本');
     const hash = crypto.createHash('sha256');
     for await (const chunk of createReadStream(filePath)) hash.update(chunk);
     if (hash.digest('hex') !== manifest.sha256) throw new Error('安装包 SHA-256 校验失败');
     return manifest.version;
+  }
+
+  /** Only remove verified downloads once the installed app has loaded its first window. */
+  async cleanupInstalledUpdates(): Promise<void> {
+    if (!this.publicKey || !(await fs.lstat(this.updatesDir).catch(() => null))?.isDirectory()) return;
+    const entries = await fs.readdir(this.updatesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^LingHue-[a-z0-9._-]+\.exe$/i.test(entry.name)) continue;
+      const filePath = path.join(this.updatesDir, entry.name);
+      try {
+        await this.verifyInstaller(filePath, 'cleanup');
+      } catch {
+        // Unrecognised, modified and pending downloads must remain untouched.
+        continue;
+      }
+      try {
+        await fs.unlink(filePath);
+        await fs.rm(filePath + '.attempted', { force: true });
+        await fs.rm(filePath + '.signed.json', { force: true });
+      } catch (error) {
+        console.warn('[update] 清理已安装的更新包失败', error);
+      }
+    }
   }
 
   async findNewerLocalInstaller(): Promise<{ filePath: string; version: string } | null> {
@@ -434,7 +463,9 @@ export class UpdateService {
       if (!entry.isFile() || !/\.exe$/i.test(entry.name)) continue;
       const filePath = path.join(this.updatesDir, entry.name);
       try {
-        const version = await this.verifyInstaller(filePath);
+        // Never loop through an installer that already ran but failed to replace the app.
+        if (await fs.stat(filePath + '.attempted').catch(() => null)) continue;
+        const version = await this.verifyInstaller(filePath, 'install');
         if (version !== this.stateValue.preferences.skippedVersion &&
             (!best || compareVersions(version, best.version) > 0)) {
           best = { filePath, version };
@@ -446,18 +477,29 @@ export class UpdateService {
     return best;
   }
 
-  async install(filePath: string): Promise<void> {
+  async install(filePath: string, restart = true): Promise<void> {
     const resolved = path.resolve(filePath);
     if (path.dirname(resolved) !== path.resolve(this.updatesDir) || !/\.exe$/i.test(resolved)) {
       throw new Error('安装包路径不在更新目录内');
     }
-    await this.verifyInstaller(resolved);
+    const version = await this.verifyInstaller(resolved, 'install');
     if (process.platform !== 'win32') throw new Error('自动安装仅支持 Windows');
-    const child = spawn(resolved, [], { detached: true, stdio: 'ignore', windowsHide: false });
-    await new Promise<void>((resolve, reject) => {
-      child.once('error', reject);
-      child.once('spawn', resolve);
-    });
-    child.unref();
+    await writeFileAtomic(resolved + '.attempted', version);
+    try {
+      const child = spawn(resolved, installerArgs(restart), { detached: true, stdio: 'ignore', windowsHide: true });
+      await new Promise<void>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('spawn', resolve);
+      });
+      child.unref();
+    } catch (error) {
+      await fs.rm(resolved + '.attempted', { force: true });
+      throw error;
+    }
   }
+}
+
+/** electron-builder's assisted NSIS installer only relaunches on explicit --force-run. */
+export function installerArgs(restart: boolean): string[] {
+  return ['/S', '--updated', ...(restart ? ['--force-run'] : [])];
 }

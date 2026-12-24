@@ -44,6 +44,8 @@ export const EXTRA_WORKSPACE_EDITORS: WorkspaceEditor[] = [
   'queue',
   'diff',
   'resource-tools',
+  'atlas',
+  'maintenance',
   'reference',
   'brush',
 ];

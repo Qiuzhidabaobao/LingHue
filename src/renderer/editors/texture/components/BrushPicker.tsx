@@ -87,7 +87,7 @@ export function BrushPicker({
   };
 
   const startNew = (): void => {
-    if (dirtyDraft && !window.confirm('当前画笔有未保存的修改，新建会丢弃它。继续？')) return;
+    if (dirtyDraft && !window.confirm('放弃未保存的修改并新建画笔？')) return;
     editorStore().openNew();
     openEditor('brush');
     onClose();
@@ -95,7 +95,7 @@ export function BrushPicker({
 
   const editActive = (): void => {
     if (!active) return;
-    if (dirtyDraft && !window.confirm('当前画笔有未保存的修改，打开其他画笔会丢弃它。继续？')) return;
+    if (dirtyDraft && !window.confirm('放弃未保存的修改并切换画笔？')) return;
     editorStore().openExisting(active.id);
     openEditor('brush');
     onClose();
@@ -181,7 +181,7 @@ export function BrushPicker({
         <span className="lh-brush-picker-cap">我的画笔</span>
         {custom.length === 0 ? (
           <div className="lh-brush-picker-hint">
-            还没有自定义画笔。点「新建」打开「画笔」操作区，用黑色画出笔尖后保存。
+            点击「新建」绘制笔尖。
           </div>
         ) : (
           <div className="lh-brush-picker-grid">
@@ -205,7 +205,7 @@ export function BrushPicker({
         <button
           type="button"
           className="lh-btn sm"
-          title="编辑当前画笔（自带画笔会复制为新画笔）"
+          title="编辑画笔，内置画笔将另存为副本"
           onClick={editActive}
         >
           编辑当前
@@ -221,9 +221,6 @@ export function BrushPicker({
         </button>
       </div>
 
-      <div className="lh-brush-picker-hint">
-        左键画笔按钮打开「画笔」操作区；右键打开此窗口。绘制贴图时按所选形状落笔，并高亮笔尖外轮廓。
-      </div>
     </div>,
     document.body,
   );

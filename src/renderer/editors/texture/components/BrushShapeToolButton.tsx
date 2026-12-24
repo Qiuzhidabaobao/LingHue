@@ -26,7 +26,7 @@ export function BrushShapeToolButton(): React.ReactElement {
         className={`lh-tex-rail-btn lh-tex-rail-brush-shape ${
           open || activeTool === 'pencil' ? 'active' : ''
         }`}
-        title={`画笔形状：左键启用画笔；右键选择或编辑画笔（当前：${brush?.name ?? '—'}）`}
+        title={`${brush?.name ?? '画笔'} · 右键选择或编辑`}
         aria-label="画笔形状"
         aria-pressed={activeTool === 'pencil'}
         aria-haspopup="dialog"

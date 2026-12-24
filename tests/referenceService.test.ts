@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +53,18 @@ afterEach(async () => {
 });
 
 describe('referenceService (M5 §4.5 原版包导入)', () => {
+  it('shares a single cold reference load across model, texture and blockstate requests', async () => {
+    const current = await newStore();
+    const paths = ['textures/block/test.png','models/block/test.json','blockstates/test.json']
+      .map(file=>'assets/minecraft/'+file);
+    const zip = await writeZip('sample.zip',paths.map((path, i)=>({path,data:bytes([10+i])})));
+    await importReference(current,'zip',zip);
+    current.setReferenceCache(null);
+    const install = vi.spyOn(current,'setReferenceCache');
+    const result = await Promise.all(paths.map(file=>readReferenceFile(current,file)));
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(result.map(data=>data[0])).toEqual([10,11,12]);
+  });
   it('enforces the shared 500 MB archive ceiling', () => {
     expect(MAX_REFERENCE_BYTES).toBe(500_000_000);
   });

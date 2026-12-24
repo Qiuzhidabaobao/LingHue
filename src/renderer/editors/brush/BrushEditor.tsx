@@ -200,7 +200,7 @@ export function BrushEditor(): React.ReactElement {
       <div className="lh-brush-editor-head">
         <div className="lh-brush-editor-title">
           画笔
-          <span className="lh-brush-editor-subtitle">仅支持黑色绘制 · 方形画布</span>
+          <span className="lh-brush-editor-subtitle">用黑色绘制笔尖</span>
         </div>
         <div className="lh-brush-editor-actions">
           <button
@@ -208,7 +208,7 @@ export function BrushEditor(): React.ReactElement {
             className="lh-btn sm"
             title="新建一个空白画笔"
             onClick={() => {
-              if (dirty && !window.confirm('当前画笔有未保存的修改，新建会丢弃它。继续？')) return;
+              if (dirty && !window.confirm('放弃未保存的修改并新建画笔？')) return;
               store().openNew(draft?.size ?? 32);
             }}
           >
@@ -235,7 +235,7 @@ export function BrushEditor(): React.ReactElement {
           <button
             type="button"
             className="lh-btn sm ghost"
-            title="关闭画笔操作区"
+            title="关闭画笔编辑器"
             onClick={() => closeEditor('brush')}
           >
             关闭
@@ -351,7 +351,7 @@ export function BrushProperties(): React.ReactElement {
           onChange={(event) => {
             const id = event.target.value;
             if (!id) return;
-            if (dirty && !window.confirm('当前画笔有未保存的修改，切换后会被丢弃。继续？')) return;
+            if (dirty && !window.confirm('放弃未保存的修改并切换画笔？')) return;
             store().openExisting(id);
           }}
         >
@@ -365,7 +365,7 @@ export function BrushProperties(): React.ReactElement {
           ))}
         </select>
       </label>
-      <div className="lh-ws-note">保存时将可见图层合成为一个画笔笔尖。</div>
+      <div className="lh-ws-note">保存时合并可见图层。</div>
     </section>
   );
 }

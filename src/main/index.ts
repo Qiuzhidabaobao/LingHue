@@ -1,7 +1,8 @@
 import { app, BrowserWindow, Menu, dialog } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { registerIpc, closeStoreOnQuit, initServices, refreshVersionDataInBackground, runStartupUpdateCheck } from './ipc';
+import { registerIpc, closeStoreOnQuit, initServices, refreshVersionDataInBackground, runStartupUpdateCheck,
+  applyPendingUpdate, getUpdateService, hasUpdateOnQuit, resumeUpdateBeforeLaunch } from './ipc';
 import { createMainWindow } from './window';
 import { applyConfiguredDataDir } from './services/dataDir';
 import { flushWindowState } from './services/windowState';
@@ -15,8 +16,13 @@ import type { AppEvent } from '@shared/types';
  * `dataDir.ts` captured the *default* userData path while it was imported above,
  * so calling this here (after imports, before the lock) is the last safe point.
  */
-const activeDataDir = applyConfiguredDataDir();
-console.log('[main] 使用数据目录', activeDataDir);
+try {
+  console.log('[main] 使用数据目录', applyConfiguredDataDir());
+} catch (error) {
+  console.error('[dataDir]', error);
+  dialog.showErrorBox('数据迁移未完成', '为保护原有数据，已停止启动和更新。请关闭其他灵织绘梦窗口，检查磁盘空间和文件权限后重试。');
+  app.exit(1);
+}
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -76,7 +82,7 @@ function buildMenu(): void {
       submenu: [
         { label: '新建材质包项目…', click: () => sendMenu('new-project') },
         { label: '打开材质包文件夹…', click: () => sendMenu('open-project') },
-        { label: '导入材质包（zip / jar）…', click: () => sendMenu('import-pack') },
+        { label: '导入材质包（zip / mcpack / jar）…', click: () => sendMenu('import-pack') },
         { type: 'separator' },
         { label: '保存', click: () => sendMenu('save') },
         { label: '另存为…', click: () => sendMenu('save-as') },
@@ -133,8 +139,8 @@ function buildMenu(): void {
               type: 'info',
               title: '关于',
               message: '灵织绘梦 · 材质工坊 (LingHue)',
-              detail: `版本 ${APP_VERSION}\nGPL-3.0 开源 · 不收费\nMinecraft 材质包制作工具`,
-              buttons: ['好的'],
+              detail: `版本 ${APP_VERSION}`,
+              buttons: ['确定'],
             });
           },
         },
@@ -585,6 +591,10 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     await initServices();
+    if (!smokeShotPath && await resumeUpdateBeforeLaunch()) {
+      app.quit();
+      return;
+    }
     registerIpc(() => mainWindow);
     // Windows/Linux use the self-drawn UI; the native menu bar would pop up
     // when Alt is pressed (see buildMenu, which only registers on macOS).
@@ -595,6 +605,9 @@ if (!gotLock) {
     });
     // Support opening a .mcproj or a resource-pack folder from the CLI.
     mainWindow.webContents.once('did-finish-load', () => {
+      if (app.isPackaged && !smokeShotPath) {
+        void getUpdateService().cleanupInstalledUpdates().catch(error => console.warn('[update]', error));
+      }
       if (openTarget && mainWindow) {
         setTimeout(() => {
           mainWindow?.webContents.send(IPC.event, {
@@ -630,7 +643,22 @@ if (!gotLock) {
   app.on('before-quit', () => {
     // Persist the latest window geometry even when the close event is skipped.
     flushWindowState();
-    void closeStoreOnQuit();
+  });
+
+  // Wait until the windows really closed. Cancelling a close must not launch NSIS.
+  let closing = false;
+  let closed = false;
+  app.on('will-quit', event => {
+    if (closed) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    void closeStoreOnQuit().catch(error => console.warn('[project]', error)).then(async () => {
+      if (hasUpdateOnQuit()) await applyPendingUpdate(false);
+    }).catch(error => console.warn('[update]', error)).finally(() => {
+      closed = true;
+      app.quit();
+    });
   });
 }
 

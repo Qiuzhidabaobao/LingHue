@@ -274,6 +274,21 @@ describe('validation', () => {
     expect(issues.some((issue) => issue.code === 'blockstate.model-missing')).toBe(true);
   });
 
+  it('accepts mirrored UVs but still flags mirrored ranges outside the sprite', () => {
+    const issues = validateModelDoc({
+      model: { textures: { all: 'block/stone', particle: '#all' }, elements: [{
+        from: [0, 0, 0], to: [16, 16, 16],
+        faces: {
+          north: { texture: '#all', uv: [12, 4, 3, 12] },
+          south: { texture: '#all', uv: [0, 16, 16, 0] },
+          east: { texture: '#all', uv: [17, 16, 0, 0] },
+        },
+      }] },
+      modelExists: () => true, textureExists: () => true,
+    });
+    expect(issues.map(issue => [issue.code, issue.face])).toEqual([['model.uv-out-of-bounds', 'east']]);
+  });
+
   it('keeps element/face locators for the editor sidebar', () => {
     const model: JavaModel = {
       parent: 'block/cube_all',

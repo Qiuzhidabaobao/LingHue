@@ -102,7 +102,7 @@ describe('progress / board helpers', () => {
   });
 
   it('counts only textures', () => {
-    expect(countProgress(files, progress)).toEqual({ todo: 1, modified: 1, vanilla: 1 });
+    expect(countProgress(files, progress)).toEqual({ todo: 1, modified: 1, vanilla: 1, finished: 0 });
   });
 
   it('filters the board by state and search', () => {

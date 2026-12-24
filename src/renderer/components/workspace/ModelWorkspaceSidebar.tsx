@@ -21,6 +21,7 @@ import {
 import type { ModelElementGroup } from '@shared/types';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
+import { editorViews } from '../../editors/editorViews';
 import { useUiStore } from '../../store/uiStore';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { useModelSession } from '../../editors/model/session';
@@ -68,13 +69,6 @@ import './modelWorkspaceSidebar.css';
 
 export type ModelSidebarTab = 'elements' | 'props';
 type FaceTab = 'texture' | 'face';
-
-/**
- * Model path that currently owns `useModelWorkspaceStore.selectedElements`.
- * Module-level on purpose: it survives sidebar unmounts (e.g. switching to a
- * texture file and back), so a selection can never leak into another model.
- */
-let elementSelectionOwnerPath: string | null = null;
 
 /** 贴图 / 面属性 sub-tabs shared by the 元素 and 属性 pages. */
 function FaceSubtabs({
@@ -133,7 +127,13 @@ function elementLabel(element: ModelElement | null, index: number): string {
 // ---------------------------------------------------------------------------
 
 export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactElement {
-  const [tab, setTab] = useState<ModelSidebarTab>('elements');
+  const root = useProjectStore(s => s.info?.filePath);
+  const [tab, changeTab] = useState<ModelSidebarTab>(() => editorViews.get(root).modelTab ?? 'elements');
+  const setTab = (value: ModelSidebarTab) => {
+    editorViews.set(root, '', { modelTab: value });
+    changeTab(value);
+  };
+  useEffect(() => changeTab(editorViews.get(root).modelTab ?? 'elements'), [root]);
 
   const sessionPath = useModelSession((s) => s.path);
   const kind = useModelSession((s) => s.kind);
@@ -143,9 +143,6 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
   const error = useModelSession((s) => s.error);
   const load = useModelSession((s) => s.load);
   const focusNonce = useModelSession((s) => s.focusNonce);
-  const loadNonce = useModelSession((s) => s.loadNonce);
-  const clearHiddenElements = useModelWorkspaceStore((s) => s.clearHiddenElements);
-  const clearElementSelection = useModelWorkspaceStore((s) => s.clearElementSelection);
   // Drag & drop / Ctrl+V are shared with the model panel itself, so dropping on
   // the right 贴图 area behaves exactly like dropping on the 3D canvas.
   const assetDrop = useModelAssetDrop();
@@ -164,42 +161,13 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
     void load(path);
   }, [path, sessionPath, supported, load]);
 
-  // Visibility and the 元素/属性 tab reset when another file is selected. The
-  // element multi-selection is reset by the path-tracking effect below.
-  const lastPathRef = useRef(path);
-  useEffect(() => {
-    if (lastPathRef.current === path) return;
-    lastPathRef.current = path;
-    clearHiddenElements();
-    setTab('elements');
-  }, [path, clearHiddenElements]);
-
-  // Element multi-selection belongs to one model path. This also runs on a
-  // fresh mount, so a selection made before the sidebar was unmounted cannot
-  // leak into another model's rows.
-  useEffect(() => {
-    if (elementSelectionOwnerPath === path) return;
-    elementSelectionOwnerPath = path;
-    clearElementSelection();
-  }, [path, clearElementSelection]);
-
-  // A fresh document load also drops stale hidden-element indices and any
-  // multi-selection (element indices belong to the previous document).
-  const lastLoadNonceRef = useRef(loadNonce);
-  useEffect(() => {
-    if (loadNonce === lastLoadNonceRef.current) return;
-    lastLoadNonceRef.current = loadNonce;
-    clearHiddenElements();
-    clearElementSelection();
-  }, [loadNonce, clearHiddenElements, clearElementSelection]);
-
   // Clicking a validation issue (canvas or issue list) focuses the properties.
   const lastFocusRef = useRef(focusNonce);
   useEffect(() => {
     if (focusNonce === lastFocusRef.current) return;
     lastFocusRef.current = focusNonce;
     setTab('props');
-  }, [focusNonce]);
+  }, [focusNonce, root]);
 
   // Integration point for the canvas: `showModelWorkspaceTab('props')`.
   useEffect(() => {
@@ -209,7 +177,7 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
     };
     window.addEventListener(MODEL_SIDEBAR_TAB_EVENT, onTabEvent);
     return () => window.removeEventListener(MODEL_SIDEBAR_TAB_EVENT, onTabEvent);
-  }, []);
+  }, [root]);
 
   return (
     <aside
@@ -248,7 +216,7 @@ export function ModelWorkspaceSidebar({ path }: { path: string }): React.ReactEl
         <div className="lh-mws-body">
           <div className="lh-mws-empty">
             <div className="lh-mws-empty-title">无法打开该文件</div>
-            <div className="lh-mws-note">仅支持 assets/&lt;命名空间&gt;/models 或 blockstates 下的 JSON 文件。</div>
+            <div className="lh-mws-note">请选择模型或方块状态文件。</div>
           </div>
         </div>
       ) : !ready ? (
@@ -301,7 +269,7 @@ function SessionState(props: {
         ) : (
           <>
             <div className="lh-mws-empty-title">未加载模型</div>
-            <div className="lh-mws-note">选择 assets/&lt;命名空间&gt;/models 或 blockstates 下的 JSON 文件。</div>
+            <div className="lh-mws-note">请在文件树中选择模型。</div>
           </>
         )}
         <div className="lh-mws-note lh-mono" title={props.path}>
@@ -435,14 +403,14 @@ function ElementsPage({
   const canPasteElement = Boolean(copiedItem) && canPasteElementInto(model);
   const pasteLabel = copiedItem?.kind === 'group' ? '粘贴组' : '粘贴元素';
   const pasteTitle = !copiedItem
-    ? `${pasteLabel}（支持跨模型文件）：剪贴板为空，先复制一个元素或组`
+    ? `${pasteLabel} · 请先复制元素或组`
     : !canPasteElementInto(model)
-      ? `${pasteLabel}（支持跨模型文件）：当前模型没有 elements，请先点「＋」新增一个元素`
+      ? `${pasteLabel} · 请先新增元素`
       : copiedItem.kind === 'group'
-        ? `按整组粘贴组「${copiedItem.name}」（${copiedItem.elements.length} 个元素，可跨模型文件；粘贴后自动重建同名组）${
+        ? `粘贴组「${copiedItem.name}」（${copiedItem.elements.length} 个元素）${
             copiedItem.label ? ` · 来自 ${copiedItem.label}` : ''
           } · Ctrl+V`
-        : `粘贴元素（支持跨模型文件）${copiedItem.label ? `：来自 ${copiedItem.label}` : ''} · Ctrl+V`;
+        : `粘贴元素${copiedItem.label ? `：来自 ${copiedItem.label}` : ''} · Ctrl+V`;
 
   // Group selection belongs to the document being edited: drop it (and any
   // inline rename / Shift anchor) when the sidebar switches files.
@@ -500,7 +468,7 @@ function ElementsPage({
       }, `sidebar-element-name-${index}`);
       // The name is organizational data: save right away so switching to
       // another model (or closing the project) cannot silently lose it.
-      void (async () => {
+      if (!useModelSession.getState().textureDraft) void (async () => {
         const saved = await useModelSession.getState().save();
         if (!saved) {
           useUiStore
@@ -628,7 +596,7 @@ function ElementsPage({
           <button
             type="button"
             className="lh-mws-el-ungroup"
-            title={`移出组「${group.name}」（只解除分组，不删除元素）`}
+            title={`移出组「${group.name}」（保留元素）`}
             aria-label={`移出组 ${group.name}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -679,7 +647,7 @@ function ElementsPage({
           ) : null}
           {elements.length === 0 ? (
             <div className="lh-mws-note lh-mws-el-empty">
-              该模型没有自有 elements（可能继承父模型，仅供预览）。点下方「＋」新增一个 16×16×16 的方块元素。
+              点击「＋」新增方块元素。
             </div>
           ) : (
             <>
@@ -751,7 +719,7 @@ function ElementsPage({
                         title={
                           members.length === 0
                             ? `组「${group.name}」为空，无法复制`
-                            : `按整组复制组「${group.name}」（${members.length} 个元素，可跨模型文件粘贴）`
+                            : `复制组「${group.name}」（${members.length} 个元素，可跨模型粘贴）`
                         }
                         aria-label={`复制组 ${group.name}`}
                         onClick={(event) => {
@@ -768,7 +736,7 @@ function ElementsPage({
                         disabled={pendingSelected.length === 0}
                         title={
                           selectionMembers.length === 0
-                            ? '把选中的元素加入组：先在元素列表选择元素'
+                            ? '请先选择元素'
                             : pendingSelected.length === 0
                               ? `选中的元素已全部在组「${group.name}」中`
                               : `把选中的 ${pendingSelected.length} 个元素加入组「${group.name}」`
@@ -785,7 +753,7 @@ function ElementsPage({
                       <button
                         type="button"
                         className="lh-mws-grp-btn is-danger"
-                        title={`删除组「${group.name}」（只解散分组，不删除元素）`}
+                        title={`删除组「${group.name}」（保留元素）`}
                         aria-label={`删除组 ${group.name}`}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -817,7 +785,7 @@ function ElementsPage({
             className="lh-mws-add"
             onClick={addElement}
             disabled={!model}
-            title="新增默认方块元素（from 0,0,0 → to 16,16,16，faces 使用 #all）"
+            title="新增 16×16×16 方块"
             aria-label="新增元素"
           >
             ＋
@@ -829,8 +797,8 @@ function ElementsPage({
             disabled={selectionMembers.length === 0}
             title={
               selectionMembers.length === 0
-                ? '新建组：先在元素列表选择一个元素（可 Ctrl / Shift 多选）'
-                : `把选中的 ${selectionMembers.length} 个元素建立为一个组（Ctrl+G）`
+                ? '请先选择元素 · Ctrl / Shift 多选'
+                : `组合 ${selectionMembers.length} 个元素 · Ctrl+G`
             }
             onClick={createGroupFromSelection}
           >
@@ -948,7 +916,7 @@ function PropertiesPage({
           </div>
 
           <div className="lh-mws-toggle-row">
-            <label className="lh-mws-toggle" title="ambientocclusion（默认开启）">
+            <label className="lh-mws-toggle" title="环境光遮蔽">
               <input
                 type="checkbox"
                 checked={model.ambientocclusion !== false}
@@ -963,7 +931,7 @@ function PropertiesPage({
             </label>
             <label
               className={`lh-mws-toggle${element ? '' : ' is-disabled'}`}
-              title={element ? `${elementLabel(element, selectedElement)} 的 element.shade` : '先在元素列表选择元素'}
+              title={element ? `${elementLabel(element, selectedElement)} 的阴影` : '先在元素列表选择元素'}
             >
               <input
                 type="checkbox"
@@ -1043,7 +1011,7 @@ function PropertiesPage({
  * Drop target for the 贴图 area. `display: contents` keeps the existing
  * FacePanel/slots flex layout; `data-model-texture-drop` lets `useModelAssetDrop`
  * route a drop here to the selected face(s) instead of the generic texture
- * library. Dragging a specific face chip (`data-face-name`) replaces just it.
+ * library. A chip outside the selection targets that face alone.
  */
 function TextureDropZone({
   active,
@@ -1059,7 +1027,7 @@ function TextureDropZone({
     >
       {active ? (
         <div className="lh-mws-texture-drop-hint" role="status">
-          松开以附着贴图（替换当前面材质）
+          拖到选中面批量替换，其余面单独替换
         </div>
       ) : null}
       {children}
@@ -1075,6 +1043,7 @@ function TextureSlots(props: {
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const mutateModel = useModelSession((s) => s.mutateModel);
   const notify = useUiStore((s) => s.notify);
+  const textureDraft = useModelSession(s => s.textureDraft);
   const [deleting, setDeleting] = useState<string | null>(null);
   const entries = Object.entries(effectiveTextures).filter(([slot]) => slot !== 'particle');
   const ownParticle = model?.textures?.particle;
@@ -1120,7 +1089,7 @@ function TextureSlots(props: {
       );
 
       let deletedFiles: string[] = [];
-      if (relPath && inProject) {
+      if (relPath && inProject && !session.textureDraft) {
         const info = await inspectProjectTexture(relPath);
         if (info && !info.hasContent) {
           const ok = window.confirm(
@@ -1181,6 +1150,10 @@ function TextureSlots(props: {
         else draft.textures = textures;
       }, `sidebar-texture-delete-${slot}`);
 
+      if (session.textureDraft) {
+        notify('info', '已从临时模型移除槽位，保留项目贴图');
+        return;
+      }
       const saved = await useModelSession.getState().save();
       if (saved) {
         notify(
@@ -1224,8 +1197,8 @@ function TextureSlots(props: {
             draggable={Boolean(dragPayload)}
             title={
               dragPayload
-                ? `#${slot} → ${ref} · 拖到上方 UV 区域可附着到该面 · 双击打开贴图绘制`
-                : `#${slot} → ${ref} · 双击打开贴图绘制`
+                ? `#${slot} → ${ref} · 拖到 UV 区绑定 · 双击编辑`
+                : `#${slot} → ${ref} · 双击编辑贴图`
             }
             onMouseDown={(event) => {
               dragBlockedRef.current =
@@ -1274,7 +1247,7 @@ function TextureSlots(props: {
             <button
               type="button"
               className="lh-mws-slot-del"
-              title="删除贴图（移除槽位；项目内贴图会一并删除）"
+              title={textureDraft ? '移除临时模型槽位，保留项目贴图' : '删除贴图并移除槽位，项目内贴图会一并删除'}
               aria-label={`删除贴图槽位 #${slot}`}
               disabled={deleting !== null}
               onClick={(event) => {
@@ -1373,7 +1346,7 @@ function BlockstatePage({ path }: { path: string }): React.ReactElement {
       <div className="lh-mws-empty lh-mws-blockstate">
         <div className="lh-mws-empty-title">blockstate 文件</div>
         <div className="lh-mws-note">
-          blockstate 的 variants / multipart 请使用顶部的「JSON 表单」或「文本」标签编辑；此面板保持只读概览。
+          请在「JSON 表单」或「文本」中编辑方块状态。
         </div>
         <div className="lh-mws-info">
           <div className="lh-mws-info-row">

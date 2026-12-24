@@ -3,6 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { IPC } from '@shared/ipcChannels';
+import { QQ_GROUP } from '@shared/appMeta';
+import type { MaintenanceRequest } from '@shared/maintenance';
+import { listMaintenanceHistory, undoMaintenance } from './services/maintenanceBackup';
+import { maintainSync } from './services/maintenanceSync';
+import { maintainUpgrade } from './services/maintenanceUpgrade';
+import { maintainMerge } from './services/maintenanceMerge';
+import { analyzePackSize } from './services/maintenanceSize';
+import { textureSource } from './services/textureSources';
+import { ProjectMonitor } from './services/projectMonitor';
+import { GameLogTail } from './services/gameLogTail';
+import { resolveChangeReportNames } from './services/changeReportNames';
 import { readVanillaUi } from './services/vanillaUi';
 import { APP_VERSION } from '@shared/appVersion';
 import type {
@@ -24,6 +35,8 @@ import type {
   QqGroupResult,
   ReferenceSourceKind,
   SaveFileOptions,
+  UpdateDownloadResult,
+  UpdateInfo,
   UpdatePreferences,
   ValidationIssue,
   WorkModeSwitchResult,
@@ -91,9 +104,6 @@ function detectResourcePacksDir(): string | null {
   }
   return null;
 }
-
-/** QQ group shown in About and the README. */
-const QQ_GROUP = '1136436393';
 
 /** Windows process names used by the classic and NT QQ clients. */
 function detectQqRunning(): Promise<boolean> {
@@ -201,6 +211,7 @@ async function getBedrockExportContext(targets: ExportTarget[]): Promise<ExportC
 
 export async function initServices(): Promise<void> {
   const userDataDir = app.getPath('userData');
+  ProjectStore.setIndexCacheDirectory(path.join(userDataDir, 'file-index-cache'));
   logService = new LogService(userDataDir);
   await logService.init();
   logService.info('app', `LingHue ${APP_VERSION} 启动`, `Electron ${process.versions.electron} · ${process.platform}`);
@@ -234,41 +245,80 @@ export async function refreshVersionDataInBackground(): Promise<void> {
   }
 }
 
-/**
- * Startup update check: silent on network failure, prompts only for a newer
- * release the user has not explicitly skipped. On failure the persisted release
- * snapshot stays available to the renderer (it can still offer a cached update).
- */
-export async function runStartupUpdateCheck(): Promise<void> {
-  if (!updateService) return;
-  // A background-downloaded installer is the fastest and most reliable path:
-  // install it before spending time on the GitHub API.
-  if (app.isPackaged) {
-    try {
-      const local = await updateService.findNewerLocalInstaller();
-      if (local) {
-        getLogService().info(
-          'update',
-          `发现本地新版本安装包 v${local.version}`,
-          local.filePath,
-        );
-        await updateService.install(local.filePath);
-        setTimeout(() => app.quit(), 900);
-        return;
-      }
-    } catch (error) {
-      getLogService().warn('update', '本地更新包启动失败，继续检查 GitHub', String(error));
-    }
-  }
+let pendingUpdate: UpdateDownloadResult | null = null;
+let activeDownload: Promise<UpdateDownloadResult> | null = null;
+let installing = false;
 
+function canInstallUpdates(): boolean {
+  return app.isPackaged && process.platform === 'win32' && process.env.LINGHUE_SMOKE !== '1';
+}
+
+/** Recover a verified download after an interrupted exit, before users can start editing. */
+export async function resumeUpdateBeforeLaunch(): Promise<boolean> {
+  if (!canInstallUpdates()) return false;
+  try {
+    const service = getUpdateService();
+    const local = await service.findNewerLocalInstaller();
+    if (!local) return false;
+    await service.install(local.filePath, true);
+    return true;
+  } catch (error) {
+    getLogService().warn('update', '无法完成上次更新，继续启动', String(error));
+    return false;
+  }
+}
+
+export function hasUpdateOnQuit(): boolean {
+  return !!pendingUpdate && !installing && canInstallUpdates();
+}
+
+export async function applyPendingUpdate(restart: boolean): Promise<void> {
+  if (!pendingUpdate || installing || !canInstallUpdates()) throw new Error('没有可安装的 Windows 更新');
+  installing = true;
+  try {
+    await getUpdateService().install(pendingUpdate.filePath, restart);
+    pendingUpdate = null;
+  } catch (error) {
+    installing = false;
+    getLogService().error('update', '无法安装已下载的更新', String(error));
+    throw error;
+  }
+}
+
+function stageUpdate(info: UpdateInfo): Promise<UpdateDownloadResult> {
+  if (activeDownload) return activeDownload;
+  if (pendingUpdate) return Promise.resolve(pendingUpdate);
+  const service = getUpdateService();
+  const release = service.state().info;
+  if (!release?.available || release.latestVersion !== info.latestVersion) throw new Error('请重新检查更新');
+  if (!canInstallUpdates()) throw new Error('请使用 Windows 安装版进行自动更新');
+  getLogService().info('update', '后台下载 v' + release.latestVersion);
+  activeDownload = service.download(release, progress => emit({ type: 'update:progress', progress }))
+    .then(result => {
+      pendingUpdate = result;
+      getLogService().info('update', '发布签名和文件摘要已验证，等待重启', result.sha256);
+      emit({ type: 'update:downloaded', result });
+      return result;
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      getLogService().error('update', '下载更新失败', message);
+      emit({ type: 'update:error', message });
+      throw error;
+    }).finally(() => { activeDownload = null; });
+  return activeDownload;
+}
+
+export async function runStartupUpdateCheck(): Promise<void> {
+  if (!updateService || !canInstallUpdates() || pendingUpdate || activeDownload) return;
   const state = updateService.state();
   if (!state.preferences.autoCheck) return;
   try {
     const next = await updateService.check();
     const info = next.info;
-    if (info?.available && updateService.shouldOffer(info)) {
+    if (info?.available && updateService.state().preferences.autoCheck && updateService.shouldOffer(info)) {
       getLogService().info('update', `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}）`);
-      emit({ type: 'update:available', info: { ...info, source: 'github' } });
+      emit({ type: 'update:available', info });
+      if (info.asset && info.checksumAsset) await stageUpdate(info);
     } else if (info?.available) {
       getLogService().info('update', `发现新版本 v${info.latestVersion}，但用户已跳过该版本`);
     } else {
@@ -306,8 +356,38 @@ function detachStoreEvents(): void {
   }
 }
 
-function attachStoreEvents(target: ProjectStore): void {
+let monitor: ProjectMonitor | undefined;
+
+async function verifyProject(current: ProjectStore): Promise<void> {
+  if (store !== current) throw Error('项目已切换，请重试');
+  if (monitor) await monitor.verify();
+  else if (current.indexCheckPending) await current.reconcileIndex();
+  if (current.indexCheckPending || current.partialIndex || store !== current) {
+    throw Error('项目文件尚未核对完毕，请重试。');
+  }
+}
+
+function attachStoreEvents(target: ProjectStore, reopening = false): void {
   detachStoreEvents();
+  const check = new ProjectMonitor(target, event => {
+    if (store === target) emit(event);
+  }, () => {
+    if (reopening && store === target) {
+      void recordSession(target);
+      // A mirror is prepared on demand when the user changes edition. Opening
+      // an existing Java pack never needs to inspect its entire Bedrock mirror.
+    }
+  });
+  monitor = check;
+  const win = getWindow();
+  const onFocus = () => check.focus();
+  win?.on('focus', onFocus);
+  detachers.push(() => {
+    win?.removeListener('focus', onFocus);
+    check.close();
+    if (monitor === check) monitor = undefined;
+  });
+  check.start();
   detachers.push(target.on('changed', () => emit({ type: 'project:changed' })));
   detachers.push(target.on('autosaved', (at) => emit({ type: 'project:autosaved', at: String(at) })));
   detachers.push(target.on('save-failed', (message) => emit({ type: 'project:save-failed', message: String(message) })));
@@ -325,6 +405,25 @@ function updateWindowTitle(target: ProjectStore | null): void {
   win.setTitle(`${target.config.name}${dirty} — 灵织绘梦 · 材质工坊`);
 }
 
+async function openWorkspace(folder: string) {
+  const resolved = path.resolve(folder);
+  if (store && path.relative(store.filePath, resolved) === '') {
+    return store.sessionInfo({fast: true});
+  }
+  const incoming = await ProjectStore.open(resolved, {onPackWarning: reportPackWarning, deferIndexCheck: true});
+  try {
+    const info = await incoming.sessionInfo({fast: true});
+    await closeCurrent();
+    store = incoming;
+    attachStoreEvents(incoming, true);
+    scheduleMinecraftReference(incoming);
+    return info;
+  } catch (error) {
+    await incoming.close();
+    throw error;
+  }
+}
+
 async function closeCurrent(): Promise<void> {
   detachStoreEvents();
   if (store) {
@@ -340,7 +439,7 @@ async function closeCurrent(): Promise<void> {
  */
 async function recordSession(target: ProjectStore): Promise<void> {
   try {
-    const info = await target.sessionInfo();
+    const info = target;
     // 工作模式镜像只是原项目的派生视图：不要把 `.linghue/work-modes/...`
     // 作为独立项目塞进启动页最近列表，避免出现难以理解的重复条目。
     if (info.config.modePairPath) return;
@@ -356,7 +455,7 @@ async function recordSession(target: ProjectStore): Promise<void> {
       javaVersion,
       bedrockVersion,
       packFormat: info.packFormat,
-      fileCount: info.files.length,
+      fileCount: info.listFiles().length,
       thumbnail: packThumbnail(info.filePath),
     });
   } catch (err) {
@@ -406,6 +505,7 @@ async function resolveExportStore(
   edition: Edition,
   exportContext?: ExportContext,
 ): Promise<ResolvedExportStore> {
+  await verifyProject(current);
   if (current.workMode === edition) {
     return { store: current, owned: false, warnings: [] };
   }
@@ -712,9 +812,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (kind: 'zip' | 'jar') => {
       const win = getWindow();
       const result = await dialog.showOpenDialog(win!, {
-        title: kind === 'jar' ? '选择 Minecraft jar 或材质包压缩包' : '选择材质包 zip',
+        title: kind === 'jar' ? '选择 Minecraft jar 或材质包压缩包' : '选择 ZIP 或 MCPACK 材质包',
         properties: ['openFile'],
-        filters: [{ name: kind === 'jar' ? 'jar / zip' : 'zip', extensions: ['zip', 'jar'] }],
+        filters: [{ name: kind === 'jar' ? 'jar / zip' : 'zip / mcpack', extensions: kind === 'jar' ? ['zip','jar'] : ['zip', 'mcpack'] }],
       });
       return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
     }),
@@ -731,7 +831,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         });
         return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
       }
-      const extensions = kind === 'jar' ? ['jar', 'zip'] : ['zip', 'jar'];
+      const extensions = kind === 'jar' ? ['jar', 'zip'] : ['zip', 'jar', 'mcpack'];
       const result = await dialog.showOpenDialog(win!, {
         title: kind === 'jar' ? '选择原版 jar 或资源包' : '选择资源包 zip',
         properties: ['openFile'],
@@ -856,15 +956,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.projectOpen,
-    wrap(async (dirPath: string) => {
-      await closeCurrent();
-      store = await ProjectStore.open(dirPath, { onPackWarning: reportPackWarning });
-      await prepareWorkModeWorkspace(store);
-      attachStoreEvents(store);
-      await recordSession(store);
-      scheduleMinecraftReference(store);
-      return store.sessionInfo();
-    }),
+    wrap(async (dirPath: string) => openWorkspace(dirPath), true),
   );
 
   ipcMain.handle(
@@ -881,6 +973,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
           warnings: [],
         };
       }
+      await verifyProject(current);
       const result = await switchProjectWorkMode(current, target, activePath, getVersionService().data);
       await closeCurrent();
       store = result.store;
@@ -904,11 +997,18 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.projectImport,
     wrap(async (request: PackImportRequest) => {
-      await closeCurrent();
-      store = await importPack(request, (progress) => {
+      const previous = store;
+      const source = request.kind === 'drop' ? { ...request, destination: app.getPath('documents') } : request;
+      const imported = await importPack(source, (progress) => {
         emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
       }, reportPackWarning);
-      await prepareWorkModeWorkspace(store);
+      await prepareWorkModeWorkspace(imported);
+      if (store !== previous) {
+        await imported.close();
+        throw new Error('当前项目已切换，导入的项目保存在 ' + imported.filePath);
+      }
+      await closeCurrent();
+      store = imported;
       attachStoreEvents(store);
       await recordSession(store);
       scheduleMinecraftReference(store);
@@ -920,6 +1020,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.projectHotInstall,
     wrap(async (mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult> => {
       const current = requireStore();
+      await verifyProject(current);
       const root = resourcePacksDir ? path.resolve(resourcePacksDir) : detectResourcePacksDir();
       if (!root) {
         throw new Error('未找到 .minecraft/resourcepacks 目录，请手动选择资源包文件夹');
@@ -933,7 +1034,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async () => {
       await closeCurrent();
       updateWindowTitle(null);
-    }),
+    }, true),
   );
 
   ipcMain.handle(
@@ -950,7 +1051,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     IPC.projectSaveAs,
     wrap(async (filePath: string) => {
       const current = requireStore();
+      await verifyProject(current);
       await current.saveAs(filePath);
+      attachStoreEvents(current);
       // SaveAs 会清掉 work-modes：重新登记 pending 工作目录。
       await prepareWorkModeWorkspace(current);
       updateWindowTitle(current);
@@ -976,6 +1079,44 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       return data;
     }),
   );
+
+  const tails = new WeakMap<ProjectStore, GameLogTail>();
+  ipcMain.handle(IPC.selectGameLog, wrap(async (root: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw Error('项目已切换');
+    const result = await dialog.showOpenDialog(getWindow()!, {
+      title: '跟踪游戏日志 · 只读取选择后新增的内容', properties: ['openFile'],
+      filters: [{ name: '游戏日志', extensions: ['log', 'txt'] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const tail = new GameLogTail(result.filePaths[0]);
+    await tail.start();
+    tails.set(current, tail);
+    return path.basename(result.filePaths[0]);
+  }));
+  ipcMain.handle(IPC.pollGameLog, wrap(async (root: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw Error('项目已切换');
+    return tails.get(current)?.poll() ?? '';
+  }));
+  ipcMain.handle(IPC.textureSource, wrap(async (root: string, file: string, kind: 'saved' | 'draft', data?: Uint8Array | null) =>
+    textureSource(requireStore(), root, file, kind, data), true));
+  ipcMain.handle(IPC.assetNames, wrap(async (root: string) => {
+    const current = requireStore();
+    if (root !== current.root) throw Error('项目已切换');
+    const paths = new Set([...current.listFiles(), ...await reference.listReferenceFiles(current)].map(f => f.path));
+    return Object.fromEntries(await resolveChangeReportNames(current, [...paths]));
+  }));
+  ipcMain.handle(IPC.saveTextureGif, wrap(async (name: string, data: Uint8Array) => {
+    if (!(data instanceof Uint8Array) || !/^GIF8[79]a/.test(Buffer.from(data.subarray(0, 6)).toString('ascii'))) throw Error('GIF 数据无效');
+    const result = await dialog.showSaveDialog(getWindow()!, {
+      title: '导出 GIF 动画', defaultPath: path.basename(name), filters: [{ name: 'GIF', extensions: ['gif'] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    if (!/\.gif$/i.test(result.filePath)) throw Error('请选择 .gif 文件');
+    await writeFileAtomic(result.filePath, data);
+    return result.filePath;
+  }));
 
   ipcMain.handle(IPC.vanillaUi, wrap(async (file: string, refresh?: boolean) => {
     if (requireStore().workMode !== 'bedrock') throw Error('请先切换到基岩版项目');
@@ -1024,6 +1165,47 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async (from: string, to: string) => requireStore().renameFile(from, to)),
   );
 
+  ipcMain.handle(IPC.maintenance, wrap(async (root: string, request: MaintenanceRequest) => {
+    const current = requireStore();
+    if (root !== current.root) throw Error('项目已切换，请重新扫描。');
+    if (request.type !== 'pick' && request.type !== 'official') await verifyProject(current);
+    switch (request.type) {
+      case 'pick': {
+        const folder = request.kind === 'folder';
+        const result = await dialog.showOpenDialog(getWindow()!, {
+          title: folder ? '选择材质包根目录' : '选择资源包或客户端文件',
+          properties: [folder ? 'openDirectory' : 'openFile', ...(request.multiple ? ['multiSelections' as const] : [])],
+          filters: folder ? undefined : [{ name: '材质包 / 客户端', extensions: ['zip', 'jar', 'mcpack'] }],
+        });
+        return result.canceled ? [] : result.filePaths;
+      }
+      case 'official': {
+        if (current.workMode !== 'java' || !getVersionService().data.java.some(v => v.id === request.version)) {
+          throw Error('请选择有效的 Java 版本。');
+        }
+        const source = process.env.LINGHUE_SMOKE === '1' ? 'local' : getHomeService().state().preferences.vanillaSource;
+        const result = await ensureOfficialClientJar(request.version, path.join(app.getPath('userData'), 'minecraft'),
+          (input, init) => net.fetch(input, init), undefined, undefined, undefined, { source, env: process.env });
+        if (result.version !== request.version) throw Error('未找到指定客户端 ' + request.version + '，请手动选择文件。');
+        return result.jarPath;
+      }
+      case 'scanSync':
+      case 'sync': {
+        const version = current.config.settings.exportTargets.find(t => t.edition === 'bedrock')?.version ?? '1.21.0';
+        return maintainSync(current, request, getVersionService().data,
+          await getBedrockExportContext([{ edition: 'bedrock', version }]));
+      }
+      case 'scanMerge':
+      case 'merge': return maintainMerge(current, request);
+      case 'scanUpgrade':
+      case 'upgrade': return maintainUpgrade(current, request);
+      case 'size': return analyzePackSize(current);
+      case 'history': return listMaintenanceHistory(current);
+      case 'undo': return undoMaintenance(current, request.id);
+      default: throw Error('未知的资源维护操作。');
+    }
+  }, true));
+
   ipcMain.handle(IPC.projectResourceEdits, wrap(async (root: string, edits: ResourceEdit[]) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
@@ -1032,11 +1214,13 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(IPC.projectResourceRenamePreview, wrap(async (root: string, from: string, name: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
+    await verifyProject(current);
     return (await planResourceRename(current, from, name)).preview;
   }));
   ipcMain.handle(IPC.projectResourceRename, wrap(async (root: string, from: string, name: string, revision: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
+    await verifyProject(current);
     const { preview, edits } = await planResourceRename(current, from, name);
     if (preview.revision !== revision || preview.warnings.length) throw new Error('引用或目标文件已变化，请重新检查');
     await current.applyResourceRename(edits, preview.moves);
@@ -1045,11 +1229,13 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(IPC.projectResourceReferences, wrap(async (root: string, path: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
+    await verifyProject(current);
     return findResourceReferences(current, path);
   }));
   ipcMain.handle(IPC.projectResourceRenameUndo, wrap(async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
+    await verifyProject(current);
     return current.undoResourceRename();
   }, true));
   ipcMain.handle(IPC.projectResourceRenameUndoPaths, wrap(async (root: string) => {
@@ -1111,7 +1297,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   ipcMain.handle(
     IPC.snapshotCreate,
     wrap(async (note?: string, onlyIfChanged = false) => {
-      const meta = await snapshots.createSnapshot(requireStore(), note ?? '', onlyIfChanged);
+      const current = requireStore();
+      await verifyProject(current);
+      const meta = await snapshots.createSnapshot(current, note ?? '', onlyIfChanged);
       if (!meta) return null;
       getLogService().info(
         'snapshot',
@@ -1130,13 +1318,18 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.snapshotDiff,
-    wrap(async (snapshotId: string) => snapshots.diffSnapshot(requireStore(), snapshotId)),
+    wrap(async (snapshotId: string) => {
+      const current = requireStore();
+      await verifyProject(current);
+      return snapshots.diffSnapshot(current, snapshotId);
+    }),
   );
 
   ipcMain.handle(
     IPC.snapshotRestoreAll,
     wrap(async (snapshotId: string) => {
       const current = requireStore();
+      await verifyProject(current);
       await snapshots.restoreAll(current, snapshotId);
       updateWindowTitle(current);
       return current.sessionInfo();
@@ -1172,6 +1365,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
       if (result.canceled || !result.filePath) return { outputPath: null, written: false };
+      await verifyProject(current);
       await snapshots.exportReport(current, snapshotId, format, result.filePath);
       return { outputPath: result.filePath, written: true };
     }),
@@ -1386,9 +1580,6 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
           ? `手动检查：发现 v${next.info.latestVersion}`
           : `手动检查：已是最新版本 v${service.current}`,
       );
-      if (next.info && service.shouldOffer(next.info)) {
-        emit({ type: 'update:available', info: { ...next.info, source: 'github' } });
-      }
       return next;
     }),
   );
@@ -1411,38 +1602,14 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     wrap(async () => getUpdateService().resetSkip()),
   );
 
-  ipcMain.handle(
-    IPC.updateDownload,
-    wrap(async (info: Parameters<UpdateService['download']>[0]) => {
-      const service = getUpdateService();
-      getLogService().info('update', `开始下载 v${info.latestVersion}`, info.asset?.name ?? '无安装包资产');
-      try {
-        const result = await service.download(info, (progress) => {
-          emit({ type: 'update:progress', progress });
-        });
-        getLogService().info(
-          'update',
-          `更新包下载完成：${result.filePath}`,
-          `SHA-256 ${result.sha256}（发布签名和文件摘要已验证）`,
-        );
-        emit({ type: 'update:downloaded', result });
-        return result;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        getLogService().error('update', '更新包下载失败', message);
-        emit({ type: 'update:error', message });
-        throw error;
-      }
-    }),
-  );
+  ipcMain.handle(IPC.updateDownload, wrap(async (info: UpdateInfo) => stageUpdate(info)));
 
   ipcMain.handle(
     IPC.updateInstall,
     wrap(async (filePath: string) => {
-      getLogService().info('update', '启动安装程序', filePath);
-      await getUpdateService().install(filePath);
-      // Give the installer a moment to start before closing the current app.
-      setTimeout(() => app.quit(), 900);
+      if (pendingUpdate?.filePath !== filePath) throw new Error('请选择已验证的更新');
+      await applyPendingUpdate(true);
+      app.quit();
       return true;
     }),
   );
@@ -1487,9 +1654,11 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.referenceCopyToProject,
-    wrap(async (paths: string[], options?: { overwrite?: boolean }) =>
-      reference.copyReferenceToProject(requireStore(), paths, options),
-    ),
+    wrap(async (paths: string[], options?: { overwrite?: boolean }) => {
+      const current = requireStore();
+      await verifyProject(current);
+      return reference.copyReferenceToProject(current, paths, options);
+    }, true),
   );
 
   ipcMain.handle(
@@ -1557,15 +1726,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     IPC.appOpenPath,
-    wrap(async (targetPath: string) => {
-      await closeCurrent();
-      store = await ProjectStore.open(targetPath);
-      await prepareWorkModeWorkspace(store);
-      attachStoreEvents(store);
-      await recordSession(store);
-      scheduleMinecraftReference(store);
-      return store.sessionInfo();
-    }),
+    wrap(async (targetPath: string) => openWorkspace(targetPath), true),
   );
 }
 

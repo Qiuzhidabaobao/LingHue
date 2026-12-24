@@ -36,12 +36,16 @@ import {
   removeDir,
   resolveWithin,
   walkDirectories,
-  walkFiles,
   writeFileAtomic,
 } from '../utils/fsx';
 import { hashBytes } from '../utils/hash';
+import { textureSourcePath } from './textureSources';
 import { normalizePbrMaterial, type ResourceEdit } from '@shared/resourceTools';
-import { assertPackFile, auditPackDirectory, resolvePackFile, type PackSecurityWarning } from './packSecurity';
+import { assertPackFile, resolvePackFile, type PackSecurityWarning } from './packSecurity';
+import {
+  checkIndexRoot, emptyCheck, loadIndex, openInitialIndex, persistIndex, scanProjectIndex,
+  setIndexCacheDirectory, writtenStamp, type ProjectIndex, type IndexCheckResult,
+} from './projectIndex';
 import { jsonToBytes } from '../utils/zip';
 import { readZipFile } from '../utils/readZipFile';
 import { recoverInterruptedRestore, replaceProjectDirectory } from './snapshotSwap';
@@ -81,6 +85,8 @@ const PROJECT_EDITORS: ProjectEditorView[] = [
   'preview',
   'queue',
   'diff',
+  'atlas',
+  'maintenance',
   'resource-tools',
   'reference',
 ];
@@ -201,6 +207,8 @@ function normalizeModelGroups(raw: unknown): Record<string, ModelElementGroup[]>
 }
 
 export interface ProjectStoreOptions {
+  /** Interactive open only. Complete the disk check before any whole-project operation. */
+  deferIndexCheck?: boolean;
   onPackWarning?: PackSecurityWarning;
   /** Kept for API compatibility; folder projects write directly to disk. */
   workRoot?: string;
@@ -285,6 +293,24 @@ export class ProjectStore {
   private listeners = new Map<StoreEvent, Set<(...args: unknown[]) => void>>();
   private referenceCache: Map<string, Uint8Array> | null = null;
   private closed = false;
+  private stamps = new Map<string, string>();
+  private fileView?: FileEntry[];
+  private partial = false;
+  private pendingCheck = false;
+  private indexVersion = 0;
+  private writerCount = 0;
+  private pendingWrites: Promise<void> = Promise.resolve();
+  private indexJob?: Promise<IndexCheckResult>;
+  private cacheJob?: Promise<void>;
+  private cacheTimer?: ReturnType<typeof setTimeout>;
+  private cacheDirty = false;
+  private packWarning?: PackSecurityWarning;
+  private referenceManifestJob?: Promise<ReferenceManifest | null>;
+  private referenceSummaryJob?: Promise<ReferenceSummary | null>;
+
+  static setIndexCacheDirectory(dir?: string): void { setIndexCacheDirectory(dir); }
+  get indexCheckPending(): boolean { return this.pendingCheck; }
+  get partialIndex(): boolean { return this.partial; }
 
   private constructor(root: string, config: ProjectConfig) {
     this.rootPathValue = root;
@@ -471,8 +497,13 @@ export class ProjectStore {
       return ProjectStore.open(migrated, options);
     }
 
-    await auditPackDirectory(resolved, options.onPackWarning, true);
+    await checkIndexRoot(resolved);
     const configPath = path.join(resolved, PROJECT_INTERNAL_DIR, 'project.json');
+    const known = await pathExists(configPath);
+    const deferred = known && options.deferIndexCheck === true;
+    const cached = known ? await loadIndex(resolved) : null;
+    // New imports are fully checked before any project file is created.
+    const scan = deferred ? undefined : await scanProjectIndex(resolved, cached ?? undefined, undefined, options.onPackWarning);
     let config: ProjectConfig | null = null;
     // 旧 config 没有 workMode 时需要按磁盘内容补全并写回。
     let configNeedsPersist = false;
@@ -504,11 +535,23 @@ export class ProjectStore {
     }
 
     const store = new ProjectStore(resolved, config);
+    store.packWarning = options.onPackWarning;
+    store.pendingCheck = deferred;
+    store.partial = deferred && !cached;
+    if (scan) {
+      store.installIndex(scan.index);
+      store.cacheDirty = !cached || !!scan.check.hashed || cached.files.size !== scan.index.files.size ||
+        !store.sameDirectories(cached.directories);
+    } else {
+      const initial = await openInitialIndex(resolved, cached, config.uiState?.activePath ?? null);
+      store.installIndex(initial.index);
+      store.cacheDirty = initial.dirty;
+    }
     await ensureDir(store.internalRoot);
     if (store.workMode === 'bedrock') {
       // 基岩项目没有 pack.mcmeta；packMeta 用空对象占位，避免调用方判空出错。
       store.packMetaValue = { pack: {} };
-      await store.persistConfig();
+      if (!known || configNeedsPersist) await store.persistConfig();
     } else {
       await store.loadPackMeta();
       if (!config.packVersionExplicit && (!(await pathExists(configPath)) || config.packVersion === DEFAULT_PACK_VERSION)) {
@@ -523,7 +566,7 @@ export class ProjectStore {
       if (!(await pathExists(configPath)) || configNeedsPersist) await store.persistConfig();
       await store.ensurePackMcmeta();
     }
-    await store.rebuildIndex();
+    if (!deferred) await store.flushIndexCache();
     store.dirtyFlag = false;
     return store;
   }
@@ -536,9 +579,9 @@ export class ProjectStore {
   static async looksLikePack(dir: string): Promise<boolean> {
     if (await pathExists(path.join(dir, 'pack.mcmeta'))) return true;
     if (await pathExists(path.join(dir, 'assets'))) return true;
-    // 基岩资源包：根 manifest.json + textures / texts / models / sounds 任一目录。
+    // 基岩资源包也可能只有界面文件。
     if (await pathExists(path.join(dir, 'manifest.json'))) {
-      for (const child of ['textures', 'texts', 'models', 'sounds']) {
+      for (const child of ['textures', 'texts', 'models', 'sounds', 'ui']) {
         if (await pathExists(path.join(dir, child))) return true;
       }
     }
@@ -599,6 +642,8 @@ export class ProjectStore {
 
   /** Copies this project (pack + metadata) to a new folder and re-points the store. */
   async saveAs(targetDirPath: string): Promise<void> {
+    if (this.indexCheckPending) await this.reconcileIndex();
+    await this.flushIndexCache();
     const target = path.resolve(targetDirPath);
     if (await pathExists(target)) {
       const entries = await fs.readdir(target).catch(() => [] as string[]);
@@ -610,6 +655,7 @@ export class ProjectStore {
     await removeDir(path.join(target, PROJECT_INTERNAL_DIR, 'work-modes'));
     // 工作目录自身的转换记录也不属于新的独立项目。
     await fs.rm(path.join(target, PROJECT_INTERNAL_DIR, 'conversion.json'), { force: true });
+    this.indexVersion++;
     this.rootPathValue = target;
     // 另存为一个工作目录时，副本应成为独立项目，而不是继续指回原项目的工作目录。
     if (this.configValue.modePairPath) {
@@ -627,8 +673,9 @@ export class ProjectStore {
   // -- pack.mcmeta ----------------------------------------------------------
 
   private async loadPackMeta(): Promise<void> {
+    const file = await resolvePackFile(this.root, 'pack.mcmeta');
     try {
-      const raw: unknown = JSON.parse(await fs.readFile(this.packMcmetaPath, 'utf8'));
+      const raw: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
       this.packMetaValue = parsePackMeta(raw);
     } catch {
       this.packMetaValue = { pack: {} };
@@ -638,11 +685,15 @@ export class ProjectStore {
   }
 
   private async writePackMetaFile(meta: PackMeta): Promise<void> {
+    return this.indexMutation(() => this.writePackMetaContent(meta));
+  }
+
+  private async writePackMetaContent(meta: PackMeta): Promise<void> {
     // 基岩项目根没有 pack.mcmeta：整体 no-op，避免污染基岩包。
     if (this.workMode === 'bedrock') return;
     const next = this.withPackIdentity(meta);
     const serialized = serializePackMeta(next);
-    await writeFileAtomic(this.packMcmetaPath, serialized);
+    await writeFileAtomic(await resolvePackFile(this.root, 'pack.mcmeta'), serialized);
     this.packMetaValue = next;
     const data = new TextEncoder().encode(serialized);
     this.index.set('pack.mcmeta', {
@@ -650,6 +701,7 @@ export class ProjectStore {
       size: data.byteLength,
       hash: hashBytes(data),
     });
+    await this.rememberWrite(this.index.get('pack.mcmeta')!);
     const format = next.pack?.pack_format ?? toFormatVersion(next.pack?.min_format);
     if (typeof format === 'number' && Number.isFinite(format)) this.packFormatValue = format;
   }
@@ -809,34 +861,177 @@ export class ProjectStore {
   }
 
   private async persistConfig(): Promise<void> {
-    await ensureDir(this.internalRoot);
-    await writeFileAtomic(path.join(this.internalRoot, 'project.json'), jsonToBytes(this.configValue));
+    const file = await resolvePackFile(this.root, PROJECT_INTERNAL_DIR + '/project.json');
+    await writeFileAtomic(file, jsonToBytes(this.configValue));
   }
 
   // -- index / files --------------------------------------------------------
 
-  private async rebuildIndex(): Promise<void> {
-    const all = await walkFiles(this.rootPathValue);
-    const next = new Map<string, FileEntry>();
-    for (const rel of all) {
-      if (isInternalPath(rel)) continue;
-      const abs = path.join(this.rootPathValue, ...rel.split('/'));
-      let stat;
-      try {
-        stat = await fs.stat(abs);
-      } catch {
+  private installIndex(next: ProjectIndex) {
+    this.index = next.files;
+    this.stamps = next.stamps;
+    this.directoriesValue = next.directories;
+    this.fileView = undefined;
+  }
+
+  private indexState(): ProjectIndex {
+    return { files: this.index, stamps: this.stamps, directories: this.directoriesValue };
+  }
+
+  private sameDirectories(other: string[]): boolean {
+    return other.length === this.directoriesValue.length && other.every((dir, i) => dir === this.directoriesValue[i]);
+  }
+
+  private scheduleIndexCache() {
+    this.cacheDirty = true;
+    if (this.cacheTimer) clearTimeout(this.cacheTimer);
+    if (this.closed || this.pendingCheck) return;
+    this.cacheTimer = setTimeout(() => { void this.flushIndexCache(); }, 1200);
+    this.cacheTimer.unref();
+  }
+
+  private async flushIndexCache(): Promise<void> {
+    if (this.cacheTimer) clearTimeout(this.cacheTimer);
+    this.cacheTimer = undefined;
+    if (this.cacheJob) await this.cacheJob;
+    if (!this.cacheDirty || this.pendingCheck || this.writerCount) return;
+    const version = this.indexVersion;
+    const root = this.root;
+    const live = () => version === this.indexVersion && this.root === root && !this.writerCount && !this.pendingCheck;
+    const job = persistIndex(root, this.indexState(), live).then(() => {
+      if (live()) this.cacheDirty = false;
+    }).catch(() => {
+      // An index is dispensable. A read-only profile or a full disk must not
+      // make a successful file save appear to have failed.
+    });
+    this.cacheJob = job;
+    await job;
+    if (this.cacheJob === job) this.cacheJob = undefined;
+  }
+
+  // Every file/directory edit invalidates an in-flight scan. The editor never
+  // waits behind a walk; the scanner retries from the new in-memory baseline.
+  private async indexMutation<T>(write: () => Promise<T>): Promise<T> {
+    if (this.closed) throw Error('项目已关闭');
+    this.indexVersion++;
+    this.writerCount++;
+    // Serialize compare-and-write guards, but never wait for a background scan.
+    const task = this.pendingWrites.then(async () => {
+      await this.checkProjectRoot();
+      return write();
+    });
+    this.pendingWrites = task.then(() => undefined, () => undefined);
+    try { return await task; }
+    finally {
+      this.writerCount--;
+      this.indexVersion++;
+      this.fileView = undefined;
+      this.scheduleIndexCache();
+    }
+  }
+
+  private async checkProjectRoot() {
+    const stat = await fs.lstat(this.root);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('材质包安全检查已阻止项目目录联接');
+  }
+
+  private async checkPendingWrite(name: string, absolute: string) {
+    if (!this.pendingCheck) return;
+    const original = this.index.get(name);
+    if (!original || hashBytes(await fs.readFile(absolute)) !== original.hash) {
+      throw Error('文件已变化或仍待核对，请刷新后重试：' + name);
+    }
+  }
+
+  private async rememberWrite(file: FileEntry) {
+    const version = this.indexVersion;
+    const stamp = await writtenStamp(resolveWithin(this.root, file.path), file.size);
+    if (stamp && version === this.indexVersion && this.index.get(file.path) === file) this.stamps.set(file.path, stamp);
+    else this.stamps.delete(file.path);
+  }
+
+  private includeParents(name: string) {
+    const parts = name.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0,i).join('/');
+      if (!this.directoriesValue.includes(dir)) {
+        this.directoriesValue.push(dir);
+        this.directoriesValue.sort((a,b) => a.localeCompare(b));
+      }
+    }
+  }
+
+  private async runIndexCheck(full: boolean, persist: boolean): Promise<IndexCheckResult> {
+    const root = this.root;
+    this.pendingCheck = true;
+    const closed = () => this.closed || this.root !== root;
+    while (!closed()) {
+      if (this.writerCount) {
+        await new Promise(resolve => setTimeout(resolve, 16));
         continue;
       }
-      if (!stat.isFile()) continue;
-      const data = await fs.readFile(abs);
-      next.set(rel, { path: rel, size: stat.size, hash: hashBytes(data) });
+      const version = this.indexVersion;
+      const invalidated = () => closed() || version !== this.indexVersion;
+      try {
+        const { index, check } = await scanProjectIndex(root, full ? undefined : this.indexState(), invalidated, this.packWarning);
+        if (invalidated()) continue;
+        const previousMeta = this.index.get('pack.mcmeta')?.hash;
+        const nextMeta = index.files.get('pack.mcmeta')?.hash;
+        const changed = this.partial || this.index.size !== index.files.size || !this.sameDirectories(index.directories)
+          || [...index.files].some(([name, row]) => this.index.get(name)?.hash !== row.hash);
+        let meta: PackMeta | undefined;
+        if (this.workMode === 'java' && nextMeta !== previousMeta) {
+          meta = { pack: {} };
+          if (nextMeta) {
+            const data = await this.readFile('pack.mcmeta');
+            try { meta = parsePackMeta(JSON.parse(strFromU8(data))); } catch { /* Keep invalid metadata editable. */ }
+          }
+        }
+        if (invalidated()) continue;
+        if (meta) {
+          this.packMetaValue = meta;
+          this.packFormatValue = meta.pack.pack_format ?? toFormatVersion(meta.pack.min_format) ?? this.packFormatValue;
+        }
+        if (changed || full) this.installIndex(index);
+        else this.stamps = index.stamps;
+        this.partial = false;
+        this.pendingCheck = false;
+        if (changed || check.hashed || full) this.cacheDirty = true;
+        if (persist) await this.flushIndexCache();
+        return { ...check, changed, cancelled: closed() };
+      } catch (error) {
+        if (invalidated()) continue;
+        throw error;
+      }
     }
-    this.index = next;
-    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((rel) => !isInternalPath(rel));
+    return { ...emptyCheck(), cancelled: true };
+  }
+
+  /** Coalesce concurrent callers. Pass true for a new external-change check. */
+  reconcileIndex(force = false): Promise<IndexCheckResult> {
+    if (this.closed) return Promise.resolve({ ...emptyCheck(), cancelled: true });
+    if (this.indexJob) return this.indexJob;
+    if (!force && !this.pendingCheck) return Promise.resolve(emptyCheck());
+    const job = this.runIndexCheck(false, true).finally(() => {
+      if (this.indexJob === job) this.indexJob = undefined;
+    });
+    this.indexJob = job;
+    return job;
+  }
+
+  /** Explicit full rebuild, independent of cached filesystem stamps. */
+  private async rebuildIndex(persist = true): Promise<void> {
+    if (this.indexJob) await this.indexJob.catch(() => undefined);
+    const job = this.runIndexCheck(true, persist).finally(() => {
+      if (this.indexJob === job) this.indexJob = undefined;
+    });
+    this.indexJob = job;
+    if ((await job).cancelled) throw Error('项目已关闭或切换');
   }
 
   listFiles(): FileEntry[] {
-    return [...this.index.values()].sort((a, b) => a.path.localeCompare(b.path));
+    this.fileView ??= [...this.index.values()].sort((a, b) => a.path.localeCompare(b.path));
+    return this.fileView.slice();
   }
 
   /** Directories (POSIX relative) including empty overlay/asset folders. */
@@ -857,20 +1052,26 @@ export class ProjectStore {
 
   async readFile(rel: string): Promise<Uint8Array> {
     const safe = this.assertProjectFile(rel);
+    await this.checkProjectRoot();
     const data = await fs.readFile(await resolvePackFile(this.rootPathValue, safe));
     assertPackFile(safe, data);
     return data;
   }
 
   async writeFile(rel: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard): Promise<FileEntry> {
+    return this.indexMutation(() => this.writeIndexedFile(rel, data, guard));
+  }
+
+  private async writeIndexedFile(rel: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard): Promise<FileEntry> {
     const safe = this.assertProjectFile(rel);
     if (guard && guard.projectPath !== this.filePath) throw new Error('项目已切换，请重新打开原项目。');
     assertPackFile(safe, data);
     const abs = await resolvePackFile(this.rootPathValue, safe);
     await ensureDir(path.dirname(abs));
-    if (guard?.original === null) {
+    if (guard?.original === null || (!guard && !this.index.has(safe))) {
       await fs.writeFile(abs, data, { flag: 'wx' });
     } else {
+      if (!guard) await this.checkPendingWrite(safe, abs);
       if (guard && (await fs.readFile(abs, 'utf8')).replace(/^\uFEFF/, '') !== guard.original) {
         throw new Error('文件已在其他地方修改，已停止写入。请先复制草稿或重新读取。');
       }
@@ -878,11 +1079,13 @@ export class ProjectStore {
     }
     const entry: FileEntry = { path: safe, size: data.byteLength, hash: hashBytes(data) };
     this.index.set(safe, entry);
+    this.includeParents(safe);
+    await this.rememberWrite(entry);
     if (safe === 'pack.mcmeta' && this.workMode === 'java') {
       await this.loadPackMeta();
       // Keep the semantic version / game version fields authoritative even
       // when pack.mcmeta is edited through the JSON or text editor.
-      await this.writePackMetaFile(this.packMetaValue);
+      await this.writePackMetaContent(this.packMetaValue);
       // Editing pack.mcmeta directly (JSON form / text editor) follows the same
       // overlay-directory rule as the project settings dialog.
       await this.ensureOverlayDirectories();
@@ -894,36 +1097,77 @@ export class ProjectStore {
   }
 
   async deleteFile(rel: string): Promise<void> {
+    return this.indexMutation(() => this.deleteIndexedFile(rel));
+  }
+
+  private async deleteIndexedFile(rel: string): Promise<void> {
     const safe = this.assertProjectFile(rel);
-    await fs.rm(await resolvePackFile(this.rootPathValue, safe), { force: true });
+    const absolute = await resolvePackFile(this.rootPathValue, safe);
+    await this.checkPendingWrite(safe, absolute);
+    await fs.rm(absolute, { force: true });
     this.index.delete(safe);
+    this.stamps.delete(safe);
     this.touch();
   }
 
   async renameFile(from: string, to: string): Promise<FileEntry> {
+    return this.indexMutation(() => this.renameIndexedFile(from, to));
+  }
+
+  private async renameIndexedFile(from: string, to: string): Promise<FileEntry> {
     const fromSafe = this.assertProjectFile(from);
     const toSafe = this.assertProjectFile(to);
     if (this.index.has(toSafe)) throw new Error(`目标文件已存在：${toSafe}`);
-    assertPackFile(toSafe, await this.readFile(fromSafe));
+    const original = await this.readFile(fromSafe);
+    if (this.pendingCheck && this.index.get(fromSafe)?.hash !== hashBytes(original)) {
+      throw Error('文件已变化或仍待核对，请刷新后重试：' + fromSafe);
+    }
+    assertPackFile(toSafe, original);
+    const png = /\.png$/i.test(fromSafe) && /\.png$/i.test(toSafe);
+    if (png && fromSafe.toLowerCase() !== toSafe.toLowerCase()) {
+      // Use exactly the same preflight, private source moves and rollback as linked renames.
+      await this.applyIndexedEdits([
+        { path: toSafe, data: original, expectedHash: null },
+        { path: fromSafe, data: null, expectedHash: hashBytes(original) },
+      ], [{ from: fromSafe, to: toSafe }]);
+      return this.index.get(toSafe)!;
+    }
     const fromAbs = await resolvePackFile(this.rootPathValue, fromSafe);
     const toAbs = await resolvePackFile(this.rootPathValue, toSafe);
+    // A partial or stale index cannot authorize replacing a path on disk.
+    if (path.relative(fromAbs, toAbs) && await pathExists(toAbs)) throw Error('目标文件已存在：' + toSafe);
     await ensureDir(path.dirname(toAbs));
     await fs.rename(fromAbs, toAbs);
-    const existing = this.index.get(fromSafe);
+    if (png) {
+      // A Windows case-only rename addresses one physical PNG, but its private keys differ.
+      try {
+        await this.applyIndexedEdits([], [{ from: fromSafe, to: toSafe }]);
+      } catch (error) {
+        await fs.rename(toAbs, fromAbs);
+        throw error;
+      }
+    }
     this.index.delete(fromSafe);
+    this.stamps.delete(fromSafe);
     const stat = await fs.stat(toAbs);
     const entry: FileEntry = {
       path: toSafe,
       size: stat.size,
-      hash: existing?.hash ?? hashBytes(await fs.readFile(toAbs)),
+      hash: hashBytes(original),
     };
     this.index.set(toSafe, entry);
+    this.includeParents(toSafe);
+    await this.rememberWrite(entry);
     this.touch();
     return entry;
   }
 
   /** Creates an empty project folder (visible even without any files). */
   async createFolder(rel: string): Promise<void> {
+    return this.indexMutation(() => this.createIndexedFolder(rel));
+  }
+
+  private async createIndexedFolder(rel: string): Promise<void> {
     const safe = this.assertProjectFile(rel);
     const abs = await resolvePackFile(this.rootPathValue, safe);
     if (await pathExists(abs)) {
@@ -932,12 +1176,16 @@ export class ProjectStore {
       return;
     }
     await ensureDir(abs);
-    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((dir) => !isInternalPath(dir));
+    this.includeParents(safe + '/');
     this.touch();
   }
 
   /** Replaces the whole pack content (used by snapshot restore). */
   async replaceAllFiles(files: Array<{ path: string; data: Uint8Array }>): Promise<void> {
+    return this.indexMutation(() => this.replaceIndexedFiles(files));
+  }
+
+  private async replaceIndexedFiles(files: Array<{ path: string; data: Uint8Array }>): Promise<void> {
     const targets = new Map<string, Uint8Array>();
     for (const file of files) {
       const safe = this.assertProjectFile(file.path);
@@ -964,7 +1212,9 @@ export class ProjectStore {
         await replacement.loadPackMeta();
         await replacement.writePackMetaFile(replacement.packMetaValue);
       }
-      await replacement.rebuildIndex();
+      await replacement.rebuildIndex(false);
+      replacement.cacheDirty = false; // Staging paths must never acquire a profile receipt.
+      await replacement.close();
 
       // Keep configuration, reference and snapshot history, work modes and
       // other hidden project metadata alongside the restored resource files.
@@ -981,8 +1231,7 @@ export class ProjectStore {
       }
     });
 
-    this.index = replacement.index;
-    this.directoriesValue = replacement.directoriesValue;
+    this.installIndex(replacement.indexState());
     this.packMetaValue = replacement.packMetaValue;
     this.packFormatValue = replacement.packFormatValue;
     this.touch();
@@ -994,12 +1243,17 @@ export class ProjectStore {
   }
 
   async scanSnapshotFiles(): Promise<FileEntry[]> {
-    await this.rebuildIndex();
+    const outcome = await this.reconcileIndex(true);
+    if (outcome.cancelled) throw Error('项目已关闭或切换');
     if (this.workMode === 'java') await this.loadPackMeta();
     return this.listFiles();
   }
 
   async applyResourceEdits(edits: ResourceEdit[], moves: ReadonlyArray<{ from: string; to: string }> = []): Promise<void> {
+    return this.indexMutation(() => this.applyIndexedEdits(edits, moves));
+  }
+
+  private async applyIndexedEdits(edits: ResourceEdit[], moves: ReadonlyArray<{ from: string; to: string }> = []): Promise<void> {
     const seen = new Set<string>();
     const prepared = [];
     for (const edit of edits) {
@@ -1018,6 +1272,29 @@ export class ProjectStore {
       prepared.push({ ...edit, path, absolute, original });
     }
     const renamed = new Map(moves.map(({ from, to }) => [from, to]));
+    // Source documents and recovery drafts travel with the PNG in either direction.
+    // A stale target may belong to an older deleted texture. Never overwrite that work.
+    const privatePaths = new Set<string>();
+    for (const [from, to] of renamed) {
+      if (!/\.png$/i.test(from) || !/\.png$/i.test(to) || from === to) continue;
+      for (const kind of ['saved', 'draft'] as const) {
+        const source = PROJECT_INTERNAL_DIR + '/' + textureSourcePath(from, kind);
+        const target = PROJECT_INTERNAL_DIR + '/' + textureSourcePath(to, kind);
+        const absolute = await resolvePackFile(this.rootPathValue, source);
+        const destination = await resolvePackFile(this.rootPathValue, target);
+        if (privatePaths.has(target) || await pathExists(destination)) {
+          throw new Error('目标路径已有分层原稿或恢复草稿，未覆盖任何文件，请换用其他名称：' + to);
+        }
+        privatePaths.add(target);
+        const original = await fs.readFile(absolute).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (original === null) continue;
+        prepared.push({ path: target, absolute: destination, original: null, expectedHash: null, data: original });
+        prepared.push({ path: source, absolute, original, expectedHash: hashBytes(original), data: null });
+      }
+    }
     const groups = this.configValue.materialGroups;
     let nextConfig: ProjectConfig | undefined;
     if (groups && renamed.size) {
@@ -1045,6 +1322,10 @@ export class ProjectStore {
     try {
       for (const edit of prepared) {
         if (edit.data === null) await fs.unlink(edit.absolute);
+        else if (edit.original === null) {
+          await ensureDir(path.dirname(edit.absolute));
+          await fs.writeFile(edit.absolute, edit.data, { flag: 'wx' });
+        }
         else await writeFileAtomic(edit.absolute, edit.data);
         applied.push(edit);
       }
@@ -1070,11 +1351,21 @@ export class ProjectStore {
 
     for (const { path, data } of prepared) {
       if (isInternalPath(path)) continue;
+      this.stamps.delete(path);
       if (data === null) this.index.delete(path);
-      else this.index.set(path, { path, size: data.byteLength, hash: hashBytes(data) });
+      else {
+        this.index.set(path, { path, size: data.byteLength, hash: hashBytes(data) });
+        this.includeParents(path);
+      }
     }
     if (nextConfig) this.configValue = nextConfig;
-    this.directoriesValue = (await walkDirectories(this.rootPathValue)).filter((relative) => !isInternalPath(relative));
+    // Reuse the write hashes on the next scan while keeping bulk metadata I/O bounded.
+    for (let i = 0; i < edits.length; i += 8) {
+      await Promise.all(edits.slice(i, i + 8).map(edit => {
+        const entry = this.index.get(edit.path);
+        if (entry) return this.rememberWrite(entry);
+      }));
+    }
     this.touch();
   }
 
@@ -1157,7 +1448,7 @@ export class ProjectStore {
   // -- snapshots / reference storage shared with services -------------------
 
   async loadSnapshotManifest(): Promise<SnapshotManifest> {
-    const target = path.join(this.snapshotsRoot, 'manifest.json');
+    const target = await resolvePackFile(this.root, PROJECT_INTERNAL_DIR + '/snapshots/manifest.json');
     try {
       const parsed = JSON.parse(await fs.readFile(target, 'utf8')) as SnapshotManifest;
       if (!parsed || !Array.isArray(parsed.snapshots)) throw new Error('bad manifest');
@@ -1169,8 +1460,8 @@ export class ProjectStore {
   }
 
   async saveSnapshotManifest(manifest: SnapshotManifest): Promise<void> {
-    await ensureDir(this.snapshotsRoot);
-    await writeFileAtomic(path.join(this.snapshotsRoot, 'manifest.json'), jsonToBytes(manifest));
+    const target = await resolvePackFile(this.root, PROJECT_INTERNAL_DIR + '/snapshots/manifest.json');
+    await writeFileAtomic(target, jsonToBytes(manifest));
   }
 
   private async resolveBlob(hash: string): Promise<string> {
@@ -1196,26 +1487,26 @@ export class ProjectStore {
     return pathExists(await this.resolveBlob(hash));
   }
 
-  async loadReferenceManifest(): Promise<ReferenceManifest | null> {
+  loadReferenceManifest(): Promise<ReferenceManifest | null> {
+    return this.referenceManifestJob ??= this.readReferenceManifest();
+  }
+
+  private async readReferenceManifest(): Promise<ReferenceManifest | null> {
+    const file = await resolvePackFile(this.root, PROJECT_INTERNAL_DIR + '/reference/manifest.json');
     try {
-      const parsed = JSON.parse(
-        await fs.readFile(path.join(this.referenceRoot, 'manifest.json'), 'utf8'),
-      ) as ReferenceManifest;
+      const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as ReferenceManifest;
       if (!parsed || !Array.isArray(parsed.files)) return null;
       return parsed;
-    } catch {
-      return null;
-    }
+    } catch { return null; }
   }
 
   async saveReferenceManifest(manifest: ReferenceManifest | null): Promise<void> {
-    if (manifest === null) {
-      await removeDir(this.referenceRoot);
-      this.referenceCache = null;
-      return;
-    }
-    await ensureDir(this.referenceRoot);
-    await writeFileAtomic(path.join(this.referenceRoot, 'manifest.json'), jsonToBytes(manifest));
+    const file = await resolvePackFile(this.root, PROJECT_INTERNAL_DIR + '/reference/manifest.json');
+    if (manifest === null) await removeDir(this.referenceRoot);
+    else await writeFileAtomic(file, jsonToBytes(manifest));
+    this.referenceCache = null;
+    this.referenceManifestJob = Promise.resolve(manifest);
+    this.referenceSummaryJob = undefined;
   }
 
   setReferenceCache(cache: Map<string, Uint8Array> | null): void {
@@ -1226,7 +1517,11 @@ export class ProjectStore {
     return this.referenceCache;
   }
 
-  async referenceSummary(): Promise<ReferenceSummary | null> {
+  referenceSummary(): Promise<ReferenceSummary | null> {
+    return this.referenceSummaryJob ??= this.readReferenceSummary();
+  }
+
+  private async readReferenceSummary(): Promise<ReferenceSummary | null> {
     const manifest = await this.loadReferenceManifest();
     if (!manifest) return null;
     return {
@@ -1241,10 +1536,18 @@ export class ProjectStore {
 
   // -- session info ---------------------------------------------------------
 
-  async sessionInfo(): Promise<ProjectSessionInfo> {
+  async sessionInfo(options: { fast?: boolean } = {}): Promise<ProjectSessionInfo> {
+    const [reference, snapshotCount] = await Promise.all([
+      this.referenceSummary(),
+      options.fast ? 0 : this.loadSnapshotManifest().then(manifest => manifest.snapshots.length),
+    ]);
+    // Read flags, files and directories in one turn. A background scan may
+    // have finished while session metadata was being read.
     const supported = packSupportedRange(this.packMetaValue);
     return {
       filePath: this.rootPathValue,
+      indexPending: this.indexCheckPending,
+      partialIndex: this.partialIndex,
       workMode: this.workMode,
       workRoot: this.rootPathValue,
       packFormat: this.packFormatValue,
@@ -1255,8 +1558,8 @@ export class ProjectStore {
       config: this.configValue,
       files: this.listFiles(),
       directories: this.listDirectories(),
-      reference: await this.referenceSummary(),
-      snapshotCount: (await this.loadSnapshotManifest()).snapshots.length,
+      reference,
+      snapshotCount,
       dirty: this.dirtyFlag,
     };
   }
@@ -1285,10 +1588,16 @@ export class ProjectStore {
     if (this.closed) return;
     this.closed = true;
     this.listeners.clear();
+    await this.pendingWrites;
+    this.referenceCache = null;
+    this.referenceManifestJob = undefined;
+    this.referenceSummaryJob = undefined;
+    await this.flushIndexCache();
   }
 
   touch(): void {
     this.dirtyFlag = true;
+    if (this.writerCount) this.fileView = undefined;
     this.emit('changed');
   }
 

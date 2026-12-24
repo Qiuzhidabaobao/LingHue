@@ -24,12 +24,12 @@ type RailEntry = { kind: 'tool'; tool: ToolEntry } | { kind: 'group'; group: Too
 
 const PENCIL: ToolEntry = { id: 'pencil', label: '铅笔', key: 'B' };
 const ERASER: ToolEntry = { id: 'eraser', label: '橡皮', key: 'E' };
-const FILL: ToolEntry = { id: 'fill', label: '填充', key: 'G', hint: '纯色填充：点击封闭区域上色' };
+const FILL: ToolEntry = { id: 'fill', label: '填充', key: 'G', hint: '点击封闭区域填色' };
 const GRADIENT: ToolEntry = {
   id: 'gradient',
   label: '渐变填充',
   key: 'Shift+G',
-  hint: '渐变填充：拖动画出方向；单击按面板角度填充选区 / 当前帧',
+  hint: '拖动设置渐变方向，单击按设定角度填充',
 };
 const PICKER: ToolEntry = { id: 'picker', label: '取色', key: 'I' };
 const LINE: ToolEntry = { id: 'line', label: '直线', key: 'L' };
@@ -44,19 +44,19 @@ const SELECT_RECT: ToolEntry = {
   id: 'selectRect',
   label: '矩形选择',
   key: 'M',
-  hint: '矩形选择框：拖动框选；Shift 加选，Alt 减选，Ctrl+D 取消',
+  hint: '矩形选区 · Shift 加选 · Alt 减选 · Ctrl+D 取消',
 };
 const SELECT_ELLIPSE: ToolEntry = {
   id: 'selectEllipse',
   label: '圆形选择',
   key: 'Shift+M',
-  hint: '圆形/弧形（椭圆）选择框：拖动框选；Shift 加选，Alt 减选',
+  hint: '椭圆选区 · Shift 加选 · Alt 减选',
 };
 const SELECT_LASSO: ToolEntry = {
   id: 'selectLasso',
   label: '自定义形状选择',
   key: 'Q',
-  hint: '自定义形状选择框：按住拖动勾画任意形状；Shift 加选，Alt 减选',
+  hint: '自由选区 · Shift 加选 · Alt 减选',
 };
 
 /** Groups that can be folded into a single mode button on the rail. */
@@ -88,18 +88,18 @@ const DRAW_ENTRIES: RailEntry[] = [
  * V shortcut; rotate / scale default to T / Shift+T.
  */
 const TRANSFORM_TOOLS: ToolEntry[] = [
-  { id: 'move', label: '移动', key: 'V', hint: '移动选中图层：拖动整幅像素（多选时同时移动）' },
+  { id: 'move', label: '移动', key: 'V', hint: '拖动选中图层' },
   {
     id: 'rotate',
     label: '旋转',
     key: 'T',
-    hint: '旋转选中图层：拖动水平距离，默认 15° 步进；按住 Shift 为 1°',
+    hint: '水平拖动旋转 15° · Shift 微调 1°',
   },
   {
     id: 'scale',
     label: '缩放',
     key: 'Shift+T',
-    hint: '缩放选中图层：拖动水平/垂直距离，默认 0.1 步进；按住 Shift 为 0.01',
+    hint: '拖动缩放 0.1 · Shift 微调 0.01',
   },
 ];
 
@@ -474,7 +474,7 @@ export function EditorToolbar(): React.ReactElement {
 
   const handleReload = async (): Promise<void> => {
     if (!doc) return;
-    if (doc.dirty && !window.confirm('放弃当前未保存的修改并重新读取磁盘上的贴图？')) return;
+    if (doc.dirty && !window.confirm('放弃未保存的修改并重读贴图？')) return;
     await reloadTextureFromDisk();
     notify('info', '已重新读取磁盘贴图', doc.path);
   };
@@ -603,7 +603,7 @@ export function EditorToolbar(): React.ReactElement {
         <button
           type="button"
           className={`lh-tex-rail-btn ${tilePreview ? 'active' : ''}`}
-          title="连续贴图视图（3×3，中间方块可绘制）"
+          title="连续贴图 3×3 · 铅笔和橡皮可跨边"
           aria-label="连续贴图视图"
           aria-pressed={tilePreview}
           onClick={() => state().setTilePreview(!tilePreview)}

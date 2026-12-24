@@ -197,7 +197,7 @@ export function NewFileDialog({
         />
       </div>
       <div className="lh-field">
-        <span>完整路径（相对 source/）</span>
+        <span>文件路径（相对项目根目录）</span>
         <input
           className="lh-mono"
           value={path}
@@ -208,7 +208,7 @@ export function NewFileDialog({
         />
       </div>
       <div className="lh-hint">
-        贴图默认 16×16 透明画布；模型默认 `parent: block/cube_all`，贴图槽指向 `block/&lt;名称&gt;`；创建后自动标记为已修改。
+        默认贴图为 16×16 透明画布，模型为单贴图立方体。
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
@@ -274,10 +274,6 @@ export function NewFolderDialog({
           }}
         />
       </div>
-      <div className="lh-hint">
-        空文件夹也会显示在项目文件树中。版本兼容里声明的 overlay 目录保存时会自动创建
-        <code> assets/minecraft</code> 等标准子目录。
-      </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
   );
@@ -314,7 +310,7 @@ export function NewNamespaceDialog({ onClose }: { onClose(): void }): React.Reac
         await api.project.createFolder(`${base}/${dir}`);
       }
       await useProjectStore.getState().refresh();
-      notify('success', '命名空间已创建', `${base}（用于 mod 内容绘制）`);
+      notify('success', '命名空间已创建', base);
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -356,9 +352,7 @@ export function NewNamespaceDialog({ onClose }: { onClose(): void }): React.Reac
         />
       </div>
       <div className="lh-hint">
-        将创建 <code>assets/&lt;命名空间&gt;/</code> 下的 <code>textures/block</code>、
-        <code>textures/item</code>、<code>models/block</code>、<code>models/item</code>、
-        <code>blockstates</code>、<code>lang</code> 空目录，用于绘制 mod 方块与物品资源。
+        在 <code>assets/&lt;命名空间&gt;/</code> 下创建贴图、模型、方块状态和语言目录。
       </div>
       {error && <div className="lh-inline-error">{error}</div>}
     </Modal>
@@ -444,7 +438,7 @@ export function RenameDialog({
       }
     >
       <div className="lh-field">
-        <span>新路径（相对于资源包根目录）</span>
+        <span>新路径（相对项目根目录）</span>
         <input
           autoFocus
           className="lh-mono"
@@ -454,9 +448,6 @@ export function RenameDialog({
             if (e.key === 'Enter') void doRename();
           }}
         />
-      </div>
-      <div className="lh-hint">
-        {supportsPreview ? '填写新路径即可重命名或移动，确认前会列出要更新的文件。' : '填写目标文件路径。'}
       </div>
       {!canMove && <div className="lh-inline-error">新路径需要保持原资源类型和版本层级。</div>}
       {plan && (
@@ -550,7 +541,7 @@ export function DeleteFileDialog({
         </>
       }
     >
-      <div>确定从项目中删除以下文件？此操作会立即写回项目，可用快照回滚。</div>
+      <div>立即删除以下文件？如有快照，可从快照恢复。</div>
       <div className="lh-mono" style={{ color: 'var(--text-dim)', wordBreak: 'break-all' }}>
         {path}
       </div>
@@ -595,9 +586,26 @@ export function useFileMenu(activePath: string | null): {
       })();
     };
     return [
+      ...(asset?.kind==='texture' && /\.png$/i.test(target) ? [{
+        label: '识别并打开对应模型',
+        onClick: () => {
+          void (async () => {
+            const { projectTransitionBlocker } = await import('../utils/projectTransition');
+            const project = useProjectStore.getState();
+            if (!project.info || project.info.filePath!==info?.filePath || !project.info.files.some(f=>f.path===target)) return;
+            if (target!==project.activePath || project.activeSource!=='project') {
+              const reason = projectTransitionBlocker();
+              if (reason) { notify('warning',reason); return; }
+              project.setActivePath(target,'project');
+              useUiStore.getState().openEditor('texture');
+            }
+            window.dispatchEvent(new Event('linghue:open-texture-model'));
+          })().catch(error=>notify('error','无法识别模型',errorMessage(error)));
+        },
+      }] : []),
       { label: '新建文件…', onClick: () => setNewDir(dir) },
       { label: '新建文件夹…', onClick: () => setNewFolderDir(dir) },
-      { label: '新建命名空间…（mod 内容）', onClick: () => setNamespaceOpen(true) },
+      { label: '新建命名空间…', onClick: () => setNamespaceOpen(true) },
       ...(isFile
         ? [
             { label: '重命名…', onClick: () => setRenameTarget(target) },
@@ -622,7 +630,8 @@ export function useFileMenu(activePath: string | null): {
             { label: '删除…', onClick: () => setDeleteTarget(target), danger: true },
             { label: '', separator: true, onClick: () => undefined },
             { label: '标记为未开始', onClick: mark('todo') },
-            { label: '标记为已修改', onClick: mark('modified') },
+            { label: '标记为已完成', onClick: mark('finished') },
+      { label: '标记为绘制中', onClick: mark('modified') },
             { label: '标记为沿用原版', onClick: mark('vanilla') },
             { label: '', separator: true, onClick: () => undefined },
             ...(assetKind
@@ -650,7 +659,8 @@ export function useFileMenu(activePath: string | null): {
             },
           ]
         : [
-            { label: '标记此目录为已修改', onClick: mark('modified') },
+            { label: '标记此目录为已完成', onClick: mark('finished') },
+      { label: '标记此目录为绘制中', onClick: mark('modified') },
             { label: '标记此目录为沿用原版', onClick: mark('vanilla') },
           ]),
     ];

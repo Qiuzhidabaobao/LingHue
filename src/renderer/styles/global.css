@@ -415,6 +415,11 @@ input[type='checkbox'] {
   color: var(--gold);
 }
 
+.lh-tree-badge.finished {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .lh-tree-badge.vanilla {
   background: rgba(99, 168, 232, 0.14);
   color: var(--info);

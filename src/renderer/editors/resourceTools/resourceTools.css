@@ -97,3 +97,15 @@
 .lh-recolor input[type="color"] { width: 48px; height: 32px; }
 .lh-recolor-images { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
 .lh-recolor-images img { image-rendering: pixelated; object-fit: contain; border: 1px solid var(--lh-border); }
+
+.lh-style-panel{display:grid;gap:10px;padding:14px;background:var(--lh-panel-2);border:1px solid var(--lh-border);border-radius:6px}
+.lh-style-panel .lh-swatch{width:23px;height:23px;cursor:pointer;border-radius:4px;border:1px solid var(--lh-border)}
+.lh-style-panel .lh-swatch:hover{outline:2px solid var(--lh-sage)}
+.lh-style-panel input[type=range]{padding:0;width:130px;accent-color:var(--accent)}
+.lh-tile-source{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
+.lh-tile-source button{font:inherit;color:inherit;cursor:pointer;border:1px solid transparent;display:grid;gap:6px;justify-items:center}
+.lh-tile-source button:hover{border-color:var(--lh-sage)}
+.lh-tile-row img,.lh-tile-source img{height:48px;width:48px;image-rendering:pixelated;object-fit:contain}
+.lh-tile-row input{width:78px}.lh-tile-row span{flex:1}
+.lh-rule-code{background:var(--lh-panel-2);padding:12px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+.lh-resource-tool-body fieldset{min-width:0}

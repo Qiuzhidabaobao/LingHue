@@ -137,8 +137,7 @@ export function RecentProjects({
     if (recents.length === 0) {
       body = (
         <div className="lh-launch-empty">
-          <span className="lh-launch-empty-title">还没有最近项目</span>
-          <span className="lh-launch-empty-hint">新建或打开项目后会显示在这里</span>
+          <span className="lh-launch-empty-title">暂无最近项目</span>
         </div>
       );
     } else {

@@ -28,10 +28,6 @@ function formatNotes(notes: string): string {
     .trim();
 }
 
-/**
- * Startup / manual update prompt. Offers "立即更新" (download + launch the NSIS
- * installer), "暂不更新" (ask again next launch) and "跳过此版本" (persisted).
- */
 export function UpdateDialog(): React.ReactElement | null {
   const open = useUpdateStore((s) => s.open);
   const info = useUpdateStore((s) => s.info);
@@ -41,7 +37,7 @@ export function UpdateDialog(): React.ReactElement | null {
   const downloaded = useUpdateStore((s) => s.downloaded);
   const error = useUpdateStore((s) => s.error);
   const close = useUpdateStore((s) => s.closeDialog);
-  const download = useUpdateStore((s) => s.download);
+  const restarting = useUpdateStore((s) => s.restarting);
   const backgroundDownload = useUpdateStore((s) => s.backgroundDownload);
   const install = useUpdateStore((s) => s.install);
   const skip = useUpdateStore((s) => s.skip);
@@ -54,46 +50,26 @@ export function UpdateDialog(): React.ReactElement | null {
 
   return (
     <Modal
-      title={info ? `发现新版本 v${info.latestVersion}` : '检查更新'}
+      title={downloaded ? `v${downloaded.version} 更新已就绪` : info ? `发现新版本 v${info.latestVersion}` : '检查更新'}
       width={680}
-      onClose={close}
+      onClose={() => { if (!restarting) close(); }}
       footer={
         <>
           {downloaded ? (
             <>
-              <button className="lh-btn ghost" onClick={close}>
-                稍后
-              </button>
-              <button className="lh-btn primary" onClick={() => void install()}>
-                安装并退出
+              <button className="lh-btn ghost" disabled={restarting} onClick={close}>稍后重启</button>
+              <button className="lh-btn primary" disabled={restarting} onClick={() => void install()}>
+                {restarting ? '正在重启…' : '立即重启'}
               </button>
             </>
           ) : (
             <>
-              <button className="lh-btn ghost" onClick={close}>
-                暂不更新
-              </button>
-              <button className="lh-btn ghost" disabled={!info} onClick={() => void skip()}>
-                跳过此版本
-              </button>
-              {info?.asset ? (
-                <>
-                  <button
-                    className="lh-btn ghost"
-                    disabled={downloading || checking}
-                    onClick={() => void backgroundDownload()}
-                    title="后台下载安装包，不退出当前软件；下次启动自动安装"
-                  >
-                    后台更新
-                  </button>
-                  <button className="lh-btn primary" disabled={downloading || checking} onClick={() => void download()}>
-                    {downloading ? `下载中 ${percent}%` : '立即更新'}
-                  </button>
-                </>
-              ) : (
-                <button className="lh-btn primary" onClick={() => void openRelease()}>
-                  打开发布页面
-                </button>
+              <button className="lh-btn ghost" onClick={close}>{downloading ? '继续后台下载' : '关闭'}</button>
+              {!downloading && info?.available && (
+                <button className="lh-btn ghost" onClick={() => void skip()}>跳过此版本</button>
+              )}
+              {!downloading && info?.asset && info.checksumAsset && (
+                <button className="lh-btn primary" disabled={checking} onClick={() => void backgroundDownload()}>后台下载更新</button>
               )}
             </>
           )}
@@ -101,7 +77,7 @@ export function UpdateDialog(): React.ReactElement | null {
       }
     >
       {!info ? (
-        <div className="lh-hint">没有可用的更新信息。</div>
+        <div className="lh-hint">暂无更新信息</div>
       ) : (
         <>
           <div className="lh-dialog-note">
@@ -116,10 +92,12 @@ export function UpdateDialog(): React.ReactElement | null {
             </div>
           </div>
 
-          <div className="lh-section-title" style={{ padding: 0 }}>
-            更新内容
-          </div>
-          <div className="lh-update-notes">{info.notes ? formatNotes(info.notes) : '该版本没有提供更新说明。'}</div>
+          {info.notes?.trim() && (
+            <>
+              <div className="lh-section-title" style={{ padding: 0 }}>更新内容</div>
+              <div className="lh-update-notes">{formatNotes(info.notes)}</div>
+            </>
+          )}
 
           {(downloading || progress) && (
             <div className="lh-field">
@@ -136,18 +114,7 @@ export function UpdateDialog(): React.ReactElement | null {
 
           {downloaded && (
             <div className="lh-dialog-note">
-              <div style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 4 }}>安装包已下载完成</div>
-              <div className="lh-mono" style={{ wordBreak: 'break-all' }}>
-                {downloaded.filePath}
-              </div>
-              <div className="lh-hint" style={{ marginTop: 4 }}>
-                SHA-256：{downloaded.sha256}
-                （发布签名和文件摘要已验证）
-              </div>
-              <div className="lh-hint" style={{ marginTop: 6 }}>
-                点击「安装并退出」会启动安装程序并关闭当前版本；安装完成后重新打开 LingHue 即可。
-                安装包保存于用户数据目录的 <code>updates</code> 文件夹，下次启动会自动检测并安装。
-              </div>
+              安装包已验证。选择「稍后重启」将在退出时安装。
             </div>
           )}
 
@@ -155,7 +122,7 @@ export function UpdateDialog(): React.ReactElement | null {
 
           <div className="lh-hint">
             <button className="lh-btn ghost sm" onClick={() => void openRelease()}>
-              在浏览器中打开发布页面
+              查看发布页
             </button>
           </div>
         </>

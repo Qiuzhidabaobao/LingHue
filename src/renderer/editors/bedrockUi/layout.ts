@@ -42,7 +42,7 @@ function tree(text: string): Node {
   const root = parseTree(text, errors, { allowTrailingComma: true });
   if (!root || errors.length || root.type !== 'object') {
     const line = text.slice(0, errors[0]?.offset ?? 0).split('\n').length;
-    throw Error('无法解析界面，请在文本页检查第 ' + line + ' 行附近的 JSON。');
+    throw Error('请在文本页检查第 ' + line + ' 行附近的 JSON。');
   }
   return root;
 }
@@ -105,7 +105,7 @@ export function change(text: string, path: JSONPath, value: unknown): string {
 }
 
 export function patch(text: string, box: ElementBox, updates: Fields): string {
-  if(box.virtual)throw Error('请打开模板本身进行修改。');
+  if(box.virtual)throw Error('请打开原模板修改。');
   for (const [field, next] of Object.entries(updates)) {
     text = change(text, [...box.path, field], next);
   }
@@ -113,11 +113,11 @@ export function patch(text: string, box: ElementBox, updates: Fields): string {
 }
 
 export function add(text: string, sheet: Sheet, parent: ElementBox | null, kind: string, texture?: string, position?: Pair) {
-  if(parent&&(parent.virtual||parent.inherited&&!Array.isArray(parent.raw.controls)))throw Error('请打开模板本身添加元素。');
+  if(parent&&(parent.virtual||parent.inherited&&!Array.isArray(parent.raw.controls)))throw Error('请在原模板中添加元素。');
   const path = parent ? [...parent.path,'controls'] : sheet.path;
   if (!path.length) throw Error('请先选择一个容器。');
   const node = findNodeAtLocation(tree(text), path);
-  if (node && node.type !== 'array') throw Error('这个控件的子元素由游戏动态生成。');
+  if (node && node.type !== 'array') throw Error('子元素由游戏动态生成。');
   const entries = node ? read(node) as unknown[] : [];
   const used = new Set(entries.flatMap(entry => record(entry) ? Object.keys(entry).map(k => k.split('@')[0]) : []));
   let index = 1;
@@ -145,7 +145,7 @@ export function add(text: string, sheet: Sheet, parent: ElementBox | null, kind:
   if(kind==='dynamic'&&texture)Object.assign(fields,dynamicControl(texture));
   if(kind==='grid'){
     const ns=(read(tree(text)) as Fields).namespace;
-    if(typeof ns !== 'string'||!/^\w+$/.test(ns))throw Error('创建网格需要界面文件包含有效的 namespace。');
+    if(typeof ns !== 'string'||!/^\w+$/.test(ns))throw Error('创建网格需有效的 namespace。');
     if(!texture)throw Error('请先选择网格贴图。');
     let n=1;
     while(findNodeAtLocation(tree(text),['lh_cell'+n]))n++;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { LogFileInfo, LogReadResult, VanillaSourcePreference } from '@shared/types';
 import {
   APP_DISPLAY_NAME,
-  APP_LICENSE,
+  QQ_GROUP,
   APP_NAME_EN,
   CHANGELOG_URL,
   ISSUES_URL,
@@ -15,7 +15,6 @@ import {
   BACKGROUND_PRESETS,
   DEFAULT_ACCENT,
   DEFAULT_BACKGROUND,
-  isLightColor,
 } from '../../theme';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
@@ -96,7 +95,6 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
     setVanillaSource(value);
     try {
       await api.home.setPreferences({ vanillaSource: value });
-      notify('success', '原版资源来源已保存', value === 'auto' ? '本机优先，缺失时使用官方模板' : value === 'local' ? '仅使用本机游戏文件' : '仅使用官方在线模板');
     } catch (error) {
       notify('error', '保存原版资源来源失败', errorMessage(error));
     }
@@ -110,13 +108,11 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
   const moveDataDirectory = async (target: string | null): Promise<void> => {
     const destination = target?.trim() || appInfo?.defaultUserDataPath || '';
     if (!destination) {
-      notify('error', '无法确定目标数据目录', '请重新选择文件夹后重试');
+      notify('error', '请重新选择数据文件夹');
       return;
     }
     const confirmed = window.confirm(
-      `将软件数据迁移到：\n${destination}\n\n` +
-        '最近的编辑队列、日志、版本数据与 Minecraft 缓存会复制到新位置；完成后软件会自动重启。\n' +
-        '项目文件本身不在数据目录中，不会移动。',
+      `迁移软件数据到以下位置？\n${destination}\n\n项目文件保留在原处。迁移完成后将自动重启。`,
     );
     if (!confirmed) return;
     setMovingData(true);
@@ -137,15 +133,15 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
         const suffix = result.failed.length > 8 ? ` 等 ${result.failed.length} 项` : '';
         notify(
           'warning',
-          `数据未迁移：${result.failed.length} 项未能复制`,
-          `${preview}${suffix}\n文件可能被占用，数据位置仍保持原样。关闭占用程序后可再次迁移。`,
+          `迁移失败，${result.failed.length} 项未能复制`,
+          `${preview}${suffix}\n数据位置未变。请关闭占用文件的程序后重试。`,
         );
         return;
       }
       notify(
         'success',
-        '数据位置已更新，正在重启软件…',
-        `${result.dataDir}（已复制 ${result.copied.length} 项）`,
+        '数据已迁移，正在重启…',
+        result.dataDir,
       );
       // The main process relaunches shortly; keep the buttons disabled meanwhile.
     } catch (err) {
@@ -192,8 +188,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
             版本数据
           </div>
           <div className="lh-hint">
-            当前 {versions?.java.length ?? 0} 个 Java 版本、{versions?.bedrock.length ?? 0} 个基岩版本；数据源：
-            {versions?.source ?? '内置表'}
+            Java 版 {versions?.java.length ?? 0} · 基岩版 {versions?.bedrock.length ?? 0}
           </div>
           <div className="lh-row">
             <button
@@ -205,16 +200,12 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
                 setBusy(false);
               }}
             >
-              {busy ? '更新中…' : '在线更新版本数据'}
+              {busy ? '更新中…' : '在线更新'}
             </button>
-            <span className="lh-hint">失败时静默回退内置表</span>
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
             原版资源来源
-          </div>
-          <div className="lh-hint">
-            用于 Java 版原版参考包与基岩版原版索引：本机已安装游戏时优先读取本机客户端；本机没有时再使用 Mojang 官方模板。
           </div>
           <div className="lh-row">
             <select
@@ -223,23 +214,16 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
               onChange={(event) => void changeVanillaSource(event.target.value as VanillaSourcePreference)}
               title="原版资源来源"
             >
-              <option value="auto">自动：本机优先，缺失时官方模板</option>
+              <option value="auto">自动（本机优先）</option>
               <option value="local">仅本机游戏文件</option>
-              <option value="online">仅官方在线模板</option>
+              <option value="online">仅官方在线资源</option>
             </select>
-            <span className="lh-hint">
-              Java 在线回退 Mojang 官方客户端；基岩版在线回退 Mojang GitHub 模板。
-            </span>
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
             软件数据位置
           </div>
-          <div className="lh-hint">
-            最近项目、绘制队列标记、日志、版本数据与 Minecraft 客户端缓存保存在这里；项目文件本身不在此目录。
-          </div>
           <div className="lh-row">
-            <span className="lh-hint">当前位置</span>
             <input
               className="lh-grow lh-mono"
               readOnly
@@ -258,36 +242,29 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
             </button>
           </div>
           <div className="lh-row">
-            <button className="lh-btn ghost" disabled={movingData} onClick={() => void chooseDataDirectory()}>
+            <button className="lh-btn ghost" title="请选择安装目录以外的文件夹" disabled={movingData} onClick={() => void chooseDataDirectory()}>
               {movingData ? '迁移中…' : '更改位置…'}
             </button>
             {appInfo?.customDataDir && (
               <button
                 className="lh-btn ghost"
+                title={appInfo.defaultUserDataPath}
                 disabled={movingData}
                 onClick={() => void moveDataDirectory(null)}
               >
                 恢复默认位置
               </button>
             )}
-            <span className="lh-hint">
-              默认位置：{appInfo?.defaultUserDataPath ?? '—'}
-            </span>
-          </div>
-          <div className="lh-hint">
-            迁移完成后软件会自动重启并使用新位置；若有文件被占用导致复制失败，会列出未复制的项目并保持原位置不变，可关闭占用程序后再次迁移。
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
-            项目设置
-          </div>
-          <div className="lh-hint">
-            资源包兼容范围、导出默认值与快照策略在「项目 → 项目设置」中，只对当前项目生效。
+            当前项目
           </div>
           <div className="lh-row">
             <button
               className="lh-btn ghost sm"
               disabled={!info}
+              title={info ? undefined : '请先打开项目'}
               onClick={() => {
                 onClose();
                 useUiStore.getState().setDialog('projectSettings', true);
@@ -330,16 +307,14 @@ function AppearanceSection({
   background: string;
   setBackground(value: string): void;
 }): React.ReactElement {
-  const light = isLightColor(background);
   const toolbarMode = useUiStore((s) => s.toolbarMode);
   const setToolbarMode = useUiStore((s) => s.setToolbarMode);
   const resetLayout = useLayoutStore((s) => s.resetLayout);
   return (
     <>
       <div className="lh-section-title" style={{ padding: 0 }}>
-        软件色调
+        主题色
       </div>
-      <div className="lh-hint">影响按钮、标题栏、强调文字等；目前所有页面都会跟随该颜色。</div>
       <div className="lh-chip-row">
         {ACCENT_PRESETS.map((preset) => (
           <span
@@ -372,10 +347,6 @@ function AppearanceSection({
 
       <div className="lh-section-title" style={{ padding: 0 }}>
         背景色
-      </div>
-      <div className="lh-hint">
-        可自定义整个界面的背景；文字会自动切换为深色或浅色以保证可读性。当前为
-        {light ? '浅色背景（深色文字）' : '深色背景（浅色文字）'}。
       </div>
       <div className="lh-chip-row">
         {BACKGROUND_PRESETS.map((preset) => (
@@ -411,11 +382,6 @@ function AppearanceSection({
       <div className="lh-section-title" style={{ padding: 0 }}>
         贴图工具条
       </div>
-      <div className="lh-hint">
-        「工具折叠」把矩形/圆形绘制、矩形/弧形选择、填充/渐变填充分别折叠为一个按钮，按钮显示当前模式，
-        左键启用当前工具，右键展开组内工具；「全部展开」始终显示所有工具按钮。
-        工具条会根据当前工具数量与窗口高度自动选择单列或双列（双排）布局。
-      </div>
       <div className="lh-chip-row">
         <span
           className={`lh-chip ${toolbarMode === 'folded' ? 'active' : ''}`}
@@ -436,10 +402,6 @@ function AppearanceSection({
       <div className="lh-section-title" style={{ padding: 0 }}>
         界面分区
       </div>
-      <div className="lh-hint">
-        文件树与右侧栏之间的分界线可以拖动调整宽度：鼠标悬停 0.5 秒后显示拖动图标，拖动后的尺寸会长期保存；
-        双击分界线或点击下方按钮恢复默认宽度。
-      </div>
       <div className="lh-row">
         <button type="button" className="lh-btn ghost sm" onClick={() => resetLayout()}>
           恢复默认分区宽度
@@ -456,7 +418,8 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
   const checking = useUpdateStore((s) => s.checking);
   const downloading = useUpdateStore((s) => s.downloading);
   const check = useUpdateStore((s) => s.check);
-  const backgroundDownload = useUpdateStore((s) => s.backgroundDownload);
+  const downloaded = useUpdateStore((s) => s.downloaded);
+  const error = useUpdateStore((s) => s.error);
   const setAutoCheck = useUpdateStore((s) => s.setAutoCheck);
   const resetSkip = useUpdateStore((s) => s.resetSkip);
   const openDialog = useUpdateStore((s) => s.openDialog);
@@ -464,36 +427,29 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
 
   return (
     <>
-      <div className="lh-hint">
-        软件启动时会自动向 GitHub Releases 查询是否有新版安装包；发现新版本时会弹窗提示，可立即更新或暂不更新。
-        检查与下载都在主进程完成，失败会静默写进日志。
-      </div>
-
       <label className="lh-check-row">
         <input
           type="checkbox"
           checked={preferences.autoCheck}
           onChange={(e) => void setAutoCheck(e.target.checked)}
         />
-        启动时自动检查更新
+        启动时自动检查并下载更新
       </label>
 
       <div className="lh-dialog-note">
         <div className="lh-update-versions">
           <span className="current">当前 v{appVersion}</span>
-          <span className="lh-update-arrow">→</span>
-          <span className="latest">{info ? `v${info.latestVersion}` : '尚未检查'}</span>
+          {info?.available ? (
+            <>
+              <span className="lh-update-arrow">→</span>
+              <span className="latest">v{info.latestVersion}</span>
+              {info.asset && info.asset.size > 0 && <span className="lh-hint">{formatBytes(info.asset.size)}</span>}
+            </>
+          ) : (
+            <span className="lh-hint">{checking ? '检查中…' : error ? '检查失败' : info ? '已是最新版本' : '尚未检查'}</span>
+          )}
         </div>
-        <div className="lh-hint" style={{ marginTop: 6 }}>
-          {info?.available
-            ? `发现新版本 v${info.latestVersion}${info.publishedAt ? ` · 发布于 ${formatTime(info.publishedAt)}` : ''}`
-            : info
-              ? '当前已是最新版本。'
-              : '还没有检查结果。可以点击下方的「立即检查」。'}
-          <br />
-          上次检查：{formatTime(lastCheckedAt)}
-          {preferences.skippedVersion ? ` · 已跳过 v${preferences.skippedVersion}` : ''}
-        </div>
+        {lastCheckedAt && <div className="lh-hint">上次检查 {formatTime(lastCheckedAt)}</div>}
       </div>
 
       <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -502,21 +458,11 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
         </button>
         {info?.available && (
           <button className="lh-btn ghost" onClick={() => openDialog()}>
-            查看更新
-          </button>
-        )}
-        {info?.available && info.asset && (
-          <button
-            className="lh-btn ghost"
-            disabled={downloading}
-            onClick={() => void backgroundDownload()}
-            title="在后台下载安装包，不退出当前软件；下次启动会自动安装"
-          >
-            {downloading ? '后台下载中…' : '后台更新'}
+            {downloaded ? '重启选项' : downloading ? '查看下载进度' : '查看更新'}
           </button>
         )}
         <button className="lh-btn ghost" onClick={() => void openRelease()}>
-          打开发布页面
+          查看发布页
         </button>
         {preferences.skippedVersion && (
           <button className="lh-btn ghost" onClick={() => void resetSkip()}>
@@ -525,22 +471,7 @@ function UpdateSection({ appVersion }: { appVersion: string }): React.ReactEleme
         )}
       </div>
 
-      {info?.asset && (
-        <div className="lh-hint">
-          安装包资产：<code>{info.asset.name}</code>
-          {info.asset.size > 0 ? ` · ${formatBytes(info.asset.size)}` : ''}
-          {info.checksumAsset ? ' · 提供发布签名' : ''}
-        </div>
-      )}
-
-      <div className="lh-section-title" style={{ padding: 0 }}>
-        更新方式
-      </div>
-      <div className="lh-hint">
-        启动时会先检查用户数据目录 <code>updates</code> 是否有新版本安装包：有则直接安装，没有才检查 GitHub。
-        「立即更新」会下载、校验 SHA-256 后启动 NSIS 安装程序并退出当前版本；
-        「后台更新」只下载安装包（默认保存到用户数据目录），不打断当前使用，下次启动自动安装。
-      </div>
+      {error && <div className="lh-inline-error">{error}</div>}
     </>
   );
 }
@@ -626,12 +557,8 @@ function LogsSection(): React.ReactElement {
   return (
     <>
       <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <div className="lh-hint" style={{ flex: 1, minWidth: 240, wordBreak: 'break-all' }}>
-          日志目录：<code>{appInfo?.logsPath ?? '—'}</code>
-          <br />
-          主进程 / 渲染进程的 warn、error 与关键操作都会记录；按天分文件，保留 14 天。
-        </div>
-        <button className="lh-btn ghost sm" onClick={() => void api.logs.openDir()}>
+        <div className="lh-hint" style={{ flex: 1 }}>保留最近 14 天的日志</div>
+        <button className="lh-btn ghost sm" title={appInfo?.logsPath} onClick={() => void api.logs.openDir()}>
           打开文件夹
         </button>
         <button className="lh-btn ghost sm" onClick={() => void refreshList()}>
@@ -644,7 +571,7 @@ function LogsSection(): React.ReactElement {
 
       <div className="lh-log-layout">
         <div className="lh-log-files">
-          {files.length === 0 && <div className="lh-empty-note">还没有日志文件。</div>}
+          {files.length === 0 && <div className="lh-empty-note">暂无日志</div>}
           {files.map((file) => (
             <button
               key={file.name}
@@ -695,7 +622,7 @@ function LogsSection(): React.ReactElement {
           {error && <div className="lh-inline-error">{error}</div>}
           {content?.truncated && (
             <div className="lh-hint">
-              仅显示最新 1500 行（文件共 {content.totalLines} 行）；完整内容请打开日志文件夹。
+              显示最近 1500 行，共 {content.totalLines} 行
             </div>
           )}
           <div className="lh-log-content">
@@ -711,7 +638,7 @@ function LogsSection(): React.ReactElement {
                 </div>
               ))
             ) : (
-              <span className="lh-hint">{content ? '没有匹配的日志行。' : '选择左侧日志文件查看内容。'}</span>
+              <span className="lh-hint">{content ? '没有匹配的日志' : '选择日志文件'}</span>
             )}
           </div>
         </div>
@@ -732,32 +659,30 @@ function AboutSection({
   const version = appInfo?.appVersion ?? '—';
   return (
     <>
-      <div className="lh-row" style={{ gap: 12 }}>
+      <div className="lh-row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <div className="lh-brand-mark" style={{ width: 42, height: 42, borderRadius: 10 }} />
         <div>
           <div style={{ fontSize: 18, fontWeight: 600 }}>{APP_DISPLAY_NAME}</div>
-          <div className="lh-hint" style={{ letterSpacing: 1.5 }}>
-            {APP_NAME_EN} · {APP_LICENSE} · 开源不收费
-          </div>
+          <div className="lh-hint">{APP_NAME_EN}</div>
         </div>
         <div className="lh-toolbar-spacer" />
-        <div style={{ textAlign: 'right' }}>
-          <div className="lh-hint">当前版本</div>
-          <div className="lh-mono" style={{ fontSize: 16, color: 'var(--accent)' }}>v{version}</div>
-        </div>
+        <span className="lh-mono" style={{ fontSize: 16, color: 'var(--accent)' }}>v{version}</span>
+        <button
+          className="lh-btn ghost sm"
+          disabled={!appInfo?.appVersion}
+          onClick={() => {
+            void navigator.clipboard.writeText(`${APP_NAME_EN} ${version}`)
+              .then(() => notify('info', '版本号已复制'))
+              .catch((err) => notify('error', '复制失败', errorMessage(err)));
+          }}
+        >
+          复制版本号
+        </button>
       </div>
 
-      <div className="lh-hint">
-        软件版本采用四段式 <code>x.x.x.x</code>，当前值由 <code>package.json</code> 的{' '}
-        <code>linghueVersion</code> 与 <code>src/shared/appVersion.ts</code> 提供；安装器仍使用三段式
-        SemVer。每次发布的改动记录在仓库的 <code>CHANGELOG.md</code>。
-        <br />
-        交流群：<strong>1136436393</strong>（点击「加入交流群」；QQ 未运行时会自动复制群号）
-      </div>
-
-      <div className="lh-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <div className="lh-row" style={{ flexWrap: 'wrap' }}>
         <button className="lh-btn ghost sm" onClick={() => void api.shell.openExternal(REPO_URL)}>
-          打开代码库
+          代码仓库
         </button>
         <button className="lh-btn ghost sm" onClick={() => void api.shell.openExternal(CHANGELOG_URL)}>
           更新日志
@@ -771,77 +696,52 @@ function AboutSection({
             void api.app
               .joinQqGroup()
               .then((result) => {
-                if (result.opened) {
-                  notify('info', '已打开 QQ 加群页面', `交流群：${result.group}`);
-                } else {
-                  notify(
-                    'info',
-                    'QQ 群号已复制',
-                    result.running
-                      ? `QQ 已运行，但未能直接打开加群页；请在 QQ 中搜索 ${result.group}`
-                      : `未检测到正在运行的 QQ，请打开 QQ 搜索 ${result.group} 添加交流群`,
-                  );
-                }
+                if (result.copied) notify('info', 'QQ 群号已复制', result.group);
               })
               .catch((err) => notify('error', '打开交流群失败', errorMessage(err)));
           }}
         >
-          加入交流群
-        </button>
-        <button
-          className="lh-btn ghost sm"
-          onClick={() => {
-            void navigator.clipboard.writeText(`LingHue ${version}`);
-            notify('info', '版本号已复制', `LingHue ${version}`);
-          }}
-        >
-          复制版本号
+          加入 QQ 群 · {QQ_GROUP}
         </button>
       </div>
 
-      <div className="lh-section-title" style={{ padding: 0 }}>
-        运行环境
-      </div>
-      <table className="lh-table">
-        <tbody>
-          <tr>
-            <td style={{ width: 140 }}>LingHue</td>
-            <td className="mono">{version}</td>
-          </tr>
-          <tr>
-            <td>Electron</td>
-            <td className="mono">{appInfo?.electron ?? '—'}</td>
-          </tr>
-          <tr>
-            <td>Chromium</td>
-            <td className="mono">{appInfo?.chromium ?? '—'}</td>
-          </tr>
-          <tr>
-            <td>Node.js</td>
-            <td className="mono">{appInfo?.node ?? '—'}</td>
-          </tr>
-          <tr>
-            <td>平台</td>
-            <td className="mono">{appInfo?.platform ?? '—'}</td>
-          </tr>
-          <tr>
-            <td>用户数据</td>
-            <td className="mono" style={{ wordBreak: 'break-all' }}>{appInfo?.userDataPath ?? '—'}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div className="lh-section-title" style={{ padding: 0 }}>
-        当前项目
-      </div>
-      <div className="lh-hint" style={{ wordBreak: 'break-all' }}>
-        {info
-          ? `${info.filePath}\npack_format ${info.packFormat} · ${info.files.length} 个文件 · ${info.snapshotCount} 个快照`
-          : '未打开项目'}
-      </div>
-      <div className="lh-hint">
-        本软件以 GPL-3.0 发布，可自由使用、修改、分发；不提供任何形式的收费版本。
-      </div>
+      <details className="lh-about-details">
+        <summary tabIndex={0}>诊断信息</summary>
+        <table className="lh-table">
+          <tbody>
+            <tr>
+              <td style={{ width: 120 }}>平台</td>
+              <td className="mono">{appInfo?.platform ?? '—'}</td>
+            </tr>
+            <tr>
+              <td>Electron</td>
+              <td className="mono">{appInfo?.electron ?? '—'}</td>
+            </tr>
+            <tr>
+              <td>Chromium</td>
+              <td className="mono">{appInfo?.chromium ?? '—'}</td>
+            </tr>
+            <tr>
+              <td>Node.js</td>
+              <td className="mono">{appInfo?.node ?? '—'}</td>
+            </tr>
+            <tr>
+              <td>用户数据</td>
+              <td className="mono" style={{ wordBreak: 'break-all' }}>{appInfo?.userDataPath ?? '—'}</td>
+            </tr>
+            {info && (
+              <tr>
+                <td>当前项目</td>
+                <td style={{ overflowWrap: 'anywhere' }}>
+                  <div className="lh-mono">{info.filePath}</div>
+                  {info.packFormat != null && <>pack_format {info.packFormat} · </>}
+                  {info.files.length} 个文件 · {info.snapshotCount} 个快照
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </details>
     </>
   );
 }

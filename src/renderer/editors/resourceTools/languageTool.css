@@ -1,0 +1,10 @@
+.lh-lang-tool {border:0;min-inline-size:0;margin:0;gap:9px;}
+.lh-lang-tool .lh-resource-actions input {width:150px;}
+.lh-lang-tool .lh-resource-actions select {max-width:250px;}
+.lh-lang-tool p[role=alert], .lh-lang-grid small {display:block;color:var(--gold,#ffba7e);}
+.lh-lang-grid {display:grid;grid-template-columns:minmax(96px,1fr) repeat(2,minmax(0,1.5fr));gap:9px;align-items:start;}
+.lh-lang-grid code {overflow-wrap:anywhere;font-size:12px;line-height:1.5;}
+.lh-lang-grid textarea {font:inherit;color:inherit;line-height:1.45;border:1px solid var(--lh-border);background:var(--lh-panel-2);border-radius:4px;resize:vertical;padding:6px;min-width:0;}
+.lh-lang-grid textarea:placeholder-shown {border-color:#be905b;}
+.lh-lang-grid textarea.changed {border-color:var(--lh-sage);}
+.lh-lang-grid:has(select) {position:sticky;top:-16px;background:var(--lh-app-bg);padding:8px 0;align-items:center;}

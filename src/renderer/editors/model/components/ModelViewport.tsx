@@ -13,12 +13,15 @@
 // step is one model unit and holding SHIFT switches to a 0.1-unit fine step;
 // with vertex snap off the transform is completely free (advanced option).
 
+import { editorViews } from '../../editorViews';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { TransformControls, TransformControlsGizmo } from 'three/examples/jsm/controls/TransformControls.js';
 import type { ElementRotation, FaceName, JavaModel, ModelElement, Vec3 } from '@shared/model/modelFormat';
 import { FACE_NAMES } from '@shared/model/modelFormat';
 import { createThreeViewport, type ThreeViewport } from '../../../three/viewport';
+import { resizeAnchor, scaleCorner } from '../resize';
+import { watchModelAnimations } from '../modelAnimation';
 import {
   type BuiltModel,
   buildModelGroup,
@@ -31,6 +34,23 @@ import {
 export type ModelTool = 'move' | 'rotate' | 'resize' | 'pivot';
 
 type AxisName = 'x' | 'y' | 'z';
+
+class ModelTransformControls extends TransformControls {
+  // Set by Three at pointerDown before dragging-changed, missing from its typings.
+  declare readonly pointStart: THREE.Vector3;
+  private readonly scaleHandles = this.getHelper().children
+    .find(child => child instanceof TransformControlsGizmo)?.gizmo.scale;
+
+  override pointerHover(pointer: PointerEvent | null): void {
+    super.pointerHover(pointer);
+    if (this.mode !== 'scale' || !this.object || this.dragging || !this.scaleHandles) return;
+    // The generous invisible pickers can overlap a different axis at an angle.
+    // Prefer a direct hit, retaining the default hit area around each handle.
+    const hit = this.getRaycaster().intersectObject(this.scaleHandles).find(item => item.object.visible);
+    const axis = hit?.object.name;
+    if (axis === 'X' || axis === 'Y' || axis === 'Z') this.axis = axis;
+  }
+}
 
 /** One block = 16 model units. */
 const MODEL_UNITS = 16;
@@ -45,6 +65,8 @@ export interface ModelViewportHandle {
 }
 
 export interface ModelViewportProps {
+  projectFile?: string | null;
+  modelPath?: string | null;
   model: JavaModel;
   /** Geometry to display: own elements, or the inherited parent preview. */
   elements: ModelElement[];
@@ -63,7 +85,7 @@ export interface ModelViewportProps {
   rebuildNonce: number;
   onSelectElement(index: number): void;
   /** Clicking a face in the 3D view also selects that face. */
-  onSelectFace(face: FaceName): void;
+  onSelectFace(face: FaceName, multi?: boolean): void;
   onDragStart(index: number): void;
   onDragUpdate(index: number, from: Vec3, to: Vec3): void;
   onDragEnd(commit: boolean): void;
@@ -88,7 +110,7 @@ interface DragState {
   proxyStartPosition: THREE.Vector3;
   proxyStartQuaternion: THREE.Quaternion;
   proxyStartScale: THREE.Vector3;
-  minCorner: Vec3;
+  anchor: Vec3;
   center: Vec3;
   baseSize: THREE.Vector3;
 }
@@ -340,6 +362,14 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     controls.enableDamping = true;
     controls.dampingFactor = 0.14;
     controls.update();
+    const { projectFile, modelPath } = propsRef.current;
+    const rememberCamera = () => {
+      if (!framedRef.current || !projectFile || !modelPath) return;
+      editorViews.set(projectFile, modelPath, { camera: {
+        position: camera.position.toArray(), target: controls.target.toArray(),
+      } });
+    };
+    controls.addEventListener('change', rememberCamera);
 
     // 3×3 blocks of model space, centered on the block body (0.5, 0, 0.5):
     // -1..2 in world units, with 0..1 being the block body.
@@ -408,7 +438,8 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     scene.add(marker);
     pivotMarkerRef.current = marker;
 
-    const transform = new TransformControls(camera, renderer.domElement);
+    const transform = new ModelTransformControls(camera, renderer.domElement);
+    transform.addEventListener('axis-changed', viewport.invalidate);
     transform.setMode('translate');
     transform.size = 0.85;
     transform.space = 'world';
@@ -491,8 +522,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
 
     const emitScale = (state: DragState): void => {
       const factors = scaleFactors(state);
-      const alt = altRef.current;
-      const anchorModel = alt ? state.center : state.minCorner;
+      const anchorModel = altRef.current ? state.center : state.anchor;
       const origin = state.element.rotation?.origin ?? ([0, 0, 0] as Vec3);
       const anchorLocal = new THREE.Vector3(
         (anchorModel[0] - origin[0]) / MODEL_UNITS,
@@ -546,33 +576,9 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       ) {
         return;
       }
-      const alt = altRef.current;
-      const size = new THREE.Vector3(
-        Math.max(0.001, state.baseSize.x * factors.x),
-        Math.max(0.001, state.baseSize.y * factors.y),
-        Math.max(0.001, state.baseSize.z * factors.z),
-      );
-      let from: Vec3;
-      let to: Vec3;
-      if (alt) {
-        from = [
-          roundModel(state.center[0] - size.x / 2),
-          roundModel(state.center[1] - size.y / 2),
-          roundModel(state.center[2] - size.z / 2),
-        ];
-        to = [
-          roundModel(state.center[0] + size.x / 2),
-          roundModel(state.center[1] + size.y / 2),
-          roundModel(state.center[2] + size.z / 2),
-        ];
-      } else {
-        from = [...state.minCorner] as Vec3;
-        to = [
-          roundModel(state.minCorner[0] + size.x),
-          roundModel(state.minCorner[1] + size.y),
-          roundModel(state.minCorner[2] + size.z),
-        ];
-      }
+      const anchor = altRef.current ? state.center : state.anchor;
+      const from = scaleCorner(state.from, anchor, factors);
+      const to = scaleCorner(state.to, anchor, factors);
       propsRef.current.onResizeCommit(state.index, from, to);
     };
 
@@ -608,11 +614,6 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         if (element && group && object) {
           const from = [...element.from] as Vec3;
           const to = [...element.to] as Vec3;
-          const minCorner: Vec3 = [
-            Math.min(from[0], to[0]),
-            Math.min(from[1], to[1]),
-            Math.min(from[2], to[2]),
-          ];
           const center: Vec3 = [
             (from[0] + to[0]) / 2,
             (from[1] + to[1]) / 2,
@@ -631,7 +632,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
             proxyStartPosition: object.position.clone(),
             proxyStartQuaternion: object.quaternion.clone(),
             proxyStartScale: object.scale.clone(),
-            minCorner,
+            anchor: resizeAnchor(from, to, transform.axis, transform.pointStart, group.quaternion),
             center,
             baseSize: new THREE.Vector3(
               Math.max(1e-6, Math.abs(to[0] - from[0])),
@@ -744,7 +745,8 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       }
       if (hit) {
         propsRef.current.onSelectElement(hit.index);
-        if (hit.face) propsRef.current.onSelectFace(hit.face);
+        if (hit.face) propsRef.current.onSelectFace(hit.face,
+          hit.index === current && (event.ctrlKey || event.metaKey || event.shiftKey));
       } else {
         propsRef.current.onSelectElement(-1);
       }
@@ -758,6 +760,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onWindowBlur);
+      controls.removeEventListener('change', rememberCamera);
       transform.detach();
       transform.dispose();
       if (builtRef.current) {
@@ -789,9 +792,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
   }, []);
 
   // Drop decoded texture cache when the document is reloaded.
-  useEffect(() => {
-    clearModelTextureCache();
-  }, [props.textureEpoch]);
+  useEffect(() => clearModelTextureCache, [props.textureEpoch]);
 
   // -- tool / selection / visibility -> gizmo --------------------------------
   useEffect(() => {
@@ -805,6 +806,7 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
     if (!viewport || !container) return;
     if (draggingRef.current) return;
     const token = ++buildTokenRef.current;
+    let stopAnimation: (() => void) | undefined;
     const elements = props.elements;
     const textures = props.textures;
     void (async () => {
@@ -825,18 +827,28 @@ export const ModelViewport = forwardRef<ModelViewportHandle, ModelViewportProps>
         builtRef.current = null;
       }
       const built = buildModelGroup(elements, textures, loaded);
+      stopAnimation = watchModelAnimations(loaded.values(), viewport.invalidate);
       container.add(built.root);
       builtRef.current = built;
       boundsRef.current.copy(built.bounds);
       elementGroupsRef.current = built.elementGroups;
       applySelectionRef.current(propsRef.current.selectedElement, propsRef.current.tool);
-      if (!framedRef.current) {
+      if (!framedRef.current && elements.length) {
+        const { projectFile, modelPath } = propsRef.current;
+        const camera = modelPath && editorViews.get(projectFile, modelPath).camera;
+        if (camera) {
+          viewport.camera.position.fromArray(camera.position);
+          viewport.controls.target.fromArray(camera.target);
+          viewport.controls.update();
+        } else {
+          frameBox(built.bounds);
+        }
         framedRef.current = true;
-        frameBox(built.bounds);
       }
       viewport.invalidate();
     })();
     return () => {
+      stopAnimation?.();
       buildTokenRef.current += 1;
     };
     // Selection/tool changes are handled by the effect above; a full rebuild is

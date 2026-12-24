@@ -14,6 +14,8 @@ import { importAnimationMetaFromDisk } from '../../editors/texture/state/loadSav
 import { computeFrameLayout } from '../../editors/texture/core/animation';
 import { DrawSettings } from '../../editors/texture/components/DrawSettings';
 import { useCurrentTexturePalette } from '../../editors/texture/components/useCurrentTexturePalette';
+import { readStyle, saveStandardPalette } from '../../editors/resourceTools/StylePanel';
+import { colorRamp } from '@shared/packStyle';
 import { isMapEditor } from '../../editors/materialMaps/maps';
 import { PbrProperties } from '../../editors/materialMaps/PbrProperties';
 import type { RgbaImage } from '../../editors/texture/core/types';
@@ -114,7 +116,42 @@ function RgbSliders(): React.ReactElement {
   );
 }
 
+function ProjectSwatches({ root, color }: { root: string; color: string }) {
+  const [palette, setPalette] = useState(() => readStyle(root).style.palette);
+  const notify = useUiStore(s => s.notify);
+  function save(colors: string[]) {
+    const unique = [...new Set(colors)];
+    if (unique.length > 128) {
+      notify('warning', '项目标准色最多 128 个', '可右键移除不用的颜色');
+      return;
+    }
+    try {
+      setPalette(saveStandardPalette(root, unique));
+    } catch (error) {
+      notify('error', '保存项目标准色失败', String(error));
+    }
+  }
+  return <div className="lh-ws-palette">
+    <div className="lh-ws-palette-head">
+      <span title="项目标准色保存在本机">项目标准色 · {palette.length}</span>
+      <div className="lh-ws-palette-actions">
+        <button type="button" className="lh-ws-mini-btn" title="加入当前色的七阶明暗"
+          onClick={() => save([...palette, ...colorRamp(color)])}>七阶</button>
+        <button type="button" className="lh-ws-mini-btn" title="加入当前色"
+          onClick={() => save([...palette, color])}>＋</button>
+      </div>
+    </div>
+    {palette.length ? <div className="lh-ws-swatches" style={{maxHeight: 132, overflowY: 'auto'}}>
+      {palette.map(hex => <button type="button" className="lh-ws-swatch" key={hex}
+        title={hex + '（右键移除）'} aria-label={'使用项目标准色 ' + hex} style={{background: hex}}
+        onClick={() => useTextureEditorStore.getState().useColor(hex)}
+        onContextMenu={event => { event.preventDefault(); save(palette.filter(c => c !== hex)); }}/>)}
+    </div> : <div className="lh-ws-note">在「风格与批量换色」提取常用色。</div>}
+  </div>;
+}
+
 function BoardPanel(): React.ReactElement {
+  const projectRoot = useProjectStore(s => s.info?.filePath);
   const color = useTextureEditorStore((s) => s.color);
   const palette = useTextureEditorStore((s) => s.palette);
   const recent = useTextureEditorStore((s) => s.recent);
@@ -175,18 +212,19 @@ function BoardPanel(): React.ReactElement {
             <div className="lh-ws-note">点「＋」把当前颜色加入色板。</div>
           ) : null}
         </div>
+        {projectRoot && <ProjectSwatches key={projectRoot} root={projectRoot} color={color} />}
         <div className="lh-ws-palette">
           <div className="lh-ws-palette-head">
             <span>当前贴图色板</span>
             <button type="button" className="lh-ws-mini-btn" disabled={!canExtract}
-              title="统计当前贴图可见颜色，按色系与用色面积排序"
+              title="按色系和面积提取颜色"
               onClick={() => state().extractPalette()}>提取</button>
           </div>
           {colors?.length ? <div className="lh-ws-swatches">
             {colors.map((hex) => <button key={hex} type="button" className="lh-ws-swatch"
               style={{ background: hex }} title={hex} aria-label={hex} onClick={() => state().setColor(hex)} />)}
           </div> : <div className="lh-ws-note">
-            {colors ? '当前贴图没有可提取的颜色。' : canExtract ? '点击「提取」查看这张贴图使用的颜色。' : '打开贴图后可提取颜色。'}
+            {colors ? '未找到可见颜色。' : canExtract ? '点击「提取」查看用色。' : '请先打开贴图。'}
           </div>}
         </div>
       </section>
@@ -321,6 +359,7 @@ function AnimationTimeline({
   frameCount: number;
 }): React.ReactElement | null {
   const animation = doc.animation;
+  useTextureEditorStore(s => s.doc?.frameIndex);
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [hoverFrame, setHoverFrame] = useState<number | null>(null);
@@ -521,13 +560,14 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
   const projectPath = info?.filePath ?? null;
   const frameCount = Math.max(1, Math.round(doc.height / doc.frameHeight));
   const detectedLayout = computeFrameLayout(doc.width, doc.height);
+  const metaName = info?.workMode === 'bedrock' ? 'flipbook' : '.mcmeta';
   const animation = doc.animation;
   const fileName = doc.path.split('/').pop() ?? doc.path;
 
   const [widthDraft, setWidthDraft] = useState(String(doc.width));
   const [heightDraft, setHeightDraft] = useState(String(doc.frameHeight));
   const [importing, setImporting] = useState(false);
-  const [loopMode, setLoopMode] = useState<'loop' | 'once'>('loop');
+  const loopMode = useTextureEditorStore(s => s.playOnce) ? 'once' : 'loop';
   const skipSizeCommit = useRef(false);
 
   useEffect(() => {
@@ -535,20 +575,7 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
     setHeightDraft(String(doc.frameHeight));
   }, [doc.path, doc.width, doc.frameHeight]);
 
-  useEffect(() => {
-    setLoopMode('loop');
-  }, [doc.path]);
-
-  // Best-effort single-shot preview: stop playback once the last frame is reached.
-  useEffect(() => {
-    if (loopMode !== 'once') return;
-    const playing = doc.animation?.playing ?? false;
-    const order = doc.animation?.order;
-    if (!playing || !order || order.length === 0) return;
-    if (doc.frameIndex === order[order.length - 1]) {
-      useTextureEditorStore.getState().togglePlayback();
-    }
-  }, [doc, doc.frameIndex, doc.animation, loopMode]);
+  // Playback ends on the last sequence step, including repeated frames and ping-pong playback.
 
   const beginOpacity = (): void => {
     opacityBefore.current = activeLayer?.opacity ?? null;
@@ -582,7 +609,7 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
 
   const importFromFile = async (): Promise<void> => {
     if (importing) return;
-    if (doc.dirty && !window.confirm('从 .mcmeta 导入动画会覆盖当前动画设置，继续？')) return;
+    if (doc.dirty && !window.confirm('从 ' + metaName + ' 导入动画会覆盖当前动画设置，继续？')) return;
     setImporting(true);
     try {
       const result = await importAnimationMetaFromDisk();
@@ -676,7 +703,7 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
           ))}
         </div>
         {(doc.width !== doc.frameHeight || !isPowerOfTwo(doc.width) || !isPowerOfTwo(doc.frameHeight)) && (
-          <p className="lh-ws-note" role="status">当前尺寸不是常见的正方形二次幂贴图。仍可编辑和保存，导出前请检查目标格式。</p>
+          <p className="lh-ws-note" role="status">非常规尺寸，导出前请检查边长是否为 2 的幂。</p>
         )}
         <div className="lh-ws-info-row">
           <span className="lh-ws-k">内存占用</span>
@@ -704,14 +731,14 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
           {!animation && detectedLayout.frameCount > 1 ? (
             <div className="lh-ws-anim-detect">
               <span>
-                贴图纵向堆叠 {detectedLayout.frameCount} 帧，每帧 {doc.width}×
-                {detectedLayout.frameHeight}px；创建动画后时间轴会自动分帧。
+                {detectedLayout.frameCount} 帧 · 每帧 {doc.width}×
+                {detectedLayout.frameHeight}px
               </span>
             </div>
           ) : null}
           {animation && (
             <button type="button" className="lh-ws-wide" onClick={() => void importFromFile()} disabled={importing}>
-              {importing ? '读取中…' : '重新读取 .mcmeta'}
+              {importing ? '读取中…' : '重新读取 ' + metaName}
             </button>
           )}
 
@@ -738,13 +765,13 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
                 onWheel={(event) => event.currentTarget.blur()}
               />
             </label>
-            <label className="lh-ws-inline" title="单次仅预览一轮；游戏内 .mcmeta 动画始终循环">
+            <label className="lh-ws-inline" title="单次仅预览一轮；游戏内动画始终循环">
               <span>循环方式</span>
               <select
                 className="lh-ws-select tiny"
                 value={loopMode}
                 disabled={!animation}
-                onChange={(event) => setLoopMode(event.target.value as 'loop' | 'once')}
+                onChange={(event) => useTextureEditorStore.setState({ playOnce: event.target.value === 'once' })}
               >
                 <option value="loop">循环</option>
                 <option value="once">单次</option>
@@ -768,7 +795,7 @@ function PropsPanel({ doc, showAnimationProperties }: PropsPanelProps): React.Re
                 type="button"
                 className="lh-ws-frame-add"
                 onClick={() => state().addFrame()}
-                title="在当前帧后插入一帧（复制当前画面），之后可单独绘制并保存进 .mcmeta"
+                title="复制到当前帧后"
               >
                 ＋ 新建帧画面
               </button>
@@ -872,6 +899,17 @@ function LayersSection({ doc }: { doc: TextureDoc | null }): React.ReactElement 
   const [nameDraft, setNameDraft] = useState('');
   const skipRename = useRef(false);
   const actionsRef = useRef<HTMLDivElement>(null);
+  const layersRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const list = layersRef.current;
+    const active = list?.querySelector<HTMLElement>('.lh-ws-layer-row.primary');
+    if (!list || !active) return;
+    const bounds = list.getBoundingClientRect();
+    const row = active.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [doc, doc?.activeLayerId]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -962,10 +1000,10 @@ function LayersSection({ doc }: { doc: TextureDoc | null }): React.ReactElement 
         </div>
       </div>
 
-      <div className="lh-ws-layers-list lh-scroll">
+      <div ref={layersRef} className="lh-ws-layers-list lh-scroll">
         {!doc || ordered.length === 0 ? (
           <div className="lh-ws-note lh-ws-layers-empty">
-            未加载贴图。选择一张 .png 后，图层会显示在这里。
+            请选择 PNG 贴图。
           </div>
         ) : (
           ordered.map((layer) => (
@@ -1133,8 +1171,8 @@ export function WorkspaceSidebar({ setMaterialProperties }: {
                 </div>
                 <div className="lh-ws-note">
                   {activePath && !isTexture
-                    ? '模型 / blockstate / JSON 请使用顶部的「模型」「JSON 表单」标签页。'
-                    : '从左侧文件树选择一张 .png 贴图，画板、属性与图层会显示在这里。'}
+                    ? '请切换到「模型」或「JSON 表单」。'
+                    : '请在文件树中选择 PNG 贴图。'}
                 </div>
               </div>
             ) : tab === 'board' ? (

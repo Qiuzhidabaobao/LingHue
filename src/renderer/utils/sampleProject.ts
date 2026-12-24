@@ -51,7 +51,7 @@ export async function createSampleProject(): Promise<boolean> {
       .setProgress('assets/minecraft/textures/block/example_block.png', 'modified');
     await useProjectStore.getState().refresh();
     useProjectStore.getState().setActivePath('assets/minecraft/textures/block/example_block.png');
-    notify('success', '示例项目已创建', '用「热测试」一键装进游戏，按 F3+T 直接看效果');
+    notify('success', '示例项目已创建');
     return true;
   } catch (err) {
     notify('error', '创建示例项目失败', errorMessage(err));

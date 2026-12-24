@@ -27,8 +27,8 @@ export function QueueAdvanceActions({ path, saveCurrent }: {
   return (
     <div className="lh-row lh-queue-advance" role="group" aria-label="绘制队列处理">
       <button type="button" className="lh-btn sm ghost" disabled={busy}
-        title="保存当前文件，标记为已修改并打开下一项"
-        onClick={() => void advance('modified')}>完成并打开下一项</button>
+        title="保存当前文件，标记为已完成并打开下一项"
+        onClick={() => void advance('finished')}>完成并打开下一项</button>
       <button type="button" className="lh-btn sm ghost" disabled={busy}
         title="保存当前文件，标记为沿用原版并打开下一项"
         onClick={() => void advance('vanilla')}>沿用原版并打开下一项</button>

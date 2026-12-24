@@ -1,4 +1,4 @@
-import type { BlendMode, Rect, RgbaImage } from '../core/types';
+import type { BlendMode, Rect, RgbaImage, DocSnapshot } from '../core/types';
 import {
   cloneImage,
   copyRegion,
@@ -176,24 +176,7 @@ export function captureDoc(doc: TextureDoc): DocSnapshot {
   };
 }
 
-export interface LayerSnapshot {
-  id: string;
-  name: string;
-  visible: boolean;
-  opacity: number;
-  blend: BlendMode;
-  image: RgbaImage;
-}
-
-export interface DocSnapshot {
-  width: number;
-  height: number;
-  frameHeight: number;
-  frameIndex: number;
-  activeLayerId: string;
-  animation: AnimationState | null;
-  layers: LayerSnapshot[];
-}
+export type { LayerSnapshot, DocSnapshot } from '../core/types';
 
 export function docSnapshotBytes(snapshot: DocSnapshot): number {
   return snapshot.layers.reduce((sum, layer) => sum + layer.image.data.byteLength, 0);

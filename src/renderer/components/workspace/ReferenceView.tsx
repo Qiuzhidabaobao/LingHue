@@ -151,10 +151,7 @@ export function ReferenceView(): React.ReactElement {
       <div className="lh-doc-view">
         <div className="lh-doc-empty">
           <div className="lh-doc-empty-mark">▤</div>
-          <div>从左侧「原版文件」选择一个文件</div>
-          <div className="lh-hint">
-            原版文件为只读预览；支持贴图、模型、blockstate、语言、字体等全部资源。可随时复制到项目中编辑。
-          </div>
+          <div>请选择原版文件</div>
         </div>
       </div>
     );
@@ -199,7 +196,7 @@ export function ReferenceView(): React.ReactElement {
         <div className="lh-doc-error">
           <div className="lh-inline-error">读取原版文件失败：{error}</div>
           <div className="lh-hint">
-            原版包可能已被移动；请到「设置 → 原版对照」重新导入，或右键该文件直接复制。
+            请在「设置 → 原版对照」重新导入原版包。
           </div>
         </div>
       )}

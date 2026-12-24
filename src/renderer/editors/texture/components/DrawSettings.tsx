@@ -54,7 +54,7 @@ export function DrawSettings(): React.ReactElement {
           className="lh-ws-check"
           title={
             referenceReady
-              ? '打开后在画布右侧显示原版贴图（默认关闭）'
+              ? '显示原版贴图'
               : '未载入原版贴图，暂不可用'
           }
         >
@@ -67,7 +67,7 @@ export function DrawSettings(): React.ReactElement {
           打开原版对照
         </label>
         <span className={`lh-ws-note inline ${compareEnabled ? 'on' : ''}`}>
-          {compareEnabled ? '已打开' : '默认关闭'}
+          {compareEnabled ? '已开启' : '已关闭'}
         </span>
       </div>
 
@@ -78,7 +78,7 @@ export function DrawSettings(): React.ReactElement {
           value={compareMode}
           disabled={compareControlsDisabled}
           onChange={(event) => state().setCompareMode(event.target.value as typeof compareMode)}
-          title={compareControlsDisabled ? '原版对照已关闭或未载入' : '画布上的原版对照方式'}
+          title={compareControlsDisabled ? '原版对照已关闭或未载入' : '对照方式'}
         >
           <option value="side-by-side">并排</option>
           <option value="overlay">叠加</option>
@@ -128,28 +128,15 @@ export function DrawSettings(): React.ReactElement {
 
       {!referenceReady ? (
         <div className="lh-ws-note">
-          未载入原版对照。导入原版包后可在画布上并排 / 叠加 / 闪烁比对，对照不会写入文件。
+          导入原版包后可对照。
         </div>
-      ) : !compareEnabled ? (
-        <div className="lh-ws-note">原版对照默认关闭；打开后可并排 / 叠加 / 闪烁比对，设置按贴图分别保存。</div>
-      ) : compareMode === 'side-by-side' ? (
+      ) : !compareEnabled ? null : compareMode === 'side-by-side' ? (
         <div className="lh-ws-note">
-          并排模式：选「取色」工具后点击右侧原版图可从原版像素取色；点击主画布仍取当前贴图颜色。
+          可从右侧原版图取色。
         </div>
       ) : null}
       <div className="lh-ws-note">
-        提示：Ctrl+V 或把贴图拖到画布可粘贴贴图；粘贴按左上角对齐，超出部分会被裁剪。
-      </div>
-      <div className="lh-ws-note">
-        选择工具：矩形 (M)、圆形/弧形 (Shift+M)、自定义形状 (Q)。建立选区后铅笔、橡皮、直线、形状与填充只作用于选区内；
-        Ctrl+A 全选，Ctrl+D 取消。
-      </div>
-      <div className="lh-ws-note">
-        画笔形状：左侧「粗细」组中的画笔按钮，左键启用当前画笔，右键选择画笔形状、进入画笔编辑或导入导出画笔。
-      </div>
-      <div className="lh-ws-note">
-        渐变填充 (Shift+G)：设置面板显示在画板右上角，可调起止颜色与角度；在画布拖动决定方向，单击按角度填充。
-        填充 / 形状 / 选择等同类工具可折叠，设置 → 外观 中可切换「工具折叠 / 全部展开」。
+        Ctrl+V 粘贴或拖入贴图，超出画布的部分会被裁剪。
       </div>
     </div>
   );

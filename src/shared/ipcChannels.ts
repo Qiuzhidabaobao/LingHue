@@ -2,6 +2,7 @@
 // renderer can never reach an unlisted handler.
 
 export const IPC = {
+  maintenance: 'maintenance:run',
   appInfo: 'app:info',
   appOpenPath: 'app:open-path',
   appJoinQqGroup: 'app:join-qq-group',
@@ -13,6 +14,11 @@ export const IPC = {
   dialogOpenPack: 'dialog:open-pack',
   dialogOpenLegacy: 'dialog:open-legacy',
   dialogOpenAsset: 'dialog:open-asset',
+  saveTextureGif: 'dialog:save-texture-gif',
+  textureSource: 'project:texture-source',
+  assetNames: 'project:asset-names',
+  selectGameLog: 'project:select-game-log',
+  pollGameLog: 'project:poll-game-log',
   dialogSaveFile: 'dialog:save-file',
   brushExport: 'brush:export',
   brushImport: 'brush:import',

@@ -18,6 +18,11 @@ import {
   textureRefToPath,
 } from '@shared/model/modelFormat';
 import { api, toBytes } from '../../api';
+import { animationMetaPath, parseAnimationMeta } from '@shared/animation';
+import { useProjectStore } from '../../store/projectStore';
+import { modelTexturePath } from './textureToModelPaths';
+import { attachAnimation } from './modelAnimation';
+import { modelAnimation } from '../preview/previewMath';
 import { buildFaceQuad, faceQuadArea, quadIndices } from './faceGeometry';
 
 const textureCache = new Map<string, Promise<THREE.Texture | null>>();
@@ -58,6 +63,21 @@ export function clearModelTextureCache(): void {
   checkerTexture = null;
 }
 
+async function readAnimation(path: string, reference: boolean) {
+  const metaPath = animationMetaPath(path);
+  const state = useProjectStore.getState();
+  const files = reference ? state.referenceFiles : state.info?.files;
+  if (!files?.some(file => file.path === metaPath)) return null;
+  try {
+    const bytes = await (reference ? api.reference : api.project).readFile(metaPath);
+    const raw = JSON.parse(new TextDecoder().decode(toBytes(bytes)));
+    if (!raw?.animation || typeof raw.animation !== 'object' || Array.isArray(raw.animation)) return null;
+    return parseAnimationMeta(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** Loads a project texture through `createImageBitmap` + `CanvasTexture`. */
 export function loadModelTexture(ref: string, projectPath?: string, useCache = true): Promise<THREE.Texture | null> {
   const path = textureRefToPath(ref);
@@ -68,26 +88,31 @@ export function loadModelTexture(ref: string, projectPath?: string, useCache = t
   const task = (async () => {
     try {
       let bytes: Uint8Array;
+      let reference = false;
       try {
         bytes = toBytes(await api.project.readFile(cacheKey));
       } catch {
         // Reference (vanilla) textures make parent-only models preview correctly.
         bytes = toBytes(await api.reference.readFile(path));
+        reference = true;
       }
-      const bitmap = await decodePng(bytes);
+      const [bitmap, meta] = await Promise.all([decodePng(bytes), readAnimation(reference ? path : cacheKey, reference)]);
+      const animation = modelAnimation(bitmap.width, bitmap.height, meta);
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, bitmap.width);
-      canvas.height = Math.max(1, bitmap.height);
+      canvas.width = animation?.w ?? bitmap.width;
+      canvas.height = animation?.h ?? bitmap.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         bitmap.close();
         return null;
       }
       ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
       const texture = new THREE.CanvasTexture(canvas);
+      if (animation) attachAnimation(texture, ctx, bitmap, animation);
+      else {
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+      }
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
@@ -125,7 +150,7 @@ export async function preloadModelTextures(
 ): Promise<Map<string, THREE.Texture | null>> {
   const refs = collectTextureRefs(model, textures);
   const entries = await Promise.all(
-    refs.map(async (ref) => [ref, await loadModelTexture(ref)] as const),
+    refs.map(async (ref) => [ref, await loadModelTexture(ref, modelTexturePath(ref) ?? undefined)] as const),
   );
   return new Map(entries);
 }

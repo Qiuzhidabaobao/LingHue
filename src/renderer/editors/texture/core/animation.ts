@@ -199,6 +199,10 @@ export function buildMcmeta(
     frameWidth: animation.frameWidth,
     frameHeight: frameHeight !== textureWidth ? frameHeight : animation.frameHeight,
   };
+  // A batch edit may give all frames the same duration, different from the old default.
+  if (parsed.frameTimes.length && parsed.frameTimes.every(value => value === parsed.frameTimes[0])) {
+    parsed.frametime = parsed.frameTimes[0];
+  }
   return buildAnimationMeta(parsed);
 }
 

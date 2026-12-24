@@ -4,7 +4,7 @@
 //  - `FaceMultiSelect` – six-face selector with Ctrl/Shift multi-select.
 //  - `FaceTexturePicker` – texture preview with a draggable marquee; dragging a
 //    box writes the UV rect to every selected face (pixel-accurate), dragging
-//    inside an existing box moves it, and its corners resize it.
+//    inside an existing box moves it, and its edges and corners resize it.
 //  - `FaceTextureActions` – mirror / delete / auto UV / clear UV / rotate UV.
 //
 // Numeric texture / tint / cull fields and the delete checkbox live in the
@@ -14,7 +14,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   FACE_NAMES,
   type FaceName,
-  type JavaModel,
   type ModelElement,
   type ModelFace,
   type Vec4,
@@ -24,17 +23,23 @@ import {
 import {
   clampUv,
   normalizeUv,
+  resizeUv,
   textureFrameSize,
   translateUv,
+  MIN_UV_GRIP_SIZE,
+  uvHitTest,
+  UV_HANDLES,
+  type UvHandle,
   type TextureFrameSize,
 } from '@shared/model/faceUv';
 import {
   useModelSession,
-  useProjectTextureNames,
+  editFaceMapping,
   useSelectedFaces,
 } from '../session';
 import { useTextureUrl } from './FaceTexturePreview';
 import { openTextureInEditor } from './TextureThumb';
+import { primaryMapping, type SyncField } from '../faceSelection';
 
 /** Design order: 北 南 东 西 顶 底 (matches the workspace mock). */
 export const FACE_LABELS: Record<FaceName, string> = {
@@ -78,10 +83,11 @@ export function FaceMultiSelect(): React.ReactElement {
   const selectFace = useModelSession((s) => s.selectFace);
   const toggleFace = useModelSession((s) => s.toggleFace);
   const toggleAll = useModelSession((s) => s.toggleSelectAllFaces);
-  const allSelected = selectedFaces.length === FACE_NAMES.length;
+  const enabledFaces = FACE_NAMES.filter(name => element?.faces[name]);
+  const allSelected = enabledFaces.length > 1 && enabledFaces.every(name => selectedFaces.includes(name));
 
   return (
-    <div className="lh-mws-face-row" role="group" aria-label="面方向（可多选）">
+    <><div className="lh-mws-face-row" role="group" aria-label="面方向（可多选）">
       {FACE_NAMES.map((faceName) => {
         const on = selectedFaces.includes(faceName);
         const enabled = Boolean(element?.faces[faceName]);
@@ -91,8 +97,8 @@ export function FaceMultiSelect(): React.ReactElement {
             type="button"
             aria-pressed={on}
             data-face-name={faceName}
-            className={`lh-mws-face-chip${on ? ' is-active' : ''}${enabled ? '' : ' is-missing'}`}
-            title={`${FACE_LABELS[faceName]}面（${enabled ? '已启用' : '未启用'}）· Ctrl / Shift 点击多选`}
+            className={`lh-mws-face-chip${on ? ' is-active' : ''}${enabled ? '' : ' is-missing'}${selectedFaces.length > 1 && faceName === selectedFaces[0] ? ' is-primary' : ''}`}
+            title={enabled ? `${FACE_LABELS[faceName]}面 · Ctrl / Shift 多选` : '该面未启用，可在面属性中恢复'}
             onClick={(event) => {
               if (event.ctrlKey || event.metaKey || event.shiftKey) toggleFace(faceName);
               else selectFace(faceName);
@@ -106,13 +112,24 @@ export function FaceMultiSelect(): React.ReactElement {
       <button
         type="button"
         className={`lh-mws-face-all${allSelected ? ' is-active' : ''}`}
-        title={allSelected ? '取消全选（保留主选面）' : '选中全部 6 个面一起调整'}
+        disabled={enabledFaces.length < 2}
+        title={allSelected ? '仅保留主面选中' : '全选已启用的面'}
         aria-pressed={allSelected}
         onClick={toggleAll}
       >
         {allSelected ? '取消' : '全选'}
       </button>
     </div>
+    {element && selectedFaces.length > 1 && (
+      <div className="lh-mws-face-row" role="group" aria-label="将主面属性复制到其他选中面">
+        {([['texture','同步贴图'],['uv','同步 UV'],['both','全部同步']] as [SyncField,string][]).map(([field,label]) =>
+          <button key={field} type="button" className="lh-btn sm" style={{ flex: 1, paddingInline: 3 }}
+            title={`将${FACE_LABELS[selectedFaces[0]]}面的${field === 'texture' ? '贴图' : field === 'uv' ? 'UV 和旋转' : '贴图、UV 和旋转'}复制给其他选中面，可撤销`}
+            onClick={()=>editFaceMapping(primaryMapping(element,selectedFaces[0],field),selectedFaces.slice(1))}>
+            {label}
+          </button>)}
+      </div>
+    )}</>
   );
 }
 
@@ -120,112 +137,17 @@ export function FaceMultiSelect(): React.ReactElement {
 // Texture marquee picker
 // ---------------------------------------------------------------------------
 
-type Corner = 'nw' | 'ne' | 'sw' | 'se';
+type DragState = { pointerId: number } & (
+  | { mode: 'create'; anchor: [number, number] }
+  | { mode: 'resize'; start: [number, number]; startUv: Vec4; handle: UvHandle }
+  | { mode: 'move'; start: [number, number]; startUv: Vec4 }
+);
 
-interface CornerPoint {
-  corner: Corner;
-  x: number;
-  y: number;
-}
-
-interface DragBase {
-  pointerId: number;
-}
-
-/** Dragging on empty texture space draws a brand-new marquee. */
-interface CreateDrag extends DragBase {
-  mode: 'create';
-  /** The start point stays fixed while the new box is dragged out. */
-  anchor: [number, number];
-}
-
-/** Dragging a corner resizes the box; the opposite corner stays fixed. */
-interface CornerDrag extends DragBase {
-  mode: 'corner';
-  anchor: [number, number];
-  corner: Corner;
-}
-
-/** Dragging inside the box translates it without changing its size. */
-interface MoveDrag extends DragBase {
-  mode: 'move';
-  /** Pixel-snapped UV point where the drag started. */
-  start: [number, number];
-  /** Primary face UV at drag start; the translation is applied on top of it. */
-  startUv: Vec4;
-}
-
-type DragState = CreateDrag | CornerDrag | MoveDrag;
-
-const CORNER_CURSORS: Record<Corner, string> = {
-  nw: 'nwse-resize',
-  ne: 'nesw-resize',
-  sw: 'nesw-resize',
-  se: 'nwse-resize',
+const HANDLE_CURSORS: Record<UvHandle, string> = {
+  nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
+  n: 'ns-resize', s: 'ns-resize', w: 'ew-resize', e: 'ew-resize',
 };
 
-/**
- * Below this box size (UV units) corner hit zones would swallow the whole
- * selection, so the body is allowed to move it instead.
- */
-const MIN_CORNER_BOX = 3;
-
-function cornerAt(uv: Vec4, point: [number, number]): CornerPoint | null {
-  const rect = normalizeUv(uv);
-  // Tiny selections stay draggable as a whole; corner resize needs room for a
-  // body region, otherwise the box could never be moved.
-  if (rect.width < MIN_CORNER_BOX || rect.height < MIN_CORNER_BOX) return null;
-  const corners: CornerPoint[] = [
-    { corner: 'nw', x: rect.x, y: rect.y },
-    { corner: 'ne', x: rect.x + rect.width, y: rect.y },
-    { corner: 'sw', x: rect.x, y: rect.y + rect.height },
-    { corner: 'se', x: rect.x + rect.width, y: rect.y + rect.height },
-  ];
-  let best: CornerPoint | null = null;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (const corner of corners) {
-    const distance = Math.hypot(point[0] - corner.x, point[1] - corner.y);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = corner;
-    }
-  }
-  // Handle size shrinks for tiny selections so the whole box stays draggable.
-  const threshold = Math.max(0.9, Math.min(2.2, Math.min(rect.width, rect.height) * 0.4));
-  return bestDistance <= threshold ? best : null;
-}
-
-/** True when a UV point lies inside the (normalised) selected rect. */
-function rectContains(uv: Vec4, point: [number, number]): boolean {
-  const rect = normalizeUv(uv);
-  return (
-    point[0] >= rect.x &&
-    point[0] <= rect.x + rect.width &&
-    point[1] >= rect.y &&
-    point[1] <= rect.y + rect.height
-  );
-}
-
-function oppositeCorner(uv: Vec4, corner: Corner): [number, number] {
-  const rect = normalizeUv(uv);
-  switch (corner) {
-    case 'nw':
-      return [rect.x + rect.width, rect.y + rect.height];
-    case 'ne':
-      return [rect.x, rect.y + rect.height];
-    case 'sw':
-      return [rect.x + rect.width, rect.y];
-    case 'se':
-    default:
-      return [rect.x, rect.y];
-  }
-}
-
-/**
- * Big texture preview with a marquee box. Dragging on empty space draws the
- * region mapped onto the selected face(s); dragging inside an existing box
- * translates it (`move`) and its corners resize it.
- */
 export function FaceTexturePicker(): React.ReactElement {
   const model = useModelSession((s) => s.model);
   const selectedElement = useModelSession((s) => s.selectedElement);
@@ -233,7 +155,6 @@ export function FaceTexturePicker(): React.ReactElement {
   const selectedFaces = useSelectedFaces();
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const textureEpoch = useModelSession((s) => s.textureEpoch);
-  const mutateModel = useModelSession((s) => s.mutateModel);
 
   const element = model?.elements?.[selectedElement] ?? null;
   const selectedEntries = activeFaces(element, selectedFaces);
@@ -259,18 +180,24 @@ export function FaceTexturePicker(): React.ReactElement {
   };
 
   useEffect(() => {
-    // A new blob URL gets a fresh selection; its dimensions arrive via onLoad.
-    setDraft(null);
+    dragRef.current = null;
     draftRef.current = null;
+    setDraft(null);
     setCursor('crosshair');
-  }, [url]);
+  }, [url, selectedFaces, selectedElement, model]);
 
   useEffect(() => {
-    // Switching faces keeps the decoded image, but drops the in-progress box.
-    setDraft(null);
-    draftRef.current = null;
-    setCursor('crosshair');
-  }, [selectedFace, selectedElement]);
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !dragRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragRef.current = null;
+      updateDraft(null);
+      setCursor('crosshair');
+    };
+    window.addEventListener('keydown', cancel, true);
+    return () => window.removeEventListener('keydown', cancel, true);
+  }, []);
 
   const naturalSize = natural && natural.url === url ? natural : null;
   const frame: TextureFrameSize | null = naturalSize
@@ -286,87 +213,58 @@ export function FaceTexturePicker(): React.ReactElement {
     setDraft(value);
   };
 
-  const pointFromEvent = (event: React.PointerEvent<HTMLDivElement>): [number, number] | null => {
+  const pointFromEvent = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!frame) return null;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const rawU = clampUv(((event.clientX - rect.left) / rect.width) * 16);
-    const rawV = clampUv(((event.clientY - rect.top) / rect.height) * 16);
-    // Snap to the nearest texture pixel so the UV quad maps exactly.
-    const u = (Math.round((rawU / 16) * frame.frameWidth) / frame.frameWidth) * 16;
-    const v = (Math.round((rawV / 16) * frame.frameHeight) / frame.frameHeight) * 16;
-    return [clampUv(u), clampUv(v)];
-  };
-
-  /** Hover feedback: corners resize, the box body moves, everything else draws. */
-  const updateHoverCursor = (event: React.PointerEvent<HTMLDivElement>): void => {
-    const point = pointFromEvent(event);
-    if (point && displayUv) {
-      const corner = cornerAt(displayUv, point);
-      if (corner) {
-        setCursor(CORNER_CURSORS[corner.corner]);
-        return;
-      }
-      if (rectContains(displayUv, point)) {
-        setCursor('move');
-        return;
-      }
-    }
-    setCursor('crosshair');
+    const host = event.currentTarget;
+    const rect = host.getBoundingClientRect();
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (!width || !height) return null;
+    const u = ((event.clientX - rect.left - host.clientLeft) / width) * 16;
+    const v = ((event.clientY - rect.top - host.clientTop) / height) * 16;
+    const raw: [number, number] = [u, v];
+    const snap = (value: number, size: number) => Math.round(value * size / 16) * 16 / size;
+    const point: [number, number] = [clampUv(snap(u, frame.frameWidth)), clampUv(snap(v, frame.frameHeight))];
+    const action = appliedUv && !event.altKey ? uvHitTest(appliedUv, raw, width, height) : 'create';
+    const cursor = action === 'move' ? 'move' : action === 'create' ? 'crosshair' : HANDLE_CURSORS[action];
+    return { point, raw, action, cursor };
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0 || !frame || !primary) return;
-    const point = pointFromEvent(event);
-    if (!point) return;
+    if (event.button !== 0 || dragRef.current || !appliedUv) return;
+    const hit = pointFromEvent(event);
+    if (!hit) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const current = displayUv;
-
-    // 1) Corners resize an existing box (they win over moving).
-    const corner = current ? cornerAt(current, point) : null;
-    if (current && corner) {
-      dragRef.current = {
-        mode: 'corner',
-        anchor: oppositeCorner(current, corner.corner),
-        corner: corner.corner,
-        pointerId: event.pointerId,
-      };
-      setCursor(CORNER_CURSORS[corner.corner]);
-      return;
+    const { pointerId } = event;
+    event.currentTarget.setPointerCapture(pointerId);
+    setCursor(hit.cursor);
+    if (hit.action === 'create') {
+      dragRef.current = { mode: 'create', anchor: hit.point, pointerId };
+    } else if (hit.action === 'move') {
+      dragRef.current = { mode: 'move', start: hit.raw, startUv: appliedUv, pointerId };
+    } else {
+      dragRef.current = { mode: 'resize', start: hit.raw, startUv: appliedUv, handle: hit.action, pointerId };
     }
-
-    // 2) Inside an existing box → translate it, keeping width/height.
-    if (current && rectContains(current, point)) {
-      dragRef.current = {
-        mode: 'move',
-        start: point,
-        startUv: current,
-        pointerId: event.pointerId,
-      };
-      setCursor('move');
-      return;
-    }
-
-    // 3) Empty space → draw a brand-new selection from the pressed point.
-    dragRef.current = { mode: 'create', anchor: point, pointerId: event.pointerId };
-    setCursor('crosshair');
-    updateDraft([point[0], point[1], point[0], point[1]]);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      updateHoverCursor(event);
+    const hit = pointFromEvent(event);
+    if (!hit || !frame) return;
+    if (!drag) {
+      setCursor(hit.cursor);
       return;
     }
-    const point = pointFromEvent(event);
-    if (!point) return;
-    if (drag.mode === 'move') {
-      // `pointFromEvent` is pixel-snapped, so the delta is pixel-aligned too.
-      // `translateUv` clamps the box to 0–16 while preserving its size.
-      updateDraft(translateUv(drag.startUv, point[0] - drag.start[0], point[1] - drag.start[1]));
-      setCursor('move');
+    if (drag.pointerId !== event.pointerId) return;
+    const { point } = hit;
+    if (drag.mode !== 'create') {
+      const dx = hit.raw[0] - drag.start[0];
+      const dy = hit.raw[1] - drag.start[1];
+      updateDraft(drag.mode === 'resize'
+        ? resizeUv(drag.startUv, drag.handle, [dx, dy], frame)
+        : translateUv(drag.startUv,
+            Math.round(dx * frame.frameWidth / 16) * 16 / frame.frameWidth,
+            Math.round(dy * frame.frameHeight / 16) * 16 / frame.frameHeight));
       return;
     }
     const [ax, ay] = drag.anchor;
@@ -376,7 +274,6 @@ export function FaceTexturePicker(): React.ReactElement {
       Math.max(ax, point[0]),
       Math.max(ay, point[1]),
     ]);
-    if (drag.mode === 'corner') setCursor(CORNER_CURSORS[drag.corner]);
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>, commit: boolean): void => {
@@ -389,51 +286,15 @@ export function FaceTexturePicker(): React.ReactElement {
     const uv = draftRef.current;
     updateDraft(null);
     setCursor('crosshair');
-    if (!commit || !uv) return;
-    const faces = useModelSession.getState().selectedFaces;
-
-    if (drag.mode === 'move') {
-      // The same snapped delta is applied to each face's own UV, so per-face
-      // mapping differences survive the move (no shared absolute UV).
-      const offsetX = uv[0] - drag.startUv[0];
-      const offsetY = uv[1] - drag.startUv[1];
-      if (offsetX === 0 && offsetY === 0) return;
-      mutateModel(
-        (draftModel) => {
-          const target = draftModel.elements?.[selectedElement];
-          if (!target) return;
-          for (const name of faces) {
-            const face = target.faces[name];
-            if (!face) continue;
-            const base = face.uv ?? defaultFaceUv(name, target.from, target.to);
-            face.uv = translateUv(base, offsetX, offsetY);
-          }
-        },
-        `sidebar-face-move-${selectedElement}-${selectedFace}-${Date.now()}`,
-      );
-      return;
-    }
-
-    const rect = normalizeUv(uv);
-    // A plain click should not shrink the selection to a zero-sized box.
-    if (rect.width < 0.25 || rect.height < 0.25) return;
-    mutateModel(
-      (draftModel) => {
-        const target = draftModel.elements?.[selectedElement];
-        if (!target) return;
-        for (const name of faces) {
-          const face = target.faces[name];
-          if (face) face.uv = [uv[0], uv[1], uv[2], uv[3]];
-        }
-      },
-      `sidebar-face-marquee-${selectedElement}-${selectedFace}-${Date.now()}`,
-    );
+    if (!commit || !uv || uv[0] === uv[2] || uv[1] === uv[3]) return;
+    if (appliedUv && uv.every((value, i) => value === appliedUv[i])) return;
+    editFaceMapping({ uv });
   };
 
   const ratio = frame ? frame.frameWidth / frame.frameHeight : 1;
   const frameStyle: React.CSSProperties = {
     aspectRatio: `${frame ? frame.frameWidth : 1} / ${frame ? frame.frameHeight : 1}`,
-    maxWidth: `${Math.round(PICKER_MAX_SIZE * Math.min(1, ratio))}px`,
+    maxWidth: `calc(clamp(152px, 100cqh - 140px, ${PICKER_MAX_SIZE}px) * ${Math.min(1, ratio)})`,
   };
   const imageStyle: React.CSSProperties =
     frame && naturalSize
@@ -484,6 +345,7 @@ export function FaceTexturePicker(): React.ReactElement {
           onPointerMove={handlePointerMove}
           onPointerUp={(event) => endDrag(event, true)}
           onPointerCancel={(event) => endDrag(event, false)}
+          onLostPointerCapture={(event) => endDrag(event, false)}
           onPointerLeave={() => {
             if (!dragRef.current) setCursor('crosshair');
           }}
@@ -492,15 +354,11 @@ export function FaceTexturePicker(): React.ReactElement {
             if (resolved) openTextureInEditor(resolved);
           }}
           role="img"
-          aria-label="贴图选区：拖拽空白处框选要映射到当前面的区域，拖动框内可平移选区，拖动四角可缩放，双击进入贴图绘制"
-          title={
-            resolved
-              ? `${resolved} · 拖动框内可平移选区 · 拖动四角可缩放 · 双击进入贴图绘制`
-              : '拖动框内可平移选区 · 拖动四角可缩放'
-          }
+          aria-label="贴图选区，拖动四边或四角调整范围，框内拖动平移"
+          title="拖边缩放 · 框内平移 · Alt 重画 · Esc 取消 · 双击编辑"
         >
           {url ? (
-            <img
+            <div className="lh-mws-pick-image"><img
               src={url}
               alt={resolved ?? '面贴图'}
               draggable={false}
@@ -511,7 +369,7 @@ export function FaceTexturePicker(): React.ReactElement {
                   setNatural({ url, width: image.naturalWidth, height: image.naturalHeight });
                 }
               }}
-            />
+            /></div>
           ) : state === 'loading' ? (
             <span className="lh-mws-pick-note">读取贴图…</span>
           ) : state === 'missing' ? (
@@ -530,13 +388,27 @@ export function FaceTexturePicker(): React.ReactElement {
                 height: `${(selection.height / 16) * 100}%`,
               }}
             >
-              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
-                <span key={corner} className={`lh-mws-pick-handle is-${corner}`} aria-hidden="true" />
-              ))}
+              <div className="lh-mws-pick-grips" aria-hidden="true"
+                style={{ minWidth: MIN_UV_GRIP_SIZE, minHeight: MIN_UV_GRIP_SIZE }}>
+                {UV_HANDLES.map(handle => (
+                  <span key={handle} className={`lh-mws-pick-handle is-${handle}`} />
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
       </div>
+      {frame && selection && primaryEntry && (
+        <div className="lh-mws-pick-status">
+          <span>{selectedEntries.length > 1
+            ? `主面 · ${FACE_LABELS[primaryEntry.name]}　已选 ${selectedEntries.length} 面`
+            : 'Alt 拖动重画选区'}</span>
+          <span className="lh-mono" title="选区左上角坐标和宽高（像素）">
+            {Math.round(selection.x * frame.frameWidth / 16)}, {Math.round(selection.y * frame.frameHeight / 16)}
+            {' · '}{Math.round(selection.width * frame.frameWidth / 16)}×{Math.round(selection.height * frame.frameHeight / 16)} px
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -631,26 +503,10 @@ export function FaceTextureActions(): React.ReactElement {
   const rotation = primary?.face.rotation ?? 0;
   const disabled = entries.length === 0;
 
-  const patchFaces = (mutator: (face: ModelFace, name: FaceName, element: ModelElement) => void, suffix: string): void => {
-    if (!element || entries.length === 0) return;
-    mutateModel((draftModel) => {
-      const target = draftModel.elements?.[selectedElement];
-      if (!target) return;
-      for (const name of selectedFaces) {
-        const face = target.faces[name];
-        if (face) mutator(face, name, target);
-      }
-    }, `sidebar-face-${suffix}-${selectedElement}-${selectedFaces.join('-')}`);
-  };
-
   const mirror = (axis: 'horizontal' | 'vertical'): void => {
-    patchFaces((face, name, target) => {
-      const uv = face.uv ?? defaultFaceUv(name, target.from, target.to);
-      face.uv =
-        axis === 'horizontal'
-          ? [uv[2], uv[1], uv[0], uv[3]]
-          : [uv[0], uv[3], uv[2], uv[1]];
-    }, `mirror-${axis}`);
+    if (!element || !primary) return;
+    const [u, v, u2, v2] = faceUv(element, primary);
+    editFaceMapping({ uv: axis === 'horizontal' ? [u2, v, u, v2] : [u, v2, u2, v] });
   };
 
   const deleteFaces = (): void => {
@@ -663,22 +519,17 @@ export function FaceTextureActions(): React.ReactElement {
   };
 
   const autoUv = (): void => {
-    patchFaces((face, name, target) => {
-      face.uv = defaultFaceUv(name, target.from, target.to);
-    }, 'auto-uv');
+    if (element && primary) editFaceMapping({ uv: defaultFaceUv(primary.name, element.from, element.to) });
   };
 
   const clearUv = (): void => {
-    patchFaces((face) => {
-      delete face.uv;
-    }, 'clear-uv');
+    // Implicit UVs differ by face, so reset a group to the whole sprite.
+    editFaceMapping({ uv: entries.length > 1 ? [0, 0, 16, 16] : null });
   };
 
   const rotateUv = (value: number): void => {
-    patchFaces((face) => {
-      if (value === 0) delete face.rotation;
-      else face.rotation = value as 90 | 180 | 270;
-    }, 'rotate-uv');
+    editFaceMapping({ rotation: value as ModelFace['rotation'] }, selectedFaces,
+      `rotate-uv-${selectedElement}-${selectedFaces.join('-')}`);
   };
 
   return (
@@ -718,7 +569,7 @@ export function FaceTextureActions(): React.ReactElement {
         type="button"
         className="lh-mws-face-action"
         disabled={disabled}
-        title="自动 UV（按元素尺寸推导）"
+        title={entries.length > 1 ? '按主面尺寸同步 UV' : '按元素尺寸生成 UV'}
         aria-label="自动 UV"
         onClick={autoUv}
       >
@@ -728,8 +579,8 @@ export function FaceTextureActions(): React.ReactElement {
         type="button"
         className="lh-mws-face-action"
         disabled={disabled}
-        title="清除 UV（交给游戏自动推导）"
-        aria-label="清除 UV"
+        title={entries.length > 1 ? '将选中面的 UV 重置为整张贴图' : '清除 UV（交给游戏自动推导）'}
+        aria-label={entries.length > 1 ? '重置为整张贴图' : '清除 UV'}
         onClick={clearUv}
       >
         <ClearUvIcon />
@@ -762,7 +613,7 @@ export function FacePanel(): React.ReactElement {
   if (!element) {
     return (
       <div className="lh-mws-facepanel">
-        <div className="lh-mws-empty-inline">在元素列表中选择一个元素，即可框选贴图并编辑面属性。</div>
+        <div className="lh-mws-empty-inline">选择元素后编辑贴图和面属性。</div>
       </div>
     );
   }

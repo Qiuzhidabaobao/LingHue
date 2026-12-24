@@ -1005,6 +1005,7 @@ export function validateModelReferences(input: ModelValidationInput): ModelIssue
       }
       if (face.uv) {
         const [u1, v1, u2, v2] = face.uv;
+        // Reversed endpoints are the editor's horizontal/vertical mirror operation.
         if ([u1, v1, u2, v2].some((n) => n < 0 || n > 16)) {
           issues.push({
             code: 'model.uv-out-of-bounds',
@@ -1196,14 +1197,6 @@ export function validateModelDoc(input: ModelDocValidationInput): ModelDocIssue[
             elementIndex: index,
             face: faceName,
             message: `element #${index + 1} 的 ${FACE_LABELS[faceName]} 面 UV 超出 0–16：${face.uv.join(', ')}`,
-          });
-        } else if (u1 > u2 || v1 > v2) {
-          issues.push({
-            code: 'model.uv-inverted',
-            severity: 'warning',
-            elementIndex: index,
-            face: faceName,
-            message: `element #${index + 1} 的 ${FACE_LABELS[faceName]} 面 UV 顺序反了：${face.uv.join(', ')}`,
           });
         }
       }

@@ -14,6 +14,8 @@ import { MaterialMapEditor } from '../../editors/materialMaps/MaterialMapEditor'
 import { isMapEditor } from '../../editors/materialMaps/maps';
 import { ResourceTools } from '../../editors/resourceTools/ResourceTools';
 import { useUiPaint } from '../../editors/bedrockUi/paintSession';
+const Atlas = lazy(() => import('../../editors/atlas/Atlas'));
+const Maintenance = lazy(() => import('../../editors/maintenance/Maintenance'));
 const PaintPreview = lazy(() => import('../../editors/bedrockUi/PaintPreview'));
 const BedrockDesigner = lazy(() => import('../../editors/bedrockUi/BedrockDesigner'));
 
@@ -30,6 +32,7 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
   const activeSource = useProjectStore((s) => s.activeSource);
   const projectPath = useProjectStore((s) => s.info?.filePath);
   const hasPbr = useProjectStore((s) => Boolean(s.activePath && s.info?.config.materialGroups?.[s.activePath]));
+  const externalVersion = useProjectStore(s=>s.externalDocumentVersion);
   const referenceMode = activeSource === 'reference';
   const paint = useUiPaint(s=>s.session);
   const path = useProjectStore(s=>s.activePath);
@@ -56,7 +59,7 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
   // Vanilla/reference files are read-only and must never be routed through the
   // project editors (they read the project source tree). The texture editor
   // stays mounted but hidden so its module-level draft survives.
-  if (referenceMode && activeEditor !== 'queue') {
+  if (referenceMode && !['queue','atlas','maintenance','resource-tools'].includes(activeEditor)) {
     return (
       <section className="lh-editor-host" aria-label="编辑器">
         <div className="lh-editor-host-layer is-hidden">
@@ -106,13 +109,13 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
 
       {activeEditor === 'json' && (
         <div className="lh-editor-host-layer">
-          <JsonFormView />
+          <JsonFormView key={externalVersion} />
         </div>
       )}
 
       {activeEditor === 'text' && (
         <div className="lh-editor-host-layer">
-          <TextView />
+          <TextView key={externalVersion} />
         </div>
       )}
 
@@ -125,6 +128,14 @@ export function EditorHost({ materialProperties }: { materialProperties?: HTMLDi
       {activeEditor === 'diff' && (
         <div className="lh-editor-host-layer">
           <DiffView snapshotId={diffSnapshotId ?? undefined} />
+        </div>
+      )}
+
+      {(activeEditor === 'atlas' || activeEditor === 'maintenance') && (
+        <div className="lh-editor-host-layer">
+          <Suspense fallback={<div className="lh-doc-empty">正在读取项目…</div>}>
+            {activeEditor === 'atlas' ? <Atlas key={projectPath} /> : <Maintenance key={projectPath} />}
+          </Suspense>
         </div>
       )}
 

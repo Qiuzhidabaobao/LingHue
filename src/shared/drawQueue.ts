@@ -22,7 +22,7 @@ export const KNOWN_COMPARE_FOLDERS = ['textures', 'models', 'blockstates', 'lang
 export const TEXTURE_EXTENSION = /\.png$/i;
 
 const RELEVANT_CATEGORIES = ['textures', 'lang', 'models', 'blockstates'] as const;
-const COMPARE_FOLDER_PATTERN = /^assets\/[^/]+\/(.+)$/;
+const COMPARE_FOLDER_PATTERN = /^(?:assets\/[^/]+\/(.+)|((?:textures|texts|ui|models|sounds)\/.+))$/;
 
 export type QueuePathSource = FileEntry | string;
 export type QueueProgressMap = Readonly<Record<string, { state: ProgressState } | undefined>>;
@@ -79,7 +79,7 @@ export function normalizeCompareFolder(folder: string | null | undefined): strin
   value = value.replace(/\/{2,}/g, '/').toLowerCase();
   if (!value) return DEFAULT_COMPARE_FOLDER;
   const match = COMPARE_FOLDER_PATTERN.exec(value);
-  value = match ? match[1]!.replace(/^\/+|\/+$/g, '') : value;
+  value = match ? (match[1] ?? match[2]).replace(/^\/+|\/+$/g, '') : value;
   return value || DEFAULT_COMPARE_FOLDER;
 }
 
@@ -97,7 +97,7 @@ export function listCompareFolders(
     const path = toPath(file);
     const match = COMPARE_FOLDER_PATTERN.exec(path);
     if (!match) continue;
-    const relative = match[1]!;
+    const relative = (match[1] ?? match[2]);
     const segments = relative.split('/');
     // Skip the file name itself; register every ancestor directory.
     for (let depth = 1; depth < segments.length; depth += 1) {
@@ -119,7 +119,7 @@ export function isQueueItemInFolder(path: string, folder: string): boolean {
   const normalized = normalizeCompareFolder(folder);
   const match = COMPARE_FOLDER_PATTERN.exec(path);
   if (!match) return false;
-  const relative = match[1]!.toLowerCase();
+  const relative = (match[1] ?? match[2]).toLowerCase();
   if (relative !== normalized && !relative.startsWith(`${normalized}/`)) return false;
   const category = normalized.split('/')[0];
   if (category === 'textures') return TEXTURE_EXTENSION.test(path);
@@ -227,16 +227,10 @@ function pathSet(files: readonly QueuePathSource[]): Set<string> {
   return set;
 }
 
-/** A queue item counts as done when it was marked or already exists in the project. */
-export function isQueueItemCompleted(
-  path: string,
-  progress: QueueProgressMap,
-  projectFiles: ReadonlySet<string> | readonly QueuePathSource[],
-): boolean {
-  const state = progress[path]?.state ?? 'todo';
-  if (state === 'modified' || state === 'vanilla') return true;
-  if (!Array.isArray(projectFiles)) return (projectFiles as ReadonlySet<string>).has(path);
-  return (projectFiles as readonly QueuePathSource[]).some((file) => toPath(file) === path);
+/** Only explicit decisions finish an item. A saved work in progress is still pending. */
+export function isQueueItemCompleted(path: string, progress: QueueProgressMap, projectFiles: ReadonlySet<string> | readonly QueuePathSource[]): boolean {
+  const state = progress[path]?.state;
+  return state === 'vanilla' || (state === 'finished' && (Array.isArray(projectFiles) ? projectFiles.some(file => toPath(file) === path) : (projectFiles as ReadonlySet<string>).has(path)));
 }
 
 /**
@@ -244,7 +238,7 @@ export function isQueueItemCompleted(
  * - candidates come from the imported reference pack when available, unioned
  *   with the project files so custom project-only assets can still be queued;
  * - `textures` only accepts `.png`, other folders accept editable assets;
- * - `todo` excludes items already marked or present in the project.
+ * - `todo` excludes only finished and explicitly vanilla items.
  */
 export function buildDrawQueue(input: DrawQueueBuildInput): DrawQueueBuildResult {
   const folder = normalizeCompareFolder(input.compareFolder);
@@ -268,7 +262,7 @@ export function buildDrawQueue(input: DrawQueueBuildInput): DrawQueueBuildResult
   const items = [...candidates]
     .filter((path) => {
       if (scope === 'todo' && isQueueItemCompleted(path, progress, projectPaths)) return false;
-      if (scope === 'directory' && (!prefix || !path.startsWith(prefix))) return false;
+      if (scope === 'directory' && (!prefix || !path.startsWith(prefix) && !(!path.startsWith('assets/') && path.startsWith(prefix.replace(/^assets\/minecraft\//, ''))))) return false;
       if (scope === 'custom' && (!selected || !selected.has(path))) return false;
       return true;
     })
@@ -283,13 +277,14 @@ export function buildDrawQueue(input: DrawQueueBuildInput): DrawQueueBuildResult
 // ---------------------------------------------------------------------------
 
 export interface QueueProgressSummary {
+  covered: number;
+  coverage: number;
   completed: number;
   total: number;
   /** Rounded 0–100 percentage; 0 for an empty queue. */
   percent: number;
 }
 
-/** Completed = progress is `modified` / `vanilla`, or the path exists in the project. */
 export function computeQueueProgress(
   items: readonly string[],
   projectFiles: readonly QueuePathSource[],
@@ -297,11 +292,13 @@ export function computeQueueProgress(
 ): QueueProgressSummary {
   const projectPaths = pathSet(projectFiles);
   let completed = 0;
+  let covered = 0;
   for (const path of items) {
-    if (isQueueItemCompleted(path, progress, projectPaths)) completed += 1;
+    if (projectPaths.has(path)) covered++;
+    if (isQueueItemCompleted(path, progress, projectPaths)) completed++;
   }
   const total = items.length;
-  return { completed, total, percent: total === 0 ? 0 : Math.round((completed / total) * 100) };
+  return { covered, coverage: total ? Math.round(covered * 100 / total) : 0, completed, total, percent: total === 0 ? 0 : Math.round((completed / total) * 100) };
 }
 
 export interface DrawQueueBoardItem {
@@ -329,11 +326,12 @@ export function buildDrawQueueBoardItems(
   return items.map((path) => {
     const projectEntry = projectByPath.get(path) ?? null;
     const referenceEntry = referenceByPath.get(path) ?? null;
-    const state = progress[path]?.state ?? 'todo';
+    const mark = progress[path]?.state ?? 'todo';
+    const state = !projectEntry && mark === 'finished' ? 'todo' : mark;
     return {
       path,
       state,
-      completed: state === 'modified' || state === 'vanilla' || projectEntry !== null,
+      completed: state === 'finished' || state === 'vanilla',
       inProject: projectEntry !== null,
       inReference: referenceEntry !== null,
       size: projectEntry?.size ?? referenceEntry?.size ?? 0,
@@ -344,68 +342,19 @@ export function buildDrawQueueBoardItems(
   });
 }
 
-/**
- * User-facing board state. It differs from the persisted `ProgressState` in one
- * important way: an unmarked (`todo`) queue item that already exists in the
- * project is *effectively done*, so it gets its own `done` class instead of
- * being counted and filtered as `todo`.
- */
-export type DrawQueueDisplayState = 'todo' | 'done' | 'modified' | 'vanilla';
-
-/** Stable iteration order for the four mutually exclusive display states. */
-export const DRAW_QUEUE_DISPLAY_STATES: readonly DrawQueueDisplayState[] = [
-  'todo',
-  'done',
-  'modified',
-  'vanilla',
-];
-
-/** `all` is the board-wide filter; it deliberately excludes `done` rows. */
+export type DrawQueueDisplayState = ProgressState | 'existing';
+export const DRAW_QUEUE_DISPLAY_STATES: readonly DrawQueueDisplayState[] = ['todo','existing','modified','finished','vanilla'];
 export type DrawQueueStateFilter = 'all' | DrawQueueDisplayState;
-
-export type DrawQueueBoardCounts = Record<DrawQueueDisplayState, number>;
-
-/**
- * Classifies one board row into exactly one display state:
- * - `done`: unmarked (`todo`) but the project already contains the file;
- * - `todo`: unmarked and still missing from the project;
- * - `modified` / `vanilla`: explicitly marked, even though they also count as
- *   completed for the progress summary (they must not be double-counted in
- *   `done`).
- */
 export function displayQueueState(item: DrawQueueBoardItem): DrawQueueDisplayState {
-  if (item.state === 'modified' || item.state === 'vanilla') return item.state;
-  return item.completed ? 'done' : 'todo';
+  return item.state === 'todo' && item.inProject ? 'existing' : item.state;
 }
-
-/** Counts the four display states; the sum equals the queue length. */
-export function countDrawQueueBoardItems(
-  items: readonly DrawQueueBoardItem[],
-): DrawQueueBoardCounts {
-  const counts: DrawQueueBoardCounts = { todo: 0, done: 0, modified: 0, vanilla: 0 };
-  for (const item of items) counts[displayQueueState(item)] += 1;
+export type DrawQueueBoardCounts = Record<DrawQueueDisplayState, number>;
+export function countDrawQueueBoardItems(items: readonly DrawQueueBoardItem[]): DrawQueueBoardCounts {
+  const counts = {todo: 0, existing: 0, modified: 0, finished: 0, vanilla: 0};
+  for (const item of items) counts[displayQueueState(item)]++;
   return counts;
 }
-
-/**
- * Filters board rows by display state and a path search query (both stack).
- * `all` shows todo + modified + vanilla but never `done`; `done` shows only
- * automatically completed rows.
- */
-export function filterDrawQueueBoardItems(
-  items: readonly DrawQueueBoardItem[],
-  filter: DrawQueueStateFilter = 'all',
-  query = '',
-): DrawQueueBoardItem[] {
+export function filterDrawQueueBoardItems(items: readonly DrawQueueBoardItem[], filter: DrawQueueStateFilter = 'all', query = '') {
   const needle = query.trim().toLowerCase();
-  return items.filter((item) => {
-    const state = displayQueueState(item);
-    if (filter === 'all') {
-      if (state === 'done') return false;
-    } else if (state !== filter) {
-      return false;
-    }
-    if (needle && !item.path.toLowerCase().includes(needle)) return false;
-    return true;
-  });
+  return items.filter(item => (filter === 'all' || displayQueueState(item) === filter) && item.path.toLowerCase().includes(needle));
 }

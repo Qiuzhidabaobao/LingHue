@@ -32,7 +32,7 @@ export interface BedrockPackConfig {
   minEngineVersion: [number, number, number];
 }
 
-export type ProgressState = 'todo' | 'modified' | 'vanilla';
+export type ProgressState = 'todo' | 'finished' | 'modified' | 'vanilla';
 
 export interface TextureProgressEntry {
   state: ProgressState;
@@ -175,6 +175,8 @@ export type ProjectEditorView =
   | 'preview'
   | 'queue'
   | 'diff'
+  | 'atlas'
+  | 'maintenance'
   | 'resource-tools'
   | 'reference';
 
@@ -289,6 +291,8 @@ export interface DiffResult {
 export type ReferenceSourceKind = 'jar' | 'zip' | 'folder';
 
 export interface ReferenceManifest {
+  /** Preserve native paths when reopening a reference selected by the upgrade assistant. */
+  nativeLayout?: Edition;
   formatVersion: number;
   sourceKind: ReferenceSourceKind;
   sourcePath: string;
@@ -636,6 +640,9 @@ export interface ProjectOverlayInfo {
 }
 
 export interface ProjectSessionInfo {
+  /** The previous local file list is immediately available while on-disk changes are checked. */
+  indexPending?: boolean;
+  partialIndex?: boolean;
   /** Project root folder — Java root (`pack.mcmeta`) or Bedrock root (`manifest.json`). */
   filePath: string;
   /** Current authoring mode (Java / Bedrock). */
@@ -743,8 +750,8 @@ export interface CreateProjectOptions {
 
 export interface PackImportRequest {
   sourcePath: string;
-  kind: PackSourceKind;
-  /** Destination folder for zip/jar imports; ignored for folder imports (in place). */
+  kind: PackSourceKind | 'drop';
+  /** ZIP/JAR destination. Drops use the main process's Documents directory. */
   destination?: string;
   name?: string;
 }
@@ -764,6 +771,7 @@ export type MenuCommand =
 export type AppEvent =
   | { type: 'menu'; command: MenuCommand; filePath?: string }
   | { type: 'project:changed' }
+  | { type: 'project:index'; root: string; state: 'checking' | 'ready' | 'error'; changed: boolean; message?: string }
   | { type: 'pack:security-warning'; message: string }
   | { type: 'project:autosaved'; at: ISODate }
   | { type: 'project:save-failed'; message: string }
@@ -854,7 +862,7 @@ export interface UpdateInfo {
   publishedAt: ISODate;
   /** Windows installer asset; null when the release has no `.exe`. */
   asset: UpdateAsset | null;
-  /** Optional `SHA256SUMS.txt` next to the installer. */
+  /** Signed LingHue-update.json next to the installer. */
   checksumAsset: UpdateAsset | null;
   source: 'github' | 'cache';
 }
@@ -878,7 +886,7 @@ export interface UpdateDownloadResult {
   bytes: number;
   /** SHA-256 of the downloaded installer (hex). */
   sha256: string;
-  /** True when `SHA256SUMS.txt` was available and matched. */
+  /** True after verification of the signed manifest and the installer's digest. */
   checksumVerified: boolean;
 }
 

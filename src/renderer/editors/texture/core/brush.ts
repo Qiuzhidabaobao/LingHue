@@ -418,7 +418,7 @@ const BUILTIN_SPECS: readonly BuiltinSpec[] = [
   {
     id: DEFAULT_BRUSH_ID,
     name: '方形',
-    hint: '实心方形笔尖（历史默认）',
+    hint: '实心方形笔尖',
     alpha: renderShape(BUILTIN_SIZE, () => true),
   },
   {

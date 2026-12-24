@@ -45,6 +45,7 @@ import type { PackMeta } from '@shared/packmeta';
 
 /** The typed surface exposed to the renderer as `window.api`. */
 export interface LingHueApi {
+  maintenance: import('@shared/maintenance').MaintenanceApi;
   app: {
     info(): Promise<AppInfo>;
     openPath(filePath: string): Promise<ProjectSessionInfo>;
@@ -54,6 +55,7 @@ export interface LingHueApi {
     setDataDir(directory: string | null): Promise<DataDirChangeResult>;
   };
   dialog: {
+    saveTextureGif(name: string, data: Uint8Array): Promise<string | null>;
     /** Pick an existing project / resource-pack folder. */
     openProject(): Promise<string | null>;
     chooseDirectory(title?: string): Promise<string | null>;
@@ -73,9 +75,14 @@ export interface LingHueApi {
     importFile(): Promise<BrushImportResult | null>;
   };
   project: {
+    textureSource(root: string, path: string, kind: 'saved'|'draft', data?: Uint8Array | null): Promise<Uint8Array | null>;
+    assetNames(root: string): Promise<Record<string, string>>;
+    selectGameLog(root: string): Promise<string | null>;
+    pollGameLog(root: string): Promise<string>;
     create(dirPath: string, name: string, options?: CreateProjectOptions): Promise<ProjectSessionInfo>;
     open(dirPath: string): Promise<ProjectSessionInfo>;
     importPack(request: PackImportRequest): Promise<ProjectSessionInfo>;
+    droppedPath(file: File): string;
     /** Links/copies the pack folder into the game's resourcepacks folder. */
     installHot(mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult>;
     close(): Promise<void>;

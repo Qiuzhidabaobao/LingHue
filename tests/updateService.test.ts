@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import type { UpdateInfo } from '../src/shared/types';
 import {
   compareVersions,
+  installerArgs,
   parseRelease,
   UpdateService,
 } from '../src/main/services/updateService';
@@ -35,6 +36,10 @@ function releaseFixture(overrides: Record<string, unknown> = {}): Record<string,
 }
 
 describe('updateService — version parsing', () => {
+  it('两种更新都静默安装，仅立即重启时重新打开软件', () => {
+    expect(installerArgs(false)).toEqual(['/S', '--updated']);
+    expect(installerArgs(true)).toEqual(['/S', '--updated', '--force-run']);
+  });
   it('比较发布版本与预发布版本', () => {
     expect(compareVersions('0.3.0', '0.2.0')).toBe(1);
     expect(compareVersions('v0.2.0', '0.2.0')).toBe(0);
@@ -80,8 +85,8 @@ describe('updateService — preferences + download', () => {
     return JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), key).toString('base64') });
   }
 
-  function createService() {
-    return new UpdateService(root, '0.2.0', (url, options) =>
+  function createService(version = '0.2.0') {
+    return new UpdateService(root, version, (url, options) =>
       fetch(url.replace(releaseBase, baseUrl), options), publicPem);
   }
 
@@ -148,6 +153,36 @@ describe('updateService — preferences + download', () => {
     expect(reloaded.shouldOffer(info())).toBe(true);
   });
 
+  it.each(['0.3.0', '0.3.0.1', '0.4.0'])('启动 %s 后清理已验证的旧安装包和附属文件', async version => {
+    const { filePath } = await createService().download(info());
+    await fs.writeFile(filePath + '.attempted', '0.3.0');
+    const updated = createService(version);
+    await expect(updated.install(filePath)).rejects.toThrow('必须高于当前版本');
+    await expect(updated.download(info())).rejects.toThrow('必须高于当前版本');
+    await updated.cleanupInstalledUpdates();
+    expect(await fs.readdir(updated.downloadDir)).toEqual([]);
+    await updated.cleanupInstalledUpdates();
+  });
+
+  it('保留尚未安装的更新、手动下载、未签名文件和被替换的安装包', async () => {
+    const previous = createService();
+    const { filePath } = await previous.download(info());
+    await fs.writeFile(filePath + '.attempted', '0.3.0');
+    await previous.cleanupInstalledUpdates();
+    expect(await fs.readFile(filePath)).toEqual(installerBytes);
+    const manual = path.join(previous.downloadDir, 'LingHue-0.1.0-win-x64.exe');
+    await fs.writeFile(manual, installerBytes);
+    await fs.writeFile(filePath, 'changed');
+    const updated = createService('0.3.0');
+    await updated.cleanupInstalledUpdates();
+    expect(await fs.readFile(filePath, 'utf8')).toBe('changed');
+    expect(await fs.readFile(manual)).toEqual(installerBytes);
+    await fs.writeFile(filePath, installerBytes);
+    await fs.writeFile(filePath + '.signed.json', manifest(sha256, crypto.generateKeyPairSync('ed25519').privateKey));
+    await updated.cleanupInstalledUpdates();
+    expect(await fs.readFile(filePath)).toEqual(installerBytes);
+  });
+
   it('下载安装包并校验 SHA-256', async () => {
     const service = createService();
     await service.load();
@@ -159,6 +194,15 @@ describe('updateService — preferences + download', () => {
     expect(result.bytes).toBe(installerBytes.length);
     expect(await fs.readFile(result.filePath)).toEqual(installerBytes);
     expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it('安装未成功时不会反复重启，重新下载并验签后可重试', async () => {
+    const service = createService();
+    const result = await service.download(info());
+    await fs.writeFile(result.filePath + '.attempted', result.version);
+    expect(await service.findNewerLocalInstaller()).toBeNull();
+    await service.download(info());
+    expect(await service.findNewerLocalInstaller()).toMatchObject({ version: result.version });
   });
 
   it('拒绝启动更新目录以外的可执行文件', async () => {

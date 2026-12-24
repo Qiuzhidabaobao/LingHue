@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC } from '@shared/ipcChannels';
 import type { LingHueApi } from './api';
 import type {
@@ -26,6 +26,7 @@ const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>;
 
 const api: LingHueApi = {
+  maintenance: (root, request) => invoke(IPC.maintenance, root, request),
   app: {
     info: () => invoke(IPC.appInfo),
     openPath: (filePath) => invoke(IPC.appOpenPath, filePath),
@@ -33,6 +34,7 @@ const api: LingHueApi = {
     setDataDir: (directory: string | null) => invoke(IPC.appSetDataDir, directory),
   },
   dialog: {
+    saveTextureGif: (name, data) => invoke(IPC.saveTextureGif, name, data),
     openProject: () => invoke(IPC.dialogOpenProject),
     chooseDirectory: (title?: string) => invoke(IPC.dialogChooseDirectory, title),
     openImage: (defaultPath?: string) => invoke(IPC.dialogOpenImage, defaultPath),
@@ -46,6 +48,11 @@ const api: LingHueApi = {
     importFile: () => invoke(IPC.brushImport),
   },
   project: {
+    textureSource: (root, path, kind, data) => invoke(IPC.textureSource, root, path, kind, data),
+    assetNames: (root) => invoke(IPC.assetNames, root),
+    selectGameLog: (root) => invoke(IPC.selectGameLog, root),
+    pollGameLog: (root) => invoke(IPC.pollGameLog, root),
+    droppedPath: (file) => webUtils.getPathForFile(file),
     create: (dirPath, name, options: CreateProjectOptions = {}) => invoke(IPC.projectCreate, dirPath, name, options),
     open: (dirPath) => invoke(IPC.projectOpen, dirPath),
     importPack: (request: PackImportRequest) => invoke(IPC.projectImport, request),

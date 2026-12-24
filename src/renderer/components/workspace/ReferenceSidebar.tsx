@@ -45,7 +45,7 @@ export function ReferenceSidebar({ path }: { path: string }): React.ReactElement
           </span>
         </div>
         {existsInProject ? (
-          <div className="lh-ref-side-note">项目内已有同路径文件，复制时会询问是否覆盖。</div>
+          <div className="lh-ref-side-note">同名文件需确认覆盖。</div>
         ) : null}
         <div className="lh-ref-side-actions">
           <button
@@ -64,7 +64,7 @@ export function ReferenceSidebar({ path }: { path: string }): React.ReactElement
           </button>
         </div>
         <div className="lh-ref-side-note">
-          原版文件仅供浏览与对照，不能直接修改。复制到项目后即可使用贴图 / 模型 / JSON 编辑器编辑。
+          原版文件只读，复制到项目后可编辑。
         </div>
       </div>
     </aside>

@@ -35,6 +35,57 @@ function resourcePackZipExtras(): Array<{ path: string; data: Uint8Array }> {
 }
 
 describe('packImporter（导入已有材质包 / 目录即包）', () => {
+  it('拖入文件夹时复制到文档目录，保留源包，不复用旧项目设置或覆盖同名目录', async () => {
+    const sourcePath = path.join(tempRoot, '方块卡通 v2.5.2');
+    const destination = path.join(tempRoot, '文档');
+    await fs.mkdir(path.join(sourcePath, 'assets', 'minecraft', 'textures'), { recursive: true });
+    await fs.mkdir(path.join(sourcePath, '.linghue'));
+    await fs.writeFile(path.join(sourcePath, '.linghue', 'project.json'), 'old config');
+    await fs.writeFile(path.join(sourcePath, 'pack.png'), 'pixels');
+    for (const suffix of ['', '-2']) {
+      const store = await importPack({ kind: 'drop', sourcePath, destination });
+      stores.push(store);
+      expect(store.filePath).toBe(path.join(destination, path.basename(sourcePath) + suffix));
+      expect(store.config.name).toBe(path.basename(store.filePath));
+      expect(await fs.readFile(path.join(store.filePath, 'pack.png'), 'utf8')).toBe('pixels');
+      expect(await fs.stat(path.join(store.filePath, 'assets/minecraft/textures'))).toBeTruthy();
+    }
+    await expect(fs.stat(path.join(sourcePath, 'pack.mcmeta'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readFile(path.join(sourcePath, '.linghue/project.json'), 'utf8')).toBe('old config');
+  });
+
+  it('拖入套有一层文件夹的 ZIP 时用外部文件名创建基岩版项目', async () => {
+    const sourcePath = path.join(tempRoot, '界面 1.2.ZIP');
+    await fs.writeFile(sourcePath, packZip([
+      { path: '内部目录/manifest.json', data: encoder.encode('{"modules":[{"type":"resources"}]}') },
+      { path: '内部目录/ui/test.json', data: encoder.encode('{}') },
+      { path: '内部目录/.linghue/project.json', data: encoder.encode('bad') },
+    ]));
+    const store = await importPack({ kind: 'drop', sourcePath, destination: tempRoot });
+    stores.push(store);
+    expect(store.workMode).toBe('bedrock');
+    expect(store.config.name).toBe('界面 1.2');
+    expect(store.listFiles().map(f => f.path)).toContain('ui/test.json');
+  });
+
+  it('拒绝包含程序的文件夹、超大文件夹、自身目录和伪装的 ZIP，清理中间文件', async () => {
+    const sourcePath = path.join(tempRoot, '包');
+    const destination = path.join(tempRoot, '文档');
+    await fs.mkdir(path.join(sourcePath, 'assets'), { recursive: true });
+    const drop = () => importPack({ kind: 'drop', sourcePath, destination });
+    await fs.writeFile(path.join(sourcePath, 'run.cmd'), 'blocked');
+    await expect(drop()).rejects.toThrow('安全检查');
+    await fs.unlink(path.join(sourcePath, 'run.cmd'));
+    await fs.writeFile(path.join(sourcePath, 'image.png'), '');
+    await fs.truncate(path.join(sourcePath, 'image.png'), MAX_ARCHIVE_BYTES + 1);
+    await expect(drop()).rejects.toThrow('500 MB');
+    await expect(importPack({ kind:'drop', sourcePath, destination:sourcePath })).rejects.toThrow('自身');
+    const invalid = path.join(tempRoot, '伪装.zip');
+    await fs.writeFile(invalid, 'not zip');
+    await expect(importPack({ kind:'drop', sourcePath:invalid, destination })).rejects.toThrow();
+    expect(await fs.readdir(destination)).toEqual([]);
+  });
+
   it('rejects archives whose total unpacked size exceeds 500 MB before creating the destination', async () => {
     const zip = Buffer.from(packZip(resourcePackZipExtras()));
     const centralDirectory = zip.readUInt32LE(zip.length - 6);

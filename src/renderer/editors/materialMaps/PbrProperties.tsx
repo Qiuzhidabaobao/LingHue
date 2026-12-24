@@ -48,7 +48,7 @@ export function PbrProperties({ path, onCreateAnimation }: {
       const recipe = normalizePbrMaterial(draft);
       if (writeFiles) {
         if (mode === 'bedrock' && !/^textures\/blocks\/.+\.png$/i.test(path)) {
-          throw new Error('基岩 PBR 输出目前用于 textures/blocks 下的方块贴图');
+          throw new Error('基岩版 PBR 仅支持 textures/blocks 下的贴图');
         }
         if (mode === 'java' && !/(^|\/)assets\/[^/]+\/textures\/.+\.png$/i.test(path)) {
           throw new Error('Java LabPBR 输出需要项目资源目录中的贴图');
@@ -129,7 +129,7 @@ export function PbrProperties({ path, onCreateAnimation }: {
             )}
             {(mode === 'java' || draft.surface === 'normal') && (
               <>
-                {pickMap('法线贴图', 'normal', '自动选择已生成法线图或重新生成')}
+                {pickMap('法线贴图', 'normal', '自动选择或生成法线图')}
                 <label>
                   输入法线方向
                   <select value={draft.normalY} onChange={(event) => setField('normalY', event.currentTarget.value as PbrMaterial['normalY'])}>
@@ -138,7 +138,7 @@ export function PbrProperties({ path, onCreateAnimation }: {
                 </label>
               </>
             )}
-            {pickMap('高度或视差贴图', 'height', '自动选择已生成图或使用亮度')}
+            {pickMap('高度或视差贴图', 'height', '自动选择或使用亮度')}
             {([
               ['粗糙度', 'roughness', 'roughnessMap'],
               ['金属度', 'metalness', 'metalnessMap'],
@@ -151,7 +151,7 @@ export function PbrProperties({ path, onCreateAnimation }: {
                 </label>}
               </div>
             ))}
-            <p className="lh-ws-note">{mode === 'java' ? 'Java · LabPBR 1.3（材质反光使用金属 / 非金属编码）' : '基岩 · Vibrant Visuals 1.21.120+'}</p>
+            <p className="lh-ws-note">{mode === 'java' ? 'Java · LabPBR 1.3' : '基岩 · Vibrant Visuals 1.21.120+'}</p>
             <div className="lh-resource-actions">
               <button type="button" className="lh-btn ghost sm" disabled={busy} onClick={() => void save(false)}>保存设置</button>
               <button type="button" className="lh-btn primary sm" disabled={busy} onClick={() => void save(true)}>写入 PBR 材质</button>

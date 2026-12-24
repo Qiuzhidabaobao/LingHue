@@ -47,7 +47,8 @@ import {
 import { normalizeCompareScale } from '../core/compare';
 import type { Rect } from '../core/types';
 import { HistoryStack, type HistoryStateSnapshot } from '../core/history';
-import { activeBrushMask } from './brushStore';
+import { activeBrushMask, useBrushStore } from './brushStore';
+import { editorViews, textureSelection } from '../../editorViews';
 import {
   addPaletteColor as addPaletteEntry,
   normalizePalette,
@@ -89,7 +90,7 @@ import {
   type TextureDoc,
 } from '../model/document';
 import { useProjectStore } from '../../../store/projectStore';
-import { useUiStore } from '../../../store/uiStore';
+import { ACTIVE_TOOLS, useUiStore } from '../../../store/uiStore';
 
 export type CompareMode = 'side-by-side' | 'overlay' | 'blink';
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
@@ -140,11 +141,17 @@ export interface TextureEditorState {
   color: string;
   symmetry: SymmetryMode;
   grid: boolean;
-  /** 3×3 tiled preview; the centre tile is the editable canvas. */
+  /** A stroke can span any enabled neighbour without leaving its frame. */
   tilePreview: boolean;
+  wrap: { x: boolean; y: boolean };
+  showSeams: boolean;
+  onionOpacity: number;
+  playOnce: boolean;
   zoom: number;
   pan: { x: number; y: number };
   fitRequest: number;
+  /** User zoom/pan wins over delayed reference decodes and remounts. */
+  manualViewport: boolean;
 
   /** Vanilla comparison is opt-in and defaults to off. */
   compareEnabled: boolean;
@@ -247,6 +254,7 @@ export interface TextureEditorState {
 
   resizeCanvas(targetWidth: number, targetFrameHeight?: number): void;
 
+  editFrames(label: string, edit: (source: DocSnapshot) => DocSnapshot): void;
   addFrame(): void;
   deleteFrame(): void;
   selectFrame(index: number): void;
@@ -314,6 +322,7 @@ function isReadOnlyReferencePath(path: string): boolean {
 
 /** Debounced comparison-preference writer (slider drags must not spam disk). */
 let comparePendingPath: string | null = null;
+let comparePendingRoot: string | null = null;
 let comparePendingPatch: Partial<TextureCompareSettings> = {};
 let compareSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -325,10 +334,12 @@ function flushCompareSettings(): void {
   const path = comparePendingPath;
   if (!path) return;
   const patch = comparePendingPatch;
+  const root = comparePendingRoot;
+  comparePendingRoot = null;
   comparePendingPath = null;
   comparePendingPatch = {};
   const info = useProjectStore.getState().info;
-  if (!info) return;
+  if (!info || root !== info.filePath) return;
   const current = info.config.settings.compareByPath ?? {};
   persistSettings({
     compareByPath: { ...current, [path]: { ...(current[path] ?? {}), ...patch } },
@@ -342,8 +353,11 @@ function persistCompareEntry(patch: Partial<TextureCompareSettings>): void {
   if (!doc || !project.info || isReadOnlyReferencePath(doc.path)) return;
   // Switching textures flushes the previous entry immediately so its settings
   // are never lost while the next texture is being edited.
-  if (comparePendingPath && comparePendingPath !== doc.path) flushCompareSettings();
+  if (comparePendingPath && (comparePendingPath !== doc.path || comparePendingRoot !== project.info.filePath)) {
+    flushCompareSettings();
+  }
   comparePendingPath = doc.path;
+  comparePendingRoot = project.info.filePath;
   comparePendingPatch = { ...comparePendingPatch, ...patch };
   if (compareSaveTimer) clearTimeout(compareSaveTimer);
   compareSaveTimer = setTimeout(flushCompareSettings, 250);
@@ -629,9 +643,14 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   symmetry: 'off',
   grid: false,
   tilePreview: false,
+  wrap: { x: true, y: true },
+  showSeams: false,
+  onionOpacity: 0,
+  playOnce: false,
   zoom: 1,
   pan: { x: 0, y: 0 },
   fitRequest: 0,
+  manualViewport: false,
 
   compareEnabled: false,
   compareMode: 'side-by-side',
@@ -649,19 +668,41 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     flushCompareSettings();
     history.clear();
     strokeCapture = null;
-    const settings = useProjectStore.getState().info?.config.settings;
+    const info = useProjectStore.getState().info;
+    const settings = info?.config.settings;
+    const root = info?.filePath;
+    const paint = editorViews.get(root).paint;
+    const view = textureSelection(editorViews.get(root, doc.path).texture, doc);
+    if (view) {
+      doc.activeLayerId = view.active;
+      doc.frameIndex = view.frame;
+    }
+    if (doc.animation?.playing) doc.animation = { ...doc.animation, playing: false };
+    const tool = ACTIVE_TOOLS.find(id => id === paint?.tool) ?? useUiStore.getInitialState().activeTool;
+    if (tool !== useUiStore.getState().activeTool) useUiStore.setState({ activeTool: tool });
+    const brushes = useBrushStore.getState();
+    const brush = brushes.brushes.find(item => item.id === paint?.brush)
+      ?? brushes.brushes.find(item => item.id === useBrushStore.getInitialState().activeBrushId) ?? brushes.brushes[0];
+    if (brush && brush.id !== brushes.activeBrushId) useBrushStore.setState({ activeBrushId: brush.id });
     const compareEntry = doc.path ? settings?.compareByPath?.[doc.path] : undefined;
     set((prev) => ({
       doc,
       loadState: 'ready',
+      playOnce: false,
       error: null,
       revision: prev.revision + 1,
       canvasTick: prev.canvasTick + 1,
       historyInfo: historyInfo(),
-      selectedLayerIds: [doc.activeLayerId],
+      selectedLayerIds: view?.layers ?? [doc.activeLayerId],
       selection: null,
-      grid: settings?.grid ?? prev.grid,
-      brushSize: normalizeBrushSize(settings?.brushSize ?? prev.brushSize),
+      color: paint?.color ?? '#6cc07d',
+      symmetry: paint?.symmetry ?? 'off',
+      tilePreview: paint?.tilePreview ?? false,
+      wrap: paint?.wrap ?? { x: true, y: true },
+      showSeams: paint?.showSeams ?? false,
+      onionOpacity: paint?.onionOpacity ?? 0,
+      grid: settings?.grid ?? false,
+      brushSize: normalizeBrushSize(settings?.brushSize ?? 1),
       gradient: normalizeGradientSettings(settings?.gradientFill, DEFAULT_GRADIENT),
       compareEnabled: compareEntry?.enabled ?? settings?.compareEnabled ?? false,
       compareMode: compareEntry?.mode ?? settings?.compareMode ?? 'side-by-side',
@@ -674,10 +715,11 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
         compareEntry?.blinkMs !== undefined
           ? Math.max(80, Math.min(2000, Math.round(compareEntry.blinkMs)))
           : 500,
-      palette: settings?.palette ?? prev.palette,
-      recent: settings?.recentColors ?? prev.recent,
-      zoom: 1,
-      pan: { x: 0, y: 0 },
+      palette: settings?.palette ?? [],
+      recent: settings?.recentColors ?? [],
+      zoom: view?.zoom ?? 1,
+      pan: view?.pan ?? { x: 0, y: 0 },
+      manualViewport: view?.zoom !== undefined,
       fitRequest: prev.fitRequest + 1,
       reference: null,
       referenceState: 'idle',
@@ -917,20 +959,20 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   setTilePreview(value) {
-    set({ tilePreview: value, fitRequest: useTextureEditorStore.getState().fitRequest + 1 });
+    set({ tilePreview: value, manualViewport: false, fitRequest: useTextureEditorStore.getState().fitRequest + 1 });
   },
 
   setZoom(zoom) {
     const clamped = Math.max(0.25, Math.min(64, Number.isFinite(zoom) ? zoom : 1));
-    set({ zoom: clamped });
+    set({ zoom: clamped, manualViewport: true });
   },
 
   setPan(pan) {
-    set({ pan });
+    set({ pan, manualViewport: true });
   },
 
   requestFit() {
-    set((prev) => ({ fitRequest: prev.fitRequest + 1 }));
+    set((prev) => ({ fitRequest: prev.fitRequest + 1, manualViewport: false }));
   },
 
   beginStroke(layerIds) {
@@ -952,6 +994,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const layer = activeLayer(doc);
     if (!layer) return;
     const rect = paintPoint(layer.image, x, y, {
+      wrap: state.tilePreview ? state.wrap : undefined,
       area: activeFrameBounds(doc),
       size: state.brushSize,
       color: hexRgba(state.color),
@@ -971,6 +1014,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const layer = activeLayer(doc);
     if (!layer) return;
     const rect = paintLine(layer.image, from, to, {
+      wrap: state.tilePreview ? state.wrap : undefined,
       area: activeFrameBounds(doc),
       size: state.brushSize,
       color: hexRgba(state.color),
@@ -1502,11 +1546,23 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
         count,
         doc.animation.frametime,
       );
-      doc.animation = { ...doc.animation, order: sequence.order, times: sequence.times };
+      doc.animation = { ...doc.animation, order: sequence.order, times: sequence.times,
+        frameWidth: undefined, frameHeight: nextFrameHeight === size ? undefined : nextFrameHeight };
     }
     const after = captureDoc(doc);
     pushStructural(`缩放到 ${size}×${nextFrameHeight}px`, before, after);
     useUiStore.getState().notify('success', '画布已重采样', `最近邻 · ${size}×${nextHeight}`);
+  },
+
+  editFrames(label, edit) {
+    const doc = get().doc;
+    if (!doc) return;
+    const before = captureDoc(doc);
+    const after = edit(before);
+    restoreDoc(doc, after);
+    set({ selection: null, selectedLayerIds: [doc.activeLayerId] });
+    pushStructural(label, before, after);
+    if (before.width !== after.width || before.frameHeight !== after.frameHeight) get().requestFit();
   },
 
   addFrame() {
@@ -1523,7 +1579,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     for (const layer of doc.layers) {
       replaceLayerImage(layer, insertBand(layer.image, bandY, frameHeight));
     }
-    doc.height += frameHeight;
+    setDocumentSize(doc, doc.width, doc.height + frameHeight, frameHeight);
     const sequence = insertFrameSequence(
       animation.order,
       animation.times,
@@ -1553,7 +1609,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     for (const layer of doc.layers) {
       replaceLayerImage(layer, removeBand(layer.image, removed * frameHeight, frameHeight));
     }
-    doc.height -= frameHeight;
+    setDocumentSize(doc, doc.width, doc.height - frameHeight, frameHeight);
     const sequence = deleteFrameSequence(
       animation.order,
       animation.times,
@@ -1664,7 +1720,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
       for (const layer of doc.layers) {
         replaceLayerImage(layer, insertBand(layer.image, 0, frameHeight));
       }
-      doc.height += frameHeight;
+      setDocumentSize(doc, doc.width, doc.height + frameHeight, frameHeight);
     }
     doc.frameHeight = frameHeight;
     const count = frameCountOf(doc.height, frameHeight);
@@ -1679,7 +1735,8 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     get().clearSelection();
     useUiStore
       .getState()
-      .notify('success', '已创建动画', `${count} 帧；保存贴图时会同步写入 .mcmeta`);
+      .notify('success', '已创建动画', count + ' 帧，保存时同步更新' +
+        (useProjectStore.getState().info?.workMode === 'bedrock' ? '基岩版 flipbook' : ' .mcmeta'));
   },
 
   applyAnimationMeta(text) {
@@ -1708,18 +1765,18 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   setCompareEnabled(value) {
-    set({ compareEnabled: value });
+    set({ compareEnabled: value, manualViewport: false });
     persistCompareEntry({ enabled: value });
   },
 
   setCompareMode(mode) {
-    set({ compareMode: mode });
+    set({ compareMode: mode, manualViewport: false });
     persistCompareEntry({ mode });
   },
 
   setCompareScale(value) {
     const next = normalizeCompareScale(value);
-    set({ compareScale: next });
+    set({ compareScale: next, manualViewport: false });
     persistCompareEntry({ scale: next });
   },
 

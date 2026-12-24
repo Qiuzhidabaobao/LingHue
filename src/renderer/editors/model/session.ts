@@ -7,6 +7,8 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import type { MappingEdit } from '@shared/model/faceUv';
+import { patchSelectedFaces } from './faceSelection';
 import {
   FACE_NAMES,
   type BlockstateFile,
@@ -18,9 +20,7 @@ import {
   type ModelTemplateId,
   type Vec3,
   blockstateNameFromPath,
-  builtinPreviewModel,
   createModelFromTemplate,
-  isBlockstateAssetPath,
   isModelAssetPath,
   modelNameFromPath,
   modelPathFromName,
@@ -41,6 +41,11 @@ import { api, toBytes } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { useModelWorkspaceStore } from './state/workspaceStore';
+import { editorViews, modelSelection } from '../editorViews';
+import { flattenPreviewModels } from '../preview/previewModelChoices';
+import { canonicalAssetPath, overlayDirectories } from '@shared/packmeta';
+import { writableModelPath, type TextureDraft } from './textureToModel';
+import { modelAssetPath } from './textureToModelPaths';
 
 export type ModelDocKind = 'model' | 'blockstate';
 
@@ -59,6 +64,8 @@ export interface ParentLink {
 }
 
 interface Snapshot {
+  selectedElement: number;
+  selectedFaces: FaceName[];
   model: JavaModel | null;
   blockstate: BlockstateFile | null;
   rawJson: unknown;
@@ -75,6 +82,10 @@ export interface CreateModelInput {
 }
 
 export interface ModelSessionState {
+  /** In-memory PNG conversion. Never written by a background save. */
+  textureDraft: TextureDraft | null;
+  /** Separate from the undoable source text, which changes in the JSON pane. */
+  diskText: string | null;
   path: string | null;
   kind: ModelDocKind | null;
   namespace: string;
@@ -118,7 +129,7 @@ export interface ModelSessionState {
   createOpen: boolean;
   createTargetPath: string | null;
 
-  load(path: string, options?: { force?: boolean }): Promise<void>;
+  load(path: string, options?: { force?: boolean; fromTexture?: { draft: TextureDraft; model: JavaModel } }): Promise<void>;
   reset(): void;
   refreshValidation(): void;
   save(): Promise<boolean>;
@@ -198,13 +209,10 @@ function cloneData<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function snapshotOf(state: {
-  model: JavaModel | null;
-  blockstate: BlockstateFile | null;
-  rawJson: unknown;
-  sourceText: string;
-}): Snapshot {
+function snapshotOf(state: Snapshot): Snapshot {
   return {
+    selectedElement: state.selectedElement,
+    selectedFaces: [...state.selectedFaces],
     model: state.model ? cloneData(state.model) : null,
     blockstate: state.blockstate ? cloneData(state.blockstate) : null,
     rawJson: cloneData(state.rawJson),
@@ -212,8 +220,13 @@ function snapshotOf(state: {
   };
 }
 
+function restoreFaceSelection(state: ModelSessionState, snapshot: Snapshot) {
+  if (snapshot.selectedElement !== state.selectedElement) return {};
+  return { selectedFace: snapshot.selectedFaces[0], selectedFaces: snapshot.selectedFaces };
+}
+
 function pushHistory(
-  state: Pick<ModelSessionState, 'model' | 'blockstate' | 'rawJson' | 'sourceText'>,
+  state: Snapshot,
   historyKey?: string,
 ): void {
   const now = Date.now();
@@ -261,9 +274,11 @@ interface ProjectIndex {
 function buildProjectIndex(files: FileEntry[], referenceFiles: FileEntry[] = []): ProjectIndex {
   const modelRefs = new Set<string>();
   const texturePaths = new Set<string>();
+  const overlays = overlayDirectories(useProjectStore.getState().info?.packMeta ?? null);
   for (const file of [...files, ...referenceFiles]) {
-    if (/\.png$/i.test(file.path)) texturePaths.add(file.path);
-    const match = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(file.path);
+    const path = canonicalAssetPath(file.path, overlays);
+    if (/\.png$/i.test(path)) texturePaths.add(path);
+    const match = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(path);
     if (!match) continue;
     const [, ns, name] = match;
     modelRefs.add(`${ns}:${name}`);
@@ -297,24 +312,25 @@ async function readModelRef(ref: string): Promise<JavaModel | null> {
   if (parentCache.has(ref)) return parentCache.get(ref) ?? null;
   const pending = parentPending.get(ref);
   if (pending) return pending;
+  const generation = loadToken;
   const task = (async () => {
     try {
       const path = modelPathForRef(ref);
       let bytes: Uint8Array;
       try {
-        bytes = toBytes(await api.project.readFile(path));
+        bytes = toBytes(await api.project.readFile(modelAssetPath(path)));
       } catch {
         // Vanilla parent models may only exist in the imported reference pack.
         bytes = toBytes(await api.reference.readFile(path));
       }
       const model = parseModelJson(JSON.parse(new TextDecoder().decode(bytes)));
-      parentCache.set(ref, model);
+      if (generation === loadToken) parentCache.set(ref, model);
       return model;
     } catch {
-      parentCache.set(ref, null);
+      if (generation === loadToken) parentCache.set(ref, null);
       return null;
     } finally {
-      parentPending.delete(ref);
+      if (generation === loadToken) parentPending.delete(ref);
     }
   })();
   parentPending.set(ref, task);
@@ -341,21 +357,16 @@ async function resolveChain(model: JavaModel): Promise<ChainResult> {
   return { parents, cycle: false };
 }
 
-/**
- * Geometry shown in the 3D viewport when the active file has no elements of its
- * own: the first parent model that brings geometry, or a built-in stand-in for
- * well-known vanilla parents (`block/cube_all`, …).
- */
-function resolvePreviewElements(model: JavaModel, parents: ParentLink[]): ModelElement[] {
-  if (model.elements && model.elements.length > 0) return model.elements;
+/** The preview and model editor must see the same inherited or approximate shape.
+ * Real project/vanilla parents have already been read by resolveChain. */
+function resolvePreviewElements(path: string, model: JavaModel, parents: ParentLink[]): ModelElement[] {
+  if (model.elements?.length || !model.parent) return model.elements ?? [];
+  const canonical = canonicalAssetPath(path);
+  const models = new Map<string, JavaModel>([[canonical, model]]);
   for (const link of parents) {
-    if (link.model?.elements && link.model.elements.length > 0) return link.model.elements;
-    if (!link.model) {
-      const synthetic = builtinPreviewModel(link.ref);
-      if (synthetic?.elements && synthetic.elements.length > 0) return synthetic.elements;
-    }
+    if (link.model && !models.has(link.path)) models.set(link.path, link.model);
   }
-  return model.elements ?? [];
+  return flattenPreviewModels(models).get(canonical)?.elements ?? [];
 }
 
 // -- validation -------------------------------------------------------------
@@ -365,7 +376,7 @@ async function runValidation(
   set: (partial: Partial<ModelSessionState>) => void,
 ): Promise<void> {
   const state = get();
-  if (!state.path || (!state.model && !state.blockstate)) return;
+  if (state.loading || !state.path || (!state.model && !state.blockstate)) return;
   const token = ++validateToken;
   const path = state.path;
   const index = buildProjectIndex(
@@ -383,7 +394,7 @@ async function runValidation(
     if (token !== validateToken || get().path !== path) return;
     parents = chain.parents;
     cycle = chain.cycle;
-    previewElements = resolvePreviewElements(state.model, parents);
+    previewElements = resolvePreviewElements(path, state.model, parents);
     const inherited: Record<string, string> = {};
     for (const link of [...parents].reverse()) {
       if (link.model?.textures) Object.assign(inherited, link.model.textures);
@@ -406,8 +417,8 @@ async function runValidation(
         severity: custom ? 'error' : 'warning',
         parent: link.ref,
         message: custom
-          ? `父模型链中的模型不存在：${link.ref}`
-          : `父模型链中的模型不在项目内（可能由游戏原版提供）：${link.ref}`,
+          ? `找不到父模型：${link.ref}`
+          : `项目中未找到父模型：${link.ref}`,
       });
     }
     if (cycle) {
@@ -426,6 +437,8 @@ async function runValidation(
 // -- store ------------------------------------------------------------------
 
 const EMPTY_STATE = {
+  textureDraft: null,
+  diskText: null,
   path: null,
   kind: null,
   namespace: 'minecraft',
@@ -462,9 +475,31 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   ...EMPTY_STATE,
 
   async load(path, options = {}) {
-    if (!options.force && get().path === path && (get().model || get().blockstate)) return;
+    const generated = options.fromTexture;
+    if (!options.force && !generated && get().path === path && (get().model || get().blockstate)) return;
+    if (generated && (generated.draft.path !== path || generated.draft.projectPath !== useProjectStore.getState().info?.filePath)) return;
     if (loadingPath === path) return;
+    const pending = get();
+    if (pending.textureDraft && pending.dirty) {
+      // File-tree and editor switches usually ask before this point. Keep a
+      // final guard for keyboard navigation, external refreshes and plugins.
+      if (pending.saving || !window.confirm('放弃临时模型的未保存修改并加载其他模型？\n' + pending.path)) {
+        const project = useProjectStore.getState();
+        if (project.info?.filePath === pending.textureDraft.projectPath && project.activePath !== pending.path) {
+          const draft = pending.textureDraft;
+          useUiStore.getState().setModelReturnTarget({
+            projectPath: draft.projectPath, texturePath: draft.texturePath, modelPath: draft.path,
+          });
+          project.setActivePath(draft.path, 'project');
+          project.updateUiState({ activePath: draft.texturePath, activeEditor: 'texture' });
+        }
+        return;
+      }
+    }
     const token = ++loadToken;
+    ++validateToken;
+    loadingPath = null;
+    const root = useProjectStore.getState().info?.filePath;
     const kind: ModelDocKind | null = modelNameFromPath(path)
       ? 'model'
       : blockstateNameFromPath(path)
@@ -480,9 +515,12 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
       return;
     }
     loadingPath = path;
-    set({ loading: true, error: null, path, kind, namespace: namespaceFromAssetPath(path) ?? 'minecraft' });
+    set({ loading: true, error: null, path, kind, textureDraft: null, diskText: null,
+      namespace: namespaceFromAssetPath(canonicalAssetPath(path)) ?? 'minecraft' });
     try {
-      const bytes = toBytes(await api.project.readFile(path));
+      const bytes = generated
+        ? new TextEncoder().encode(serializeModel(generated.model))
+        : toBytes(await api.project.readFile(path));
       if (token !== loadToken) return;
       useUiStore.getState().setStatus({
         file: path,
@@ -505,20 +543,29 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
       clearHistory();
       parentCache.clear();
       parentPending.clear();
-      const selectedElement = model?.elements && model.elements.length > 0 ? 0 : -1;
+      const count = model?.elements?.length ?? 0;
+      const { element: selectedElement, faces, selectedElements, hiddenElements } =
+        modelSelection(editorViews.get(root, path).model, count);
+      const enabled = FACE_NAMES.filter(name => model?.elements?.[selectedElement]?.faces[name]);
+      const selectedFaces = faces.filter((name): name is FaceName => enabled.includes(name as FaceName));
+      if (!selectedFaces.length) selectedFaces.push(enabled[0] ?? 'north');
+      // Apply the workspace and document as one load, before subscriptions start saving it.
+      useModelWorkspaceStore.setState({ selectedElements, hiddenElements });
       set({
         loading: false,
         saving: false,
         model,
         blockstate,
+        textureDraft: generated?.draft ?? null,
+        diskText: generated ? null : text,
         rawJson: model || blockstate ? raw : null,
         sourceText: text,
         error,
         dirty: false,
         lastSavedAt: null,
         selectedElement,
-        selectedFace: 'north',
-        selectedFaces: ['north'],
+        selectedFace: selectedFaces[0],
+        selectedFaces,
         dragPreview: null,
         dragging: false,
         issues: [],
@@ -557,12 +604,13 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
       });
       useUiStore.getState().setStatus({ validation: '文件读取失败' });
     } finally {
-      if (loadingPath === path) loadingPath = null;
+      if (token === loadToken) loadingPath = null;
     }
   },
 
   reset() {
     loadToken += 1;
+    loadingPath = null;
     if (validateTimer) {
       clearTimeout(validateTimer);
       validateTimer = null;
@@ -571,8 +619,8 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     clearHistory();
     parentCache.clear();
     parentPending.clear();
-    useModelWorkspaceStore.getState().clearElementSelection();
     set({ ...EMPTY_STATE });
+    useModelWorkspaceStore.setState({ selectedElements: [], hiddenElements: [] });
     useUiStore.getState().setStatus({ validation: '就绪' });
   },
 
@@ -586,41 +634,67 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
 
   async save() {
     const state = get();
-    if (!state.path) return false;
-    if (!isModelAssetPath(state.path) && !isBlockstateAssetPath(state.path)) {
+    const project = useProjectStore.getState();
+    const info = project.info;
+    if (!state.path || !info || state.saving || state.loading) return false;
+    if (!writableModelPath(info, state.path)) {
       set({ error: `路径不在允许写入的 assets/<ns>/models|blockstates/ 下：${state.path}` });
       useUiStore.getState().notify('error', '无法保存模型', '路径不在允许写入的范围');
       return false;
     }
     if (state.kind === 'model' && !state.model) return false;
     if (state.kind === 'blockstate' && !state.blockstate) return false;
+    if (state.textureDraft) {
+      const draft = state.textureDraft;
+      if (draft.projectPath !== info.filePath || draft.path !== state.path || info.partialIndex || info.indexPending ||
+          !info.files.some(file => file.path === draft.texturePath)) {
+        useUiStore.getState().notify('warning', '请核对原贴图，等待索引完成后再创建');
+        return false;
+      }
+      if (info.files.some(file => file.path.toLowerCase() === draft.path.toLowerCase())) {
+        useUiStore.getState().notify('warning', '目标模型已存在，未覆盖文件', draft.path);
+        return false;
+      }
+      if (!window.confirm('在项目中创建以下模型？\n' + draft.path + '\n\n仅创建 JSON，保留原贴图。')) return false;
+    }
     const text =
       state.kind === 'model' && state.model
         ? serializeModelWithRaw(state.model, state.rawJson)
         : serializeBlockstateWithRaw(state.blockstate!, state.rawJson);
+    const generation = loadToken;
     set({ saving: true, error: null });
     try {
-      await api.project.writeFile(state.path, new TextEncoder().encode(text));
+      await api.project.writeFile(state.path, new TextEncoder().encode(text), {
+        projectPath: info.filePath,
+        original: state.textureDraft ? null : state.diskText,
+      });
+      if (generation !== loadToken) return true;
       if (get().path !== state.path) {
         set({ saving: false });
         return true;
       }
       const raw = JSON.parse(text) as unknown;
+      const changed = get().model !== state.model || get().blockstate !== state.blockstate || get().sourceText !== state.sourceText;
       set({
         saving: false,
-        dirty: false,
-        rawJson: raw,
-        sourceText: text,
+        textureDraft: null,
+        diskText: text,
+        dirty: changed,
+        ...(!changed ? { rawJson: raw, sourceText: text } : {}),
         lastSavedAt: Date.now(),
         undoDepth: past.length,
         redoDepth: future.length,
       });
+      if (state.textureDraft && useProjectStore.getState().activePath === state.path) {
+        project.updateUiState({ activePath: state.path, activeEditor: 'model' });
+      }
       await useProjectStore.getState().setProgress(state.path, 'modified');
       await useProjectStore.getState().refresh();
       useUiStore.getState().notify('success', '模型已保存', state.path);
       get().refreshValidation();
       return true;
     } catch (err) {
+      if (generation !== loadToken) return false;
       const message = (err as Error).message;
       set({ saving: false, error: message });
       useUiStore.getState().notify('error', '保存模型失败', message);
@@ -675,6 +749,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     lastHistoryKey = '';
     lastHistoryAt = 0;
     set({
+      ...restoreFaceSelection(state, snapshot),
       model: snapshot.model,
       blockstate: snapshot.blockstate,
       rawJson: snapshot.rawJson,
@@ -701,6 +776,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     lastHistoryKey = '';
     lastHistoryAt = 0;
     set({
+      ...restoreFaceSelection(state, snapshot),
       model: snapshot.model,
       blockstate: snapshot.blockstate,
       rawJson: snapshot.rawJson,
@@ -720,7 +796,13 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   },
 
   selectElement(index) {
-    if (get().selectedElement !== index) set({ selectedElement: index });
+    const state = get();
+    if (state.selectedElement !== index) {
+      const element = state.model?.elements?.[index];
+      const face = element?.faces[state.selectedFace] ? state.selectedFace :
+        FACE_NAMES.find(name => element?.faces[name]) ?? 'north';
+      set({ selectedElement: index, selectedFace: face, selectedFaces: [face] });
+    }
     // `selectedElement` is the primary selection. Any call — including an
     // external one from the 3D viewport / issue list for the already active
     // element — collapses the element multi-selection to just this element.
@@ -741,9 +823,9 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
 
   toggleFace(face) {
     const state = get();
-    const current = state.selectedFaces.includes(state.selectedFace)
-      ? state.selectedFaces
-      : [...state.selectedFaces, state.selectedFace];
+    const element = state.model?.elements?.[state.selectedElement];
+    if (!element?.faces[face]) return;
+    const current = state.selectedFaces.filter(name => element.faces[name]);
     if (current.includes(face)) {
       // Keep at least one face selected so the preview always has a target.
       if (current.length <= 1) return;
@@ -754,17 +836,22 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
       });
       return;
     }
-    set({ selectedFaces: [...current, face], selectedFace: face });
+    const next = [...current, face];
+    set({ selectedFaces: next, selectedFace: next[0] });
   },
 
   toggleSelectAllFaces() {
     const state = get();
-    const all = FACE_NAMES.length;
-    if (state.selectedFaces.length === all) {
-      set({ selectedFaces: [state.selectedFace] });
+    const element = state.model?.elements?.[state.selectedElement];
+    const enabled = FACE_NAMES.filter(name => element?.faces[name]);
+    if (!enabled.length) return;
+    const primary = enabled.includes(state.selectedFace) ? state.selectedFace : enabled[0];
+    if (enabled.every(name => state.selectedFaces.includes(name))) {
+      set({ selectedFace: primary, selectedFaces: [primary] });
       return;
     }
-    set({ selectedFaces: [...FACE_NAMES] });
+    const next = [primary, ...enabled.filter(name => name !== primary)];
+    set({ selectedFace: primary, selectedFaces: next });
   },
 
   focusIssue(issue) {
@@ -789,8 +876,14 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     pushHistory(state, historyKey);
     const next = cloneData(state.model);
     mutator(next);
+    const element = next.elements?.[state.selectedElement];
+    const remaining = state.selectedFaces.filter(name => element?.faces[name]);
+    const selection = remaining.length ? remaining : [FACE_NAMES.find(name => element?.faces[name]) ?? 'north'];
     set({
       model: next,
+      ...(state.selectedFaces.length > 1 && remaining.length !== state.selectedFaces.length
+        ? { selectedFace: selection[0], selectedFaces: selection }
+        : {}),
       dirty: true,
       dragPreview: null,
       undoDepth: past.length,
@@ -944,7 +1037,9 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     const model = createModelFromTemplate(input.template, input.texture, input.texture2);
     const text = serializeModel(model);
     try {
-      await api.project.writeFile(path, new TextEncoder().encode(text));
+      const root = useProjectStore.getState().info?.filePath;
+      if (!root) return false;
+      await api.project.writeFile(path, new TextEncoder().encode(text), { projectPath: root, original: null });
       await useProjectStore.getState().refresh();
       await useProjectStore.getState().setProgress(path, 'modified');
       useProjectStore.getState().setActivePath(path);
@@ -976,6 +1071,19 @@ export function useProjectModelNames(): string[] {
   }, [files]);
 }
 
+/** Apply one absolute mapping to the selection in a single undo step. */
+export function editFaceMapping(edit: MappingEdit, names?: FaceName[], historyKey?: string): void {
+  const state = useModelSession.getState();
+  const index = state.selectedElement;
+  const element = state.model?.elements?.[index];
+  if (!element) return;
+  const faces = patchSelectedFaces(element, names ?? state.selectedFaces, edit);
+  if (!faces) return;
+  state.mutateModel(draft => {
+    draft.elements![index].faces = faces;
+  }, historyKey);
+}
+
 /** Selected faces for multi-face editing (六面多选). Never empty. */
 export function useSelectedFaces(): FaceName[] {
   return useModelSession((s) => s.selectedFaces);
@@ -996,19 +1104,44 @@ export function useProjectTextureNames(): string[] {
   }, [files]);
 }
 
+function rememberModelSelection() {
+  const { model, path, selectedElement, selectedFaces, loading } = useModelSession.getState();
+  if (loading || !path || !model) return;
+  const { hiddenElements, selectedElements } = useModelWorkspaceStore.getState();
+  editorViews.set(useProjectStore.getState().info?.filePath, path, { model: {
+    count: model.elements?.length ?? 0,
+    element: selectedElement, faces: selectedFaces,
+    hidden: hiddenElements.slice(0, 512), selected: selectedElements.slice(0, 512),
+  } });
+}
+
+useModelSession.subscribe((state, old) => {
+  if (state.selectedElement !== old.selectedElement || state.selectedFaces !== old.selectedFaces ||
+      state.model?.elements?.length !== old.model?.elements?.length) rememberModelSelection();
+});
+useModelWorkspaceStore.subscribe(rememberModelSelection);
+
 // When a texture file changes (e.g. the M2 texture editor saves), drop decoded
 // preview textures so the model viewport shows the new pixels.
 useProjectStore.subscribe((state, previous) => {
+  if (state.info?.filePath !== previous.info?.filePath) {
+    editorViews.flush();
+    if (useModelSession.getState().path || loadingPath) useModelSession.getState().reset();
+    return;
+  }
   const before = previous.info?.files;
   const after = state.info?.files;
   if (!before || !after || before === after) return;
   const beforeHashes = new Map<string, string>();
   for (const file of before) {
-    if (/\.png$/i.test(file.path)) beforeHashes.set(file.path, file.hash);
+    if (/\.png(?:\.mcmeta)?$/i.test(file.path)) beforeHashes.set(file.path, file.hash);
   }
-  const changed = after.some(
-    (file) => /\.png$/i.test(file.path) && beforeHashes.get(file.path) !== file.hash,
-  );
+  const changed = after.some((file) => {
+    if (!/\.png(?:\.mcmeta)?$/i.test(file.path)) return false;
+    if (beforeHashes.get(file.path) !== file.hash) return true;
+    beforeHashes.delete(file.path);
+    return false;
+  }) || beforeHashes.size > 0;
   if (changed) {
     useModelSession.setState((current) => ({ textureEpoch: current.textureEpoch + 1 }));
   }

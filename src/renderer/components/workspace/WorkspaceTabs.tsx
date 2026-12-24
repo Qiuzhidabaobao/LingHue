@@ -1,9 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { saveTexture } from '../../editors/texture/state/loadSave';
-import { resolveEditableTextureModels } from '../../editors/preview/previewModels';
-import type { EditablePreviewModel } from '../../editors/preview/previewModelChoices';
-import { ModelChoiceDialog } from './ModelChoiceDialog';
+import { prepareTextureModel, waitForModelIndex } from '../../editors/model/textureToModelRuntime';
 import { QueueAdvanceActions } from '../queue/QueueAdvanceActions';
 import { useModelSession } from '../../editors/model/session';
 import { useProjectStore } from '../../store/projectStore';
@@ -31,6 +29,8 @@ const BASE_TABS: BaseTab[] = [
 const EXTRA_LABELS: Record<string, string> = {
   queue: '绘制队列',
   diff: '历史版本',
+  atlas: '资源图鉴',
+  maintenance: '资源包维护',
   'resource-tools': '资源工具',
   reference: '原版预览',
   brush: '画笔',
@@ -69,10 +69,8 @@ export function WorkspaceTabs(): React.ReactElement {
   };
 
   const openingModelRef = useRef(false);
-  const [modelChoices, setModelChoices] = useState<{
-    models: EditablePreviewModel[];
-    choose(path: string): Promise<void>;
-  } | null>(null);
+  const lastModelPreference = useRef(useUiStore.getState().previewModelPreference);
+  const [openingModel, setOpeningModel] = useState(false);
   const openTextureTab = async (): Promise<void> => {
     const ui = useUiStore.getState();
     const binding = ui.modelReturnTarget;
@@ -95,7 +93,10 @@ export function WorkspaceTabs(): React.ReactElement {
 
     const session = useModelSession.getState();
     if (session.path === binding.modelPath) {
-      if (session.saving || (session.dirty && !(await session.save()))) return;
+      if (session.saving) return;
+      if (!session.textureDraft && session.dirty) {
+        if (!window.confirm('保存当前模型的修改并返回贴图？') || !(await session.save())) return;
+      }
     }
     if (!isPairedModelActive()) return;
 
@@ -110,11 +111,11 @@ export function WorkspaceTabs(): React.ReactElement {
     ui.openEditor('texture');
   };
 
-  const openModelTab = async (): Promise<void> => {
+  const openModelTab = useCallback(async (): Promise<void> => {
     if (openingModelRef.current) return;
     const { activePath, activeSource, info } = useProjectStore.getState();
     const ui = useUiStore.getState();
-    if (!info || activeSource !== 'project' || !activePath || !/\.png$/i.test(activePath)) {
+    if (!info || info.workMode !== 'java' || activeSource !== 'project' || !activePath || !/\.png$/i.test(activePath)) {
       ui.openEditor('model');
       return;
     }
@@ -125,52 +126,97 @@ export function WorkspaceTabs(): React.ReactElement {
         && project.activePath === activePath && useUiStore.getState().activeEditor === ui.activeEditor;
     };
     openingModelRef.current = true;
+    setOpeningModel(true);
     try {
+      if (info.partialIndex || info.indexPending) {
+        ui.notify('info', '核对索引后将自动匹配模型');
+      }
+      const ready = await waitForModelIndex(stillCurrent);
+      if (!ready || !stillCurrent()) return;
+      const doc = useTextureEditorStore.getState().doc;
+      if (doc?.dirty && doc.path === activePath) {
+        if (!window.confirm('保存贴图修改并打开匹配模型？')) return;
+        if (!await saveTexture() || !stillCurrent() || useTextureEditorStore.getState().doc?.dirty) return;
+      }
+
       const binding = ui.modelReturnTarget;
-      const returnPath = binding?.projectPath === info.filePath && binding.texturePath === activePath
+      const session = useModelSession.getState();
+      const temporary = session.textureDraft;
+      const resume = temporary?.projectPath === ready.filePath && temporary.texturePath === activePath;
+      const returnPath = binding?.projectPath === ready.filePath && binding.texturePath === activePath
         ? binding.modelPath : null;
       const canReturn = returnPath && isModelWorkspacePath(returnPath)
-        && info.files.some((file) => file.path === returnPath);
+        && (ready.files.some(file => file.path === returnPath) || temporary?.path === returnPath);
       const preference = ui.previewModelPreference;
-      const preferredId = preference?.projectPath === info.filePath && preference.texturePath === activePath
+      const preferredId = preference?.projectPath === ready.filePath && preference.texturePath === activePath
         ? preference.id : undefined;
-      const choices = canReturn ? [{ path: returnPath, label: returnPath }]
-        : await resolveEditableTextureModels(info, activePath, preferredId).catch(() => []);
+      // Selection objects are replaced on explicit changes in the preview.
+      // A previously opened model should not mask a new preview selection.
+      const reselect = Boolean(preferredId && preference !== lastModelPreference.current && !session.dirty);
+      const target = !reselect && resume ? { path: temporary.path }
+        : !reselect && canReturn && returnPath ? { path: returnPath }
+        : await prepareTextureModel(useProjectStore.getState().info!, activePath, preferredId);
       if (!stillCurrent()) return;
-      const openMatched = async (matched: string): Promise<void> => {
-        if (!stillCurrent() || !useProjectStore.getState().info?.files.some((file) => file.path === matched)) return;
-        const state = useTextureEditorStore.getState();
-        if (state.doc?.dirty && state.doc.path === activePath) {
-          const saved = await saveTexture();
-          if (!stillCurrent()) return;
-          if (!saved && !window.confirm('贴图保存失败，仍打开模型？未保存的修改将保留在内存草稿中。')) return;
+      const project = useProjectStore.getState();
+      const current = useModelSession.getState();
+      const texture = useTextureEditorStore.getState();
+      if (texture.doc?.dirty && texture.doc.path === activePath) {
+        ui.notify('warning', '识别期间贴图已更改，请重新打开模型');
+        return;
+      }
+      if (current.loading || current.saving || current !== session && current.path !== session.path) {
+        ui.notify('warning', '当前模型会话已更改，请重新打开');
+        return;
+      }
+      if (current.dirty && (current.path !== target.path || target.draft)) {
+        if (current.textureDraft) {
+          if (!window.confirm('放弃另一个临时模型的修改并继续？\n' + current.path)) return;
+          current.reset();
+        } else if (!window.confirm('先保存上一个模型的修改再继续？') || !await current.save() || !stillCurrent()) {
+          return;
         }
-        if (state.doc?.path === activePath) {
-          const view = useTextureEditorStore.getState();
-          ui.setTextureReturnView({
-            projectPath: info.filePath, texturePath: activePath, modelPath: matched,
-            zoom: view.zoom, pan: view.pan, selection: view.selection,
-          });
+      }
+      if (!target.draft && current.textureDraft?.path !== target.path && !project.info?.files.some(file => file.path === target.path)) {
+        ui.notify('warning', '匹配模型已移除，请重新识别');
+        return;
+      }
+      if (target.draft) {
+        await useModelSession.getState().load(target.path, { fromTexture: { draft: target.draft, model: target.model } });
+        if (!stillCurrent()) return;
+        const loaded = useModelSession.getState();
+        if (loaded.textureDraft !== target.draft || !loaded.model || loaded.error) {
+          throw new Error(loaded.error || '临时模型加载失败');
         }
-        ui.setModelReturnTarget({ projectPath: info.filePath, texturePath: activePath, modelPath: matched });
-        useProjectStore.getState().setActivePath(matched, 'project');
-        useModelSession.setState((state) => ({ textureEpoch: state.textureEpoch + 1 }));
-        ui.openEditor('model');
-      };
-      if (choices.length > 1) setModelChoices({ models: choices, choose: openMatched });
-      else if (choices.length === 1) await openMatched(choices[0].path);
-      else ui.openEditor('model');
+      }
+      lastModelPreference.current = preference;
+      const pair = { projectPath: ready.filePath, texturePath: activePath, modelPath: target.path };
+      if (texture.doc?.path === activePath) {
+        ui.setTextureReturnView({ ...pair, zoom: texture.zoom, pan: texture.pan, selection: texture.selection });
+      }
+      ui.setModelReturnTarget(pair);
+      project.setActivePath(target.path, 'project');
+      useModelSession.setState(state => ({ textureEpoch: state.textureEpoch + 1 }));
+      ui.openEditor('model');
+      // A temporary model is not a file. Restore the source PNG on the next launch.
+      if (useModelSession.getState().textureDraft?.path === target.path) {
+        project.updateUiState({ activePath, activeEditor: 'texture' });
+      }
+    } catch (error) {
+      if (stillCurrent()) ui.notify('warning', '无法从贴图打开模型', (error as Error).message);
     } finally {
       openingModelRef.current = false;
+      setOpeningModel(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const open = () => { void openModelTab(); };
+    window.addEventListener('linghue:open-texture-model', open);
+    return () => window.removeEventListener('linghue:open-texture-model', open);
+  }, [openModelTab]);
 
   return (
     <div className="lh-workspace-tabs">
-      {modelChoices && (
-        <ModelChoiceDialog models={modelChoices.models} onClose={() => setModelChoices(null)}
-          onChoose={(path) => { setModelChoices(null); void modelChoices.choose(path); }} />
-      )}
       <div className="lh-workspace-tabs-left" role="group" aria-label="文件视图">
         <button
           type="button"
@@ -201,15 +247,16 @@ export function WorkspaceTabs(): React.ReactElement {
                 type="button"
                 className={`lh-workspace-editor-tab${activeEditor === tab.id ? ' active' : ''}`}
                 aria-pressed={activeEditor === tab.id}
-                disabled={referenceMode}
-                title={referenceMode ? '原版文件为只读预览；复制到项目后可编辑' : undefined}
+                disabled={referenceMode || (tab.id === 'model' && openingModel)}
+                title={referenceMode ? '原版文件为只读预览；复制到项目后可编辑'
+                  : tab.id === 'model' && info?.workMode === 'java' ? '打开匹配模型或生成临时模型' : undefined}
                 onClick={() => {
                   if (tab.id === 'model') void openModelTab();
                   else if (tab.id === 'texture') void openTextureTab();
                   else openEditor(tab.id);
                 }}
               >
-                {tab.label}
+                {tab.id === 'model' && openingModel ? '识别中…' : tab.label}
               </button>
             </Fragment>
           ))}
@@ -225,8 +272,8 @@ export function WorkspaceTabs(): React.ReactElement {
                   type="button"
                   className="lh-workspace-extra-label"
                   aria-pressed={activeEditor === view}
-                  disabled={referenceMode && view !== 'reference' && view !== 'queue'}
-                  title={referenceMode && view !== 'reference' && view !== 'queue' ? '原版文件为只读预览' : undefined}
+                  disabled={referenceMode && !['reference','queue','resource-tools','atlas','maintenance'].includes(view)}
+                  title={referenceMode && !['reference','queue','resource-tools','atlas','maintenance'].includes(view) ? '原版文件为只读预览' : undefined}
                   onClick={() => openEditor(view)}
                 >
                   {EXTRA_LABELS[view] ?? view}
@@ -263,7 +310,7 @@ export function WorkspaceTabs(): React.ReactElement {
         </nav>
 
         {(activeEditor === 'texture' || activeEditor === 'animation' || activeEditor === 'preview' || activeEditor === 'model') && <QueueAdvanceActions />}
-        {!referenceMode && activeEditor !== 'brush' && activeEditor !== 'bedrock-ui' && !isMapEditor(activeEditor) && (
+        {!referenceMode && ['texture', 'animation', 'preview'].includes(activeEditor) && (
           <div className="lh-workspace-zoom" role="group" aria-label="缩放">
             <button type="button" className="lh-workspace-zoom-btn" title="缩小" onClick={() => zoomBy(1 / 1.2)}>
               −

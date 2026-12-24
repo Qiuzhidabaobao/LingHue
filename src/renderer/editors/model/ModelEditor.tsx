@@ -40,11 +40,10 @@ import {
 import { NewModelDialog } from './components/NewModelDialog';
 import { useModelWorkspaceStore } from './state/workspaceStore';
 import { useModelSession } from './session';
+import { discardTextureModel, switchBoundModel } from './switchBoundModel';
 import { useModelAssetDrop } from './modelTextureActions';
+import { editorViews } from '../editorViews';
 import './model.css';
-
-/** Which file the module-level hidden-element list belongs to. */
-let lastWorkspacePath: string | null = null;
 
 /**
  * Opens the model sidebar's 属性 tab. The sidebar (owned by the workspace
@@ -105,13 +104,15 @@ export function ModelEditor(): React.ReactElement {
   const openEditor = useUiStore((s) => s.openEditor);
 
   const load = useModelSession((s) => s.load);
-  const reset = useModelSession((s) => s.reset);
   const sessionPath = useModelSession((s) => s.path);
   const kind = useModelSession((s) => s.kind);
+  const textureDraft = useModelSession(s => s.textureDraft);
   const model = useModelSession((s) => s.model);
   const blockstate = useModelSession((s) => s.blockstate);
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const previewElements = useModelSession((s) => s.previewElements);
+  const templatePreview = useModelSession(s =>
+    s.parents.find(parent => !parent.model || parent.model.elements?.length)?.model === null);
   const selectedElement = useModelSession((s) => s.selectedElement);
   const issues = useModelSession((s) => s.issues);
   const dirty = useModelSession((s) => s.dirty);
@@ -124,6 +125,7 @@ export function ModelEditor(): React.ReactElement {
   const rebuildNonce = useModelSession((s) => s.rebuildNonce);
   const selectElement = useModelSession((s) => s.selectElement);
   const selectFace = useModelSession((s) => s.selectFace);
+  const toggleFace = useModelSession((s) => s.toggleFace);
   const beginDrag = useModelSession((s) => s.beginDrag);
   const updateDrag = useModelSession((s) => s.updateDrag);
   const endDrag = useModelSession((s) => s.endDrag);
@@ -139,11 +141,11 @@ export function ModelEditor(): React.ReactElement {
 
   const hiddenElements = useModelWorkspaceStore((s) => s.hiddenElements);
 
-  const [tool, setTool] = useState<ModelTool>('move');
+  const [tool, setTool] = useState<ModelTool>(() => editorViews.get(projectFile).modelTool ?? 'move');
   const [switchChoices, setSwitchChoices] = useState<EditablePreviewModel[] | null>(null);
   const [findingModels, setFindingModels] = useState(false);
   const boundModel = modelBinding?.projectPath === projectFile && modelBinding.modelPath === activePath ? modelBinding : null;
-  const [vertexSnap, setVertexSnap] = useState(true);
+  const [vertexSnap, setVertexSnap] = useState(() => editorViews.get(projectFile).snap ?? true);
   const viewportRef = useRef<ModelViewportHandle>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Round 2 M3: internal texture/model drags, OS file drops and Ctrl+V paste.
@@ -167,37 +169,16 @@ export function ModelEditor(): React.ReactElement {
     }
   };
 
-  const switchBoundModel = async (nextPath: string): Promise<void> => {
-    setSwitchChoices(null);
-    if (!boundModel || nextPath === boundModel.modelPath) return;
-    if (useModelSession.getState().dirty && !(await save())) return;
-    const project = useProjectStore.getState();
-    const ui = useUiStore.getState();
-    if (project.activePath !== boundModel.modelPath || project.info?.filePath !== boundModel.projectPath
-      || ui.activeEditor !== 'model' || ui.modelReturnTarget !== boundModel
-      || !project.info.files.some((file) => file.path === nextPath)) return;
-    project.setActivePath(nextPath, 'project');
-  };
-
   const isModel = Boolean(activePath && modelNameFromPath(activePath));
   const isBlockstate = Boolean(activePath && blockstateNameFromPath(activePath));
   const inProject = Boolean(activePath && (info?.files ?? []).some((file) => file.path === activePath));
 
-  // Element visibility is UI-only state; reset it when the workspace switches
-  // to a different file so indices from another model cannot leak across.
   useEffect(() => {
-    if (lastWorkspacePath === activePath) return;
-    lastWorkspacePath = activePath;
-    useModelWorkspaceStore.getState().setHiddenElements([]);
-  }, [activePath]);
-
-  // Reset when the project changes (not on every refresh of the same project).
-  const lastProjectRef = useRef(projectFile);
-  useEffect(() => {
-    if (lastProjectRef.current === projectFile) return;
-    lastProjectRef.current = projectFile;
-    reset();
-  }, [projectFile, reset]);
+    const prefs = editorViews.get(projectFile);
+    setTool(prefs.modelTool ?? 'move');
+    setVertexSnap(prefs.snap ?? true);
+    setSwitchChoices(null);
+  }, [projectFile]);
 
   useEffect(() => {
     if (!activePath) return;
@@ -292,7 +273,7 @@ export function ModelEditor(): React.ReactElement {
         if (!session.path || members.length === 0) {
           useUiStore
             .getState()
-            .notify('warning', '没有可打组的元素', '先在元素列表选择元素（可 Ctrl / Shift 多选）');
+            .notify('warning', '没有可打组的元素', '先选择元素，支持 Ctrl / Shift 多选');
           return;
         }
         const groups = readModelGroups(session.path, count);
@@ -322,10 +303,7 @@ export function ModelEditor(): React.ReactElement {
       <div className="lh-panel lh-mmodel" ref={rootRef} {...assetDrop.dropProps}>
         <div className="lh-panel-empty">
           <div style={{ fontSize: 28, opacity: 0.4 }}>▦</div>
-          <div>从左侧文件树选择 models/ 或 blockstates/ 下的 JSON 文件</div>
-          <div className="lh-hint">
-            模型文件在 3D 画布中编辑：移动、旋转、缩放、枢轴与顶点捕捉在左侧工具条；JSON 与文本在顶部标签。
-          </div>
+          <div>请选择模型或方块状态文件</div>
         </div>
         {assetDrop.overlay}
       </div>
@@ -344,12 +322,7 @@ export function ModelEditor(): React.ReactElement {
       >
         <div className="lh-mmodel-blockstate">
           <div className="lh-mmodel-blockstate-mark">▤</div>
-          <div className="lh-mmodel-blockstate-title">blockstate 文件</div>
-          <p className="lh-mmodel-blockstate-text">
-            blockstate 请在顶部的「JSON 表单」或「文本」标签中编辑；3D 画布仅用于
-            <span className="lh-mono"> assets/&lt;命名空间&gt;/models/ </span>
-            下的方块模型。
-          </p>
+          <div className="lh-mmodel-blockstate-title">方块状态文件</div>
           <div className="lh-mmodel-blockstate-path lh-mono" title={activePath}>
             {activePath}
           </div>
@@ -385,10 +358,10 @@ export function ModelEditor(): React.ReactElement {
             </span>
           </div>
           {!inProject && (
-            <div className="lh-mmodel-inline-warn">该 blockstate 路径在项目中尚不存在。</div>
+            <div className="lh-mmodel-inline-warn">项目中未找到此文件。</div>
           )}
         </div>
-        <NewModelDialog />
+        {!textureDraft && <NewModelDialog />}
         {assetDrop.overlay}
       </div>
     );
@@ -406,9 +379,15 @@ export function ModelEditor(): React.ReactElement {
       <div className="lh-mmodel-workspace">
         <ModelToolRail
           tool={tool}
-          onToolChange={setTool}
+          onToolChange={value => {
+            editorViews.set(projectFile, '', { modelTool: value });
+            setTool(value);
+          }}
           vertexSnap={vertexSnap}
-          onToggleVertexSnap={() => setVertexSnap((value) => !value)}
+          onToggleVertexSnap={() => {
+            editorViews.set(projectFile, '', { snap: !vertexSnap });
+            setVertexSnap(!vertexSnap);
+          }}
           canTransform={canTransform}
           canUndo={undoDepth > 0}
           canRedo={redoDepth > 0}
@@ -418,7 +397,8 @@ export function ModelEditor(): React.ReactElement {
           onRedo={() => redo()}
           onSave={() => void save()}
           onFitView={() => viewportRef.current?.resetView()}
-          onNewModel={() => openCreateDialog(isModel && !inProject ? activePath : null)}
+          textureDraft={Boolean(textureDraft)}
+          onNewModel={textureDraft ? undefined : () => openCreateDialog(isModel && !inProject ? activePath : null)}
           queuePosition={queuePosition}
           queueTotal={queueTotal}
           onQueuePrev={() => void navigateQueue('prev')}
@@ -434,7 +414,10 @@ export function ModelEditor(): React.ReactElement {
           )}
           {boundModel && switchChoices && (
             <ModelChoiceDialog models={switchChoices} currentPath={activePath}
-              onClose={() => setSwitchChoices(null)} onChoose={(path) => void switchBoundModel(path)} />
+              onClose={() => setSwitchChoices(null)} onChoose={path => {
+                setSwitchChoices(null);
+                void switchBoundModel(boundModel, path);
+              }} />
           )}
           {loadingDoc ? (
             <div className="lh-mmodel-loading">
@@ -443,6 +426,9 @@ export function ModelEditor(): React.ReactElement {
             </div>
           ) : model ? (
             <ModelViewport
+              key={JSON.stringify([projectFile, sessionPath])}
+              projectFile={projectFile}
+              modelPath={sessionPath}
               ref={viewportRef}
               model={model}
               elements={viewportElements}
@@ -454,7 +440,7 @@ export function ModelEditor(): React.ReactElement {
               textureEpoch={textureEpoch}
               rebuildNonce={rebuildNonce}
               onSelectElement={(index) => selectElement(ownElements.length > 0 ? index : -1)}
-              onSelectFace={(face) => selectFace(face)}
+              onSelectFace={(face, multi) => multi ? toggleFace(face) : selectFace(face)}
               onDragStart={(index) => {
                 selectElement(index);
                 beginDrag(index);
@@ -512,13 +498,25 @@ export function ModelEditor(): React.ReactElement {
           {!loadingDoc && model && (
             <div className="lh-mmodel-notices">
               {inheritedPreview && (
-                <div className="lh-mmodel-float-note" title="当前模型没有自有 elements，画布显示父模型几何">
-                  继承几何预览 · 新建自有 element 后可编辑
+                <div className="lh-mmodel-float-note" title="预览形状不会写入模型">
+                  {templatePreview ? '缺少父模型，显示近似形状' : '父模型预览'} · 新增元素后可编辑
                 </div>
               )}
-              {!inProject && (
+              {textureDraft ? (
+                <div className="lh-mmodel-float-note warn lh-mmodel-texture-draft">
+                  <div>
+                    <strong>临时模型</strong> · {textureDraft.label}
+                    <div className="lh-mono" title={activePath}>{activePath}</div>
+                    <span>{inProject ? '此路径已有文件，无法覆盖。' : '确认创建后写入项目。'}</span>
+                  </div>
+                  <button type="button" className="lh-btn sm primary" disabled={saving}
+                    onClick={() => void save()}>{saving ? '创建中…' : '创建模型'}</button>
+                  <button type="button" className="lh-btn sm ghost" disabled={saving}
+                    onClick={() => discardTextureModel()}>放弃并返回贴图</button>
+                </div>
+              ) : !inProject && (
                 <div className="lh-mmodel-float-note warn">
-                  该模型路径在项目中尚不存在
+                  项目中未找到此模型
                   <button
                     className="lh-btn sm primary"
                     onClick={() => openCreateDialog(activePath)}
@@ -531,17 +529,17 @@ export function ModelEditor(): React.ReactElement {
               {error && (
                 <div className="lh-mmodel-float-note error">
                   <span>{error}</span>
-                  <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
+                  {!textureDraft && <button className="lh-btn sm ghost" onClick={() => void load(activePath, { force: true })}>
                     重新读取
-                  </button>
+                  </button>}
                 </div>
               )}
             </div>
           )}
 
           {!loadingDoc && model && (
-            <div className="lh-mmodel-drop-tip" title="内部贴图拖入会加入贴图库并绑定选中面；模型文件拖入会合并到当前模型（可 Ctrl+Z 撤销，保存后才写入磁盘；空编辑器则直接打开）">
-              可拖入贴图加入贴图库 / 拖入模型合并到当前模型（可撤销，保存后写入磁盘），Ctrl+V 粘贴
+            <div className="lh-mmodel-drop-tip" title="拖入贴图绑定选中面，拖入模型合并元素。Ctrl+Z 撤销">
+              拖入贴图或模型 · Ctrl+V 粘贴
             </div>
           )}
 
@@ -550,8 +548,8 @@ export function ModelEditor(): React.ReactElement {
             className={`lh-mmodel-issues${issueCount > 0 ? ' has-issues' : ''}`}
             title={
               issueCount > 0
-                ? `${issueCount} 个校验异常，点击切换到右侧「属性」查看`
-                : '校验通过：0 个异常，点击切换到右侧「属性」'
+                ? `${issueCount} 个异常 · 查看属性`
+                : '校验通过 · 查看属性'
             }
             onClick={revealModelPropertiesTab}
           >
@@ -561,7 +559,7 @@ export function ModelEditor(): React.ReactElement {
         </div>
       </div>
 
-      <NewModelDialog />
+      {!textureDraft && <NewModelDialog />}
       {assetDrop.overlay}
     </div>
   );

@@ -1,3 +1,5 @@
+import { flushCurrentDocument, openValidatedExport, saveWorkspace } from '../../utils/workspaceSave';
+import { useExportReturn } from '../dialogs/ExportReturn';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Edition, ExportTarget } from '@shared/types';
 import { api, errorMessage } from '../../api';
@@ -51,6 +53,7 @@ export function WorkspaceHeader(): React.ReactElement {
   const openEditor = useUiStore((s) => s.openEditor);
   const notify = useUiStore((s) => s.notify);
 
+  const resumeExport = useExportReturn(s=>!!s.pending && s.pending.project === info?.filePath);
   const workMode = projectWorkMode(info);
   const [switchingTo, setSwitchingTo] = useState<Edition | null>(null);
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
@@ -92,7 +95,7 @@ export function WorkspaceHeader(): React.ReactElement {
     if (!project.info) return;
     try {
       const targetPath = await api.dialog.chooseDirectory('另存为新的材质包文件夹（父目录）');
-      if (!targetPath) return;
+      if (!targetPath || !(await flushCurrentDocument())) return;
       await project.saveAs(`${targetPath.replace(/[\\/]+$/, '')}/${project.info.config.name}-副本`);
     } catch (err) {
       notify('error', '另存为失败', errorMessage(err));
@@ -141,7 +144,7 @@ export function WorkspaceHeader(): React.ReactElement {
           key: 'save',
           label: '保存',
           shortcut: 'Ctrl+S',
-          run: () => void useProjectStore.getState().save(),
+          run: () => void saveWorkspace(),
         },
         { key: 'save-as', label: '另存为…', run: () => void saveAs() },
         {
@@ -162,9 +165,11 @@ export function WorkspaceHeader(): React.ReactElement {
         },
         { divider: true },
         { key: 'snapshot', label: '快照…', shortcut: 'Ctrl+Shift+K', run: () => setDialog('snapshot', true) },
-        { key: 'export', label: '导出…', shortcut: 'Ctrl+E', run: () => setDialog('export', true) },
+        { key: 'export', label: '导出…', shortcut: 'Ctrl+E', run: () => void openValidatedExport() },
         { divider: true },
         { key: 'diff', label: '历史版本', run: () => openEditor('diff') },
+        { key: 'atlas', label: '游戏资源图鉴', run: () => openEditor('atlas') },
+        { key: 'maintenance', label: '资源包维护（同步 / 升级 / 合并）', run: () => openEditor('maintenance') },
         { key: 'queue', label: '绘制队列', run: () => openEditor('queue') },
         { key: 'resource-tools', label: '资源工具', run: () => openEditor('resource-tools') },
         { divider: true },
@@ -226,6 +231,7 @@ export function WorkspaceHeader(): React.ReactElement {
             </div>
           </Fragment>
         ))}
+        <button className="lh-workspace-menu-trigger" title="按名称、拼音或资源 ID 查找" onClick={() => {setOpenMenu(null);openEditor("atlas")}}>图鉴</button>
       </nav>
 
       <span className="lh-workspace-sep" aria-hidden="true" />
@@ -234,7 +240,7 @@ export function WorkspaceHeader(): React.ReactElement {
       </span>
       <span
         className={`lh-workspace-mode-badge is-${workMode}`}
-        title={`当前工作模式：${workMode === 'bedrock' ? '基岩' : 'Java'}。切换会生成/打开另一种工作模式的项目镜像。`}
+        title={`当前为 ${workMode === 'bedrock' ? '基岩' : 'Java'} 版 · 切换时创建或打开项目副本`}
       >
         {workMode === 'bedrock' ? '基岩' : 'Java'}
       </span>
@@ -259,7 +265,7 @@ export function WorkspaceHeader(): React.ReactElement {
                   title={
                     active
                       ? `当前为 ${label} 工作模式`
-                      : `切换到 ${label} 工作模式：会生成/打开另一种工作模式的项目镜像`
+                      : `创建或打开 ${label} 版项目副本`
                   }
                   onClick={() => void switchMode(mode)}
                 >
@@ -292,7 +298,7 @@ export function WorkspaceHeader(): React.ReactElement {
           <button
             type="button"
             className="lh-workspace-hot"
-            title="把项目链接到游戏的 resourcepacks，按 F3+T 热重载"
+            title={workMode === "bedrock" ? "跟踪内容日志" : "链接 resourcepacks，按 F3+T 热重载"}
             onClick={() => setDialog('hotReload', true)}
           >
             热测试
@@ -301,9 +307,9 @@ export function WorkspaceHeader(): React.ReactElement {
             type="button"
             className="lh-workspace-export"
             title="导出材质包 (Ctrl+E)"
-            onClick={() => setDialog('export', true)}
+            onClick={() => void openValidatedExport()}
           >
-            导出
+            {resumeExport ? "返回校验" : "导出"}
           </button>
         </div>
 

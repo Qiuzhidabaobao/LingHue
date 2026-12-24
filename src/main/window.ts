@@ -1,4 +1,4 @@
-import { BrowserWindow, app, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { BrowserWindow, app, shell, dialog, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { attachWindowStateTracking, getRestoredWindowState } from './services/windowState';
@@ -55,6 +55,13 @@ export function createMainWindow(options: WindowOptions): BrowserWindow {
   });
 
   windowEntries.set(win.webContents, entry);
+  win.webContents.on('will-prevent-unload', event => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning', buttons: ['返回编辑', '放弃并关闭'], defaultId: 0, cancelId: 0,
+      title: '未保存的修改', message: '还有未保存的模型或文档。关闭后将丢失未保存的修改。',
+    });
+    if (choice === 1) event.preventDefault();
+  });
 
   win.once('ready-to-show', () => {
     if (restored.maximized) win.maximize();

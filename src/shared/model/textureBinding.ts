@@ -15,6 +15,7 @@
 //  - `particle` is the break-particle slot, never treated as a normal slot.
 
 import type { FaceName, JavaModel, ModelElement } from './modelFormat';
+import { mappedFaces } from './faceUv';
 
 /** Reserved texture slot for the block break particle. */
 export const PARTICLE_SLOT = 'particle';
@@ -212,22 +213,9 @@ export function bindTextureToModel(
   }
 
   const faceRef = `#${slot}`;
-  const faces = { ...element.faces };
-  const boundFaces: FaceName[] = [];
-  const seen = new Set<FaceName>();
-  let changed = false;
-  for (const name of selection.faces) {
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const face = element.faces[name];
-    if (!face) continue;
-    boundFaces.push(name);
-    if (face.texture !== faceRef) {
-      faces[name] = { ...face, texture: faceRef };
-      changed = true;
-    }
-  }
-  if (!changed) {
+  const boundFaces = [...new Set(selection.faces)].filter(name => element.faces[name]);
+  const faces = mappedFaces(element, boundFaces, { texture: faceRef });
+  if (!faces) {
     return { slot, createdSlot, boundFaces, textures, elements: null };
   }
 
@@ -236,7 +224,7 @@ export function bindTextureToModel(
   // Replace means the previous slot may now be orphaned: drop it so repeated
   // drags do not grow the texture map. Only prune after a real face change.
   const finalTextures =
-    options.prune === false
+    options.prune === false || !boundFaces.some(name => element.faces[name]?.texture !== faceRef)
       ? textures
       : pruneUnusedTextureSlots({ ...model, textures, elements });
   return { slot, createdSlot, boundFaces, textures: finalTextures, elements };

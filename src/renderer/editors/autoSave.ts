@@ -15,7 +15,7 @@ export function shouldSaveBeforeSwitch(prev: WorkspaceEditor | null): boolean {
   if (!prev) return false
   if (prev === 'model') {
     const session = useModelSession.getState()
-    return session.dirty && !session.saving
+    return !session.textureDraft && session.dirty && !session.saving
   }
   if (prev === 'texture' || prev === 'animation' || prev === 'preview' || isMapEditor(prev)) {
     return useTextureEditorStore.getState().doc?.dirty === true

@@ -1,4 +1,80 @@
-import type { ProjectOverlayInfo } from '@shared/types';
+import type { FileEntry, ProjectOverlayInfo } from '@shared/types';
+
+export interface TreeNode {
+  name: string;
+  path: string;
+  dir: boolean;
+  file?: FileEntry;
+  children: TreeNode[];
+  count: number;
+}
+
+export interface TreeRow {
+  node: TreeNode;
+  depth: number;
+}
+
+/** Index directory paths once, including explicit empty folders. Canonical files
+ *  remain distinct even when two export paths map to the same display name. */
+export function buildTree(
+  files: readonly FileEntry[],
+  bedrockPaths?: ReadonlyMap<string, string>,
+  directories: readonly string[] = [],
+): TreeNode {
+  const root: TreeNode = { name: '', path: '', dir: true, children: [], count: 0 };
+  const dirs = new Map<string, TreeNode>([['', root]]);
+  function ensureDirectory(path: string): TreeNode {
+    const existing = dirs.get(path);
+    if (existing) return existing;
+    const slash = path.lastIndexOf('/');
+    const parent = slash < 0 ? root : ensureDirectory(path.slice(0, slash));
+    const child: TreeNode = { name: path.slice(slash + 1), path, dir: true, children: [], count: 0 };
+    dirs.set(path, child);
+    parent.children.push(child);
+    return child;
+  }
+  for (const file of files) {
+    const path = bedrockPaths?.get(file.path) ?? file.path;
+    const slash = path.lastIndexOf('/');
+    const parent = slash < 0 ? root : ensureDirectory(path.slice(0, slash));
+    parent.children.push({ name: path.slice(slash + 1), path, file, dir: false, children: [], count: 1 });
+  }
+  for (const directory of directories) ensureDirectory(directory);
+  const sort = (node: TreeNode): number => {
+    node.children.sort((a, b) => a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name));
+    for (const child of node.children) node.count += child.dir ? sort(child) : 1;
+    return node.count;
+  };
+  sort(root);
+  return root;
+}
+
+/** Full logical order for Shift selection is independent of the mounted rows. */
+export function collectTreeRows(tree: TreeNode, expanded: ReadonlySet<string>) {
+  const rows: TreeRow[] = [];
+  const paths: string[] = [];
+  function visit(parent: TreeNode, depth: number) {
+    for (const node of parent.children) {
+      rows.push({ node, depth });
+      if (node.file) paths.push(node.file.path);
+      else if (expanded.has(node.path)) visit(node, depth + 1);
+    }
+  }
+  visit(tree, 0);
+  return { rows, paths };
+}
+
+export function visibleTreeWindow(count: number, top: number, height: number, rowHeight: number) {
+  if (count <= 120) return { start: 0, end: count, before: 0, after: 0 };
+  const offset = Math.min(Math.max(0, top), Math.max(0, count * rowHeight - height));
+  const start = Math.max(0, Math.floor(offset / rowHeight) - 10);
+  const end = Math.min(count, Math.ceil((offset + height) / rowHeight) + 10);
+  return { start, end, before: start * rowHeight, after: (count - end) * rowHeight };
+}
+
+export function treeThumbnailKey(root: string, source: string, path: string, hash: string) {
+  return JSON.stringify([root, source, path, hash]);
+}
 
 /** How many texture tiles are rendered before the "load more" button appears. */
 export const GALLERY_PAGE_SIZE = 240;
@@ -6,6 +82,7 @@ export const GALLERY_PAGE_SIZE = 240;
 export interface TextureEntry {
   /** Canonical path — used to read the file and to open it. */
   path: string;
+  hash?: string;
   /** Path shown to the user (the bedrock export path when that view is active). */
   displayPath: string;
 }
@@ -107,14 +184,14 @@ export function overlayTooltip(overlay: ProjectOverlayInfo): string {
  * path (bedrock view) and sorted so directory groups stay contiguous.
  */
 export function collectTextureEntries(
-  files: readonly { path: string }[],
+  files: readonly { path: string; hash?: string }[],
   bedrockPaths?: ReadonlyMap<string, string> | null,
 ): TextureEntry[] {
   const entries: TextureEntry[] = [];
   for (const file of files) {
     if (!isTexturePath(file.path)) continue;
     const displayPath = bedrockPaths?.get(file.path) ?? file.path;
-    entries.push({ path: file.path, displayPath });
+    entries.push({ path: file.path, displayPath, hash: file.hash });
   }
   entries.sort((a, b) => a.displayPath.localeCompare(b.displayPath));
   return entries;

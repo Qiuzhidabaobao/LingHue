@@ -46,7 +46,7 @@ export function BrushPresetButtons({
           key={size}
           type="button"
           className={`lh-tex-brush-preset ${brushSize === size ? 'active' : ''}`}
-          title={`${size}px 笔刷粗细（快捷键 [ / ] 每次 ±1，可覆盖 1–64 全部数值）`}
+          title={`${size} px · [ / ] 调整粗细`}
           aria-label={`${size}px 笔刷粗细`}
           aria-pressed={brushSize === size}
           onClick={() => setBrushSize(size)}
@@ -197,7 +197,7 @@ export function BrushCustomButton(): React.ReactElement {
         className={`lh-tex-rail-btn lh-tex-rail-brush-custom ${custom ? 'active' : ''} ${
           open ? 'open' : ''
         }`}
-        title={`自定义画笔粗细（当前 ${brushSize}px；[ / ] 每次 ±1，范围 1–64）`}
+        title={`画笔粗细 ${brushSize} px · [ / ] 调整`}
         aria-label="自定义画笔粗细"
         aria-pressed={open}
         aria-haspopup="dialog"
@@ -217,7 +217,7 @@ export function BrushCustomButton(): React.ReactElement {
               <div className="lh-tex-brush-popover-title">画笔粗细</div>
               <BrushSizeFields />
               <div className="lh-tex-brush-popover-hint">
-                1–64 px · [ / ] 每次 ±1，可调到任意数值 · 笔刷形状请用下方「画笔」按钮
+                1–64 px · [ / ] 每次调整 1 px
               </div>
             </div>,
             document.body,

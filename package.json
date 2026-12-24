@@ -1,10 +1,10 @@
 {
   "name": "linghue",
   "productName": "LingHue",
-  "version": "0.7.0",
-  "linghueVersion": "0.7.0",
+  "version": "0.8.0",
+  "linghueVersion": "0.8.0",
   "private": true,
-  "description": "LingHue / 鐏电粐缁樻ⅵ-鏉愯川宸ュ潑 鈥?Minecraft texture pack authoring tool",
+  "description": "灵织绘梦 · 材质工坊（LingHue）Minecraft 材质包制作工具",
   "license": "GPL-3.0",
   "author": "LingHue contributors",
   "main": "dist/main/index.js",

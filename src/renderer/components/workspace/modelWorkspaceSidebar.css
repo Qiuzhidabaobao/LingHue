@@ -463,6 +463,16 @@
   color: #8a9398;
 }
 
+.lh-mws-face-chip.is-primary {
+  background: #6cc07d;
+  color: #07131d;
+}
+
+.lh-mws-face-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .lh-mws-face-mark {
   position: absolute;
   top: 4px;
@@ -496,6 +506,24 @@
 }
 
 /* ---------- texture marquee picker ---------- */
+
+/* A stored split height takes precedence. Keep the controls within reach on
+   short windows without shrinking the selection into an unusable thumbnail. */
+.lh-mws-texture-split > .lh-hsplit-top:has(.lh-mws-pick-status) {
+  container-type: size;
+  height: 372px;
+}
+
+@container (height <= 380px) {
+  .lh-mws-facepanel {
+    padding-block: 6px;
+    gap: 6px;
+  }
+
+  .lh-mws-facepanel .lh-mws-picker {
+    gap: 4px;
+  }
+}
 
 .lh-mws-picker {
   display: flex;
@@ -535,12 +563,19 @@
 .lh-mws-pick-frame {
   position: relative;
   width: 100%;
-  overflow: hidden;
+  z-index: 1;
   border: 1px solid var(--mws-frame);
   background:
     conic-gradient(#14222b 0 25%, #0d1a23 0 50%, #14222b 0 75%, #0d1a23 0) 0 0 / 16px 16px;
   cursor: crosshair;
   touch-action: none;
+}
+
+.lh-mws-pick-image {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .lh-mws-pick-frame img {
@@ -576,23 +611,70 @@
 
 .lh-mws-pick-sel {
   position: absolute;
-  border: 1px solid #6cc07d;
+  outline: 1px solid #6cc07d;
   background: rgba(108, 192, 125, 0.14);
   box-shadow: inset 0 0 0 1px rgba(7, 19, 29, 0.6);
   pointer-events: none;
 }
 
 .lh-mws-pick-sel.is-dragging {
-  border-style: dashed;
+  outline-style: dashed;
+}
+
+.lh-mws-pick-grips {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+}
+
+.lh-mws-pick-grips::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.lh-mws-pick-grips:hover .lh-mws-pick-handle {
+  background: #bdf8c9;
+  border-color: #10231d;
 }
 
 .lh-mws-pick-handle {
   position: absolute;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border: 1px solid #6cc07d;
   border-radius: 1px;
   background: #07131d;
+}
+
+.lh-mws-pick-handle.is-n,
+.lh-mws-pick-handle.is-s {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lh-mws-pick-handle.is-w,
+.lh-mws-pick-handle.is-e {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.lh-mws-pick-handle.is-n { top: -3px; }
+.lh-mws-pick-handle.is-s { bottom: -3px; }
+.lh-mws-pick-handle.is-w { left: -3px; }
+.lh-mws-pick-handle.is-e { right: -3px; }
+
+.lh-mws-pick-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--mws-dim);
+  font-size: 11px;
 }
 
 .lh-mws-pick-handle.is-nw {
@@ -1710,6 +1792,15 @@
 
 .lh-mws-face-table-row {
   min-height: 29px;
+}
+
+.lh-mws-face-table-row.is-grouped .lh-mws-face-table-name {
+  color: #6cc07d;
+  font-weight: 600;
+}
+
+.lh-mws-face-table-row.is-grouped .lh-mws-input {
+  border-color: #6cc07d;
 }
 
 .lh-mws-face-table-name {

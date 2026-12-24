@@ -27,9 +27,6 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }): React.ReactEl
         </button>
       }
     >
-      <div className="lh-hint" style={{ marginBottom: 8 }}>
-        以下为当前生效的快捷键；可在「设置 → 快捷键」中自定义。
-      </div>
       <table className="lh-table">
         <tbody>
           {SHORTCUT_GROUPS.map((group) => {
@@ -66,7 +63,7 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }): React.ReactEl
         </tbody>
       </table>
       <div className="lh-hint" style={{ marginTop: 10 }}>
-        鼠标操作（空格 + 拖动平移、Alt + 点击取色、Ctrl + 滚轮缩放、拖入贴图粘贴）保持固定，不在自定义范围内。
+        空格 + 拖动平移 · Alt + 点击取色 · Ctrl + 滚轮缩放 · 拖入贴图粘贴
       </div>
     </Modal>
   );

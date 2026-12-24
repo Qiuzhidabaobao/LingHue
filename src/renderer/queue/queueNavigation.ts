@@ -48,7 +48,7 @@ export async function navigateQueue(
   const ui = useUiStore.getState();
   const store = useQueueStore.getState();
   if (store.queue.length === 0) {
-    ui.notify('info', '还没有绘制队列', '在绘制队列面板中选择范围并生成');
+    ui.notify('info', '请先生成绘制队列');
     return;
   }
   if (direction === 'prev' && store.index <= 0) {
@@ -63,7 +63,7 @@ export async function navigateQueue(
   if (options.saveCurrent !== false) {
     const saved = await saveActiveEditor();
     if (!saved) {
-      ui.notify('warning', '已取消翻页', '当前文件保存失败，请先处理保存错误后再翻页');
+      ui.notify('warning', '保存失败，已取消翻页');
       return;
     }
   }
@@ -96,6 +96,10 @@ export async function completeQueueItemAndOpenNext(
         && useUiStore.getState().activeEditor === editor;
     };
     if (!stillCurrent()) return;
+    if (status === 'finished' && !useProjectStore.getState().info?.files.some(f => f.path === current)) {
+      ui.notify('warning', '请先将文件复制到项目或选择沿用原版');
+      return;
+    }
     await useProjectStore.getState().setProgress(current, status);
     if (!stillCurrent()) return;
     const queue = useQueueStore.getState();

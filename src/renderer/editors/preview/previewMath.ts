@@ -106,6 +106,42 @@ export function buildAnimationSteps(animation: ParsedAnimation, frameCount: numb
   return steps;
 }
 
+/** A model face maps to a single sprite. Only a valid animation section
+ * authorizes slicing a non-square PNG. Frame indices run across, then down. */
+export function modelAnimation(width: number, height: number, meta: ParsedAnimation | null) {
+  if (!meta) return null;
+  const implicit = meta.frameWidth == null && meta.frameHeight == null;
+  const w = meta.frameWidth ?? (implicit ? Math.min(width, height) : width);
+  const h = meta.frameHeight ?? (implicit ? Math.min(width, height) : height);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || width % w || height % h) return null;
+  const columns = width / w;
+  const count = columns * (height / h);
+  if (count <= 1) return null;
+  // A large grid with no explicit order doesn't need an array per cell.
+  const steps = meta.frames.length ? buildAnimationSteps(meta, count) : null;
+  const defaultMs = meta.frametime * MS_PER_TICK;
+  const interpolate = meta.interpolate;
+  const duration = steps ? totalDurationMs(steps) : count * defaultMs;
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  function sample(tick: number) {
+    let elapsed = (tick * MS_PER_TICK) % duration;
+    let stepMs = defaultMs;
+    let frame = Math.floor(elapsed / stepMs);
+    let next = (frame + 1) % count;
+    if (steps) {
+      let i = 0;
+      while (i < steps.length - 1 && elapsed >= steps[i].durationMs) elapsed -= steps[i++].durationMs;
+      frame = steps[i].frameIndex;
+      next = steps[(i + 1) % steps.length].frameIndex;
+      stepMs = steps[i].durationMs;
+    } else {
+      elapsed %= stepMs;
+    }
+    return { frame, next, blend: interpolate && frame !== next ? elapsed / stepMs : 0 };
+  }
+  return { w, h, columns, sample, playing: !steps || steps.some(step => step.frameIndex !== steps[0].frameIndex) };
+}
+
 export function totalDurationMs(steps: AnimationStep[]): number {
   return steps.reduce((sum, step) => sum + step.durationMs, 0);
 }

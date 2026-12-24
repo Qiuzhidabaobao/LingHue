@@ -145,7 +145,11 @@
 }
 
 /* Unmarked queue item that already exists in the project: counted as done. */
-.lh-qb-dot.completed {
+.lh-qb-dot.existing {
+  background: transparent;
+  border: 1px solid var(--text-dim);
+}
+.lh-qb-dot.finished {
   background: var(--accent);
 }
 

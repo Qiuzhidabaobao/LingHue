@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { HUD_PATH, isScreenPath } from '@shared/bedrock/uiPath';
 import { api, errorMessage, toBytes } from '../../api';
 import { encodePng } from '../../utils/image';
+import { fingerprint } from '../texture/core/sources';
 import { useProjectStore } from '../../store/projectStore';
 import { notify, useUiStore } from '../../store/uiStore';
 import { readTextFileContent, writeTextFileContent } from '../../utils/textFile';
@@ -16,12 +17,8 @@ import { Caption, Properties, texturePath } from './Properties';
 import { add, change, newHud, patch, screens, transform, type ElementBox, type Fields, type Pair } from './layout';
 import './designer.css';
 
-const devices = [
-  {name:'电脑 · 16:9',w:384,h:216},
-  {name:'手机 · 20:9',w:480,h:216},
-  {name:'平板 · 4:3',w:320,h:240},
-  {name:'宽屏 · 21:9',w:504,h:216},
-];
+import { devices, isolateTexture, screenFrame } from './uiChecks';
+import { ScreenReview, TextureScope } from './UiReview';
 const failed = new Map<string,string>();
 let lastView: {project:string; path:string; group:number; selected:string; device:number}|undefined;
 
@@ -48,7 +45,7 @@ export default function BedrockDesigner({sidebar}:{sidebar:HTMLDivElement|null})
       if(file!==path)lastView={project,path:file,group,selected:'',device:0};
       setPath(file);
       showLibrary(false);
-    }catch(e){notify('error','无法加入界面，已有文件不会被覆盖',errorMessage(e));}
+    }catch(e){notify('error','添加失败，未覆盖已有文件',errorMessage(e));}
   }
   const chooser=<><button onClick={()=>showLibrary(true)}>选择原版界面</button>
     {library&&<Originals {...{files,images,open}} close={()=>showLibrary(false)}/>}</>;
@@ -59,7 +56,7 @@ export default function BedrockDesigner({sidebar}:{sidebar:HTMLDivElement|null})
       if(useProjectStore.getState().info?.filePath!==project)return;
       await useProjectStore.getState().refresh();
       if(useProjectStore.getState().info?.filePath===project && useUiStore.getState().activeEditor==='bedrock-ui')setPath(HUD_PATH);
-    }catch(e){notify('error','无法新建 HUD，已有文件不会被覆盖',errorMessage(e));}
+    }catch(e){notify('error','新建 HUD 失败，未覆盖已有文件',errorMessage(e));}
     finally{setCreating(false);}
   };
   useEffect(()=>{
@@ -68,13 +65,12 @@ export default function BedrockDesigner({sidebar}:{sidebar:HTMLDivElement|null})
   const createButton = <button className="primary" disabled={creating} onClick={()=>void create()}>＋ 新建 HUD</button>;
   if(!path)return <div className="bu bu-start">
     <div className="bu-sample"><div>我的世界</div><span>＋</span><i/></div>
-    <h2>设计游戏内界面</h2>
-    <p>想改背包、箱子或熔炉？先选原版界面，再选择要修改的区域。</p>
+    <h2>基岩版界面</h2>
     <div className="bu-actions">{chooser}{createButton}</div>
-    <small>只想在游戏画面上添加文字或图片？新建 HUD 可以保留原有界面。</small>
+    <small>新建 HUD 会保留原有界面。</small>
     {sidebar && createPortal(<div className="bu bu-intro"><h3>界面设计</h3>
-      <p>在基岩版资源包中制作 HUD，也可以从文件树打开已有的 ui/*.json。</p>
-      <p>支持带注释的 JSON。动态内容与游戏内置控件仅作示意。</p></div>,sidebar)}
+      <p>从文件树打开已有的 ui/*.json。</p>
+      <p>动态内容和内置控件仅供参考。</p></div>,sidebar)}
   </div>;
   return <div className="bu bu-page">
     <div className="bu-bar">
@@ -84,8 +80,6 @@ export default function BedrockDesigner({sidebar}:{sidebar:HTMLDivElement|null})
       {chooser}
       {!files.some(f=>f.toLowerCase()===HUD_PATH) && createButton}
       <button onClick={()=>editor('text')}>查看文本</button>
-      <span className="bu-spacer"/>
-      <small>基岩版 · JSON UI</small>
     </div>
     <Document key={JSON.stringify([project,path])} {...{path,project,images,sidebar}}/>
   </div>;
@@ -113,6 +107,9 @@ function Document({path,project,images,sidebar}:Props) {
   const hudPatch=path===HUD_PATH&&code.includes('"modifications"');
   const shared=useCommon(hudPatch||/@(common|common_buttons)\.|"\$\w+_color"/.test(code),projectFiles?.map(f=>f.path),hudPatch);
   const [painting,setPainting]=useState(false);
+  const [review,setReview]=useState(false);
+  const [choice,setChoice]=useState<ElementBox>();
+  const uiFiles=useMemo(()=>projectFiles?.map(f=>f.path)??[],[projectFiles]);
   const [zoom,setZoom]=useState(1);
   const [texture,setTexture]=useState('');
   const history=useRef<{past:string[];future:string[]}>({past:[],future:[]});
@@ -124,11 +121,7 @@ function Document({path,project,images,sidebar}:Props) {
     catch(e){return {groups:[],problem:errorMessage(e)};}
   },[code,path,shared]);
   const sheet=parsed.groups[group]??parsed.groups[0];
-  const viewport=useMemo(()=>{
-    const d=devices[device];
-    const scale=sheet?.scene?.container?Math.max(1,252/d.h):1;
-    return {w:Math.round(d.w*scale),h:Math.round(d.h*scale),x:0,y:0};
-  },[sheet,device]);
+  const viewport=useMemo(()=>screenFrame(sheet,device),[sheet,device]);
   const boxes=useMemo(()=>sheet ? viewBoxes(sheet,viewport) : [],[sheet,viewport]);
   const box=boxes.find(b=>b.key===selected);
   const paths=useMemo(()=>[...images.keys()].sort((a,b)=>Number(b.startsWith('textures/ui/'))-Number(a.startsWith('textures/ui/'))),[images]);
@@ -149,7 +142,7 @@ function Document({path,project,images,sidebar}:Props) {
       if(!current)return;
       if(file.binary)throw Error('该文件不是 UTF-8 文本。');
       const draft=failed.get(id);
-      setError(draft?'上次写入失败。请复制草稿后重新读取。':'');
+      setError(draft?'保存失败，请先复制草稿再重读。':'');
       setCode(latest.current=draft??file.text);
       history.current={past:[],future:[]};
     }).catch(e=>{if(current)setError(errorMessage(e));}).finally(()=>{if(current)setLoading(false);});
@@ -159,7 +152,7 @@ function Document({path,project,images,sidebar}:Props) {
   // Every completed gesture is a single undo step and a guarded, queued write.
   function commit(next:string,mode:'new'|'undo'|'redo'='new') {
     const old=latest.current;
-    if(error||next===old)return;
+    if(error||next===old||painting&&choice)return;
     screens(next);
     const {past,future}=history.current;
     if(mode==='new'){past.push(old);future.length=0;}
@@ -177,7 +170,7 @@ function Document({path,project,images,sidebar}:Props) {
     }).catch(e=>{
       failed.set(id,latest.current);
       setError(errorMessage(e));
-      notify('error','界面未保存，已保留内存草稿',errorMessage(e));
+      notify('error','保存失败，草稿仅临时保留',errorMessage(e));
       return false;
     }).finally(()=>setBusy(n=>n-1));
   }
@@ -195,7 +188,16 @@ function Document({path,project,images,sidebar}:Props) {
       select(added?.key??next.key);
     });
   }
-  async function paint(item?:ElementBox){
+  function requestPaint(item:ElementBox) {
+    if(painting||busy||error)return;
+    const texture=texturePath(item);
+    if (!images.has(texture)&&!/^textures\/ui\/(?:[\w-]+\/)*[\w.-]+\.png$/.test(texture)) {
+      notify('warning','当前图片不可绘制','已保留动态绑定，请选择静态贴图。');
+      return;
+    }
+    setChoice(item);
+  }
+  async function paint(item?:ElementBox,copy?:string){
     if(painting||!sheet||busy||error)return;
     let texture=item?texturePath(item):'';
     const current=()=>useProjectStore.getState().info?.filePath===project&&useProjectStore.getState().activePath===path
@@ -213,9 +215,31 @@ function Document({path,project,images,sidebar}:Props) {
         if(!current())return;
         await api.project.writeFile(texture,data,{projectPath:project,original:null});
         newImage=true;
+      }else if(copy){
+        if (latest.current!==code) throw Error('界面已更新，请重选控件。');
+        const next=isolateTexture(code,item,copy);
+        const bytes=images.has(texture) ? toBytes(await api.project.readFile(texture))
+          : toBytes((await api.project.vanillaUi(texture)).data);
+        if(!current()||latest.current!==code)return;
+        const documentBytes=toBytes(await api.project.readFile(path));
+        if(!current()||latest.current!==code)return;
+        if(new TextDecoder().decode(documentBytes)!==code)throw Error('文件已在外部修改，请重新读取。');
+        screens(next);
+        const bom=documentBytes[0]===239&&documentBytes[1]===187&&documentBytes[2]===191?'\uFEFF':'';
+        setBusy(n=>n+1);
+        try {
+          await api.project.applyResourceEdits(project,[
+            {path:copy,data:bytes,expectedHash:null},
+            {path,data:new TextEncoder().encode(bom+next),expectedHash:fingerprint(documentBytes)},
+          ]);
+          if(!current())return;
+          history.current.past.push(code);history.current.future.length=0;
+          if(history.current.past.length>60)history.current.past.shift();
+          setCode(latest.current=next);
+          texture=copy;
+        }finally{setBusy(n=>n-1);}
       }else if(!images.has(texture)){
-        if(!/^textures\/ui\/(?:[\w-]+\/)*[\w.-]+\.png$/.test(texture))throw Error('该控件没有可直接绘制的 PNG，请先指定项目贴图。');
-        if(!window.confirm('将 '+texture+' 复制到当前资源包？原版文件保持不变。所有引用该路径的界面都会使用你绘制的图片。'))return;
+        if(!/^textures\/ui\/(?:[\w-]+\/)*[\w.-]+\.png$/.test(texture))throw Error('请先指定项目内的 PNG。');
         const asset=await api.project.vanillaUi(texture);
         if(!current())return;
         await api.project.writeFile(texture,toBytes(asset.data),{projectPath:project,original:null});
@@ -230,17 +254,20 @@ function Document({path,project,images,sidebar}:Props) {
         target=viewBoxes(updated,viewport);
         const added=target.find(b=>texturePath(b)===texture);
         lastView={project,path,group,device,selected:added?.key??next.key};
-      }else lastView={project,path,group,device,selected:item!.key};
+      }else {
+        if(copy)target=viewBoxes(designs(latest.current,path,shared)[parsed.groups.indexOf(sheet)],viewport);
+        lastView={project,path,group,device,selected:item!.key};
+      }
       const map=new Map(images);
       if(!map.has(texture))map.set(texture,'new');
       useProjectStore.getState().setActivePath(texture);
       ui('texture');
       useUiPaint.setState({session:{project,file:path,texture,title:currentTitle,viewport,boxes:target,images:map,scene,whole:!!sheet.scene,values}});
-    }catch(e){notify('error','暂时无法绘制这张图片',errorMessage(e));}
+    }catch(e){notify('error','无法绘制此图片',errorMessage(e));}
     finally{setPainting(false);}
   }
   function remove(){
-    if(!box||box.virtual||!sheet?.path.length||!window.confirm('删除「'+box.name+'」及其子元素？'+(box.source?'引用模板 '+box.source+' 的界面会同步改变。':'')+'可在当前页面撤销。'))return;
+    if(!box||box.virtual||!sheet?.path.length||!window.confirm('删除「'+box.name+'」及其子元素？'+(box.source?'引用 '+box.source+' 的界面会同步更改。':'')+'可在当前页面撤销。'))return;
     act(()=>{commit(change(latest.current,box.path.slice(0,-1),undefined));select('');});
   }
   function step(forward=false){
@@ -250,7 +277,7 @@ function Document({path,project,images,sidebar}:Props) {
   }
   useEffect(()=>{
     function keys(e:KeyboardEvent){
-      if(e.isComposing||e.defaultPrevented||document.querySelector('[aria-modal=true]')||Object.values(useUiStore.getState().dialogs).some(Boolean))return;
+      if(painting||e.isComposing||e.defaultPrevented||document.querySelector('[aria-modal=true]')||Object.values(useUiStore.getState().dialogs).some(Boolean))return;
       const input=e.target as HTMLElement;
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.shiftKey){
         if(input instanceof HTMLInputElement)input.blur();
@@ -274,11 +301,11 @@ function Document({path,project,images,sidebar}:Props) {
     return ()=>window.removeEventListener('keydown',keys,true);
   });
   if(loading)return <div className="lh-doc-empty">正在读取界面…</div>;
-  if(error||!sheet)return <div className="lh-doc-empty">
-    <p>{error||parsed.problem||'此文件没有可显示的控件组。可以在文本页继续编辑。'}</p>
+  if(error||!sheet)return <div className="lh-doc-empty" data-ui-unsaved={!!error && !!code}>
+    <p>{error||parsed.problem||'无可显示的控件组，请在文本页编辑。'}</p>
     {error && code && <textarea aria-label="未保存草稿" readOnly value={code} onFocus={e=>e.target.select()}/>}
     <button disabled={!!busy} onClick={()=>{
-      if(failed.has(id)&&!window.confirm('丢弃未保存的内存草稿并重新读取？'))return;
+      if(failed.has(id)&&!window.confirm('丢弃草稿并重新读取？'))return;
       failed.delete(id);setReload(v=>v+1);
     }}>重新读取</button>
   </div>;
@@ -298,16 +325,22 @@ function Document({path,project,images,sidebar}:Props) {
       <span className="bu-spacer"/>
       <button className={grid?'on':''} disabled={preview} onClick={()=>setGrid(!grid)}>网格</button>
       <button className={scene?'on':''} onClick={()=>setScene(!scene)}>场景</button>
+      <button onClick={()=>setReview(true)}>四屏检查</button>
       <button className="primary" onClick={()=>setPreview(!preview)}>{preview?'返回编辑':'预览'}</button>
     </div>
-    <Canvas key={group} whole={!!sheet.scene} paint={item=>void paint(item)}
+    {review&&<ScreenReview {...{sheet,images,values,scene}} close={()=>setReview(false)}
+      locate={(index,key)=>{setDevice(index);select(key);setPreview(false);setReview(false);}}/>}
+    {choice&&<TextureScope box={choice} files={uiFiles} {...{images,path,code}} close={()=>setChoice(undefined)}
+      choose={copy=>{setChoice(undefined);void paint(choice,copy);}}/>}
+    {painting&&createPortal(<div className="bu-action-cover" aria-busy="true" aria-modal="true" role="dialog">正在准备贴图…</div>,document.body)}
+    <Canvas key={group} whole={!!sheet.scene} paint={requestPaint}
       pick={key=>{select(key);setPreview(false);}}
       {...{viewport,boxes,selected:box,select,edit,images,preview,grid,scene,zoom,values}}
       drop={(file,pos)=>insert('image',file,pos)}/>
-    <div className="bu-bar bu-foot">
+    <div className="bu-bar bu-foot" data-ui-writing={!!busy}>
       <button title="Ctrl+Z" disabled={!past.length||preview} onClick={()=>step()}>撤销</button>
       <button title="Ctrl+Y" disabled={!future.length||preview} onClick={()=>step(true)}>重做</button>
-      <small>{preview?'单击图文返回编辑 · 可试用开关与滑块':sheet.scene?'整屏模拟 · 单击选中 · 双击图片绘制':'拖动定位 · 拖动白点缩放 · 双击图片绘制'}</small>
+      <small>{preview?'单击图文返回编辑':sheet.scene?'单击选中 · 双击图片绘制':'拖动定位 · 白点缩放 · 双击图片绘制'}</small>
       <span className="bu-spacer"/>
       <small>{busy?'正在保存…':'已自动保存'}</small>
     </div>
@@ -348,11 +381,11 @@ function Document({path,project,images,sidebar}:Props) {
       <div className="bu-section"><strong>{preview?'模拟数据':'元素属性'}</strong></div>
       <div className="bu-scroll">
         {preview?<Simulation {...{boxes,values,setValues}}/>:box?<Properties key={box.key} box={box} images={paths} edit={values=>edit(box,values)}
-          openTexture={()=>void paint(box)}/>:
-          <p>单击控件调整属性，双击图片进入绘制。选中面板可以向里面添加子元素。</p>}
-        {!!special && <small>{special} 项引用、绑定或特殊布局仅作示意。</small>}
-        {!!missing && <small>{missing} 张图片不在项目中，可能来自原版或动态引用。</small>}
-        <small>{sheet.scene?'整屏预览为布局模拟，动态内容以游戏内为准。':'背景场景与底部物品栏仅作位置参考。'}</small>
+          openTexture={()=>requestPaint(box)}/>:
+          <p>选中面板可添加子元素。</p>}
+        {!!special && <small>{special} 项引用、绑定或特殊布局仅供参考。</small>}
+        {!!missing && <small>{missing} 张图片未找到，可能来自原版或动态引用。</small>}
+        <small>{sheet.scene?'动态内容以游戏内为准。':'背景和物品栏仅供定位。'}</small>
       </div>
     </div>,sidebar)}
   </>;

@@ -1,13 +1,75 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampUv,
+  mappedFaces,
   normalizeUv,
+  resizeUv,
+  uvHitTest,
+  UV_HANDLES,
   pixelRectToUv,
   roundUv,
   textureFrameSize,
   translateUv,
   uvToPixelRect,
 } from '../src/shared/model/faceUv';
+import type { ModelElement, Vec4 } from '../src/shared/model/modelFormat';
+
+describe('model UV handles', () => {
+  const frame = textureFrameSize(16, 16);
+  it.each(UV_HANDLES)('moves only the edges touched by %s and keeps a mirrored mapping', handle => {
+    const uv: Vec4 = [12, 12, 4, 4];
+    const x = handle.includes('w') ? 4 : handle.includes('e') ? 12 : 8;
+    const y = handle.includes('n') ? 4 : handle.includes('s') ? 12 : 8;
+    expect(uvHitTest(uv, [x, y], 200, 200)).toBe(handle);
+    expect(resizeUv(uv, handle, [1, 1], frame)).toEqual([
+      x === 12 ? 13 : 12, y === 12 ? 13 : 12, x === 4 ? 5 : 4, y === 4 ? 5 : 4,
+    ]);
+    expect(uv).toEqual([12, 12, 4, 4]);
+  });
+
+  it('keeps a tiny center movable and prevents crossing the opposite edge', () => {
+    expect(uvHitTest([0, 0, 1, 1], [0.5, 0.5], 160, 160)).toBe('move');
+    expect(resizeUv([0, 0, 8, 8], 'nw', [16, 16], textureFrameSize(128, 128)))
+      .toEqual([7.875, 7.875, 8, 8]);
+    expect(resizeUv([1, 2, 3, 4], 'se', [30, 30], frame)).toEqual([1, 2, 16, 16]);
+  });
+
+  it.each(UV_HANDLES)('keeps %s reachable for a single pixel at the image boundary', handle => {
+    const uv: Vec4 = [0, 0, 0.0625, 0.0625];
+    const x = handle.includes('w') ? -1.6 : handle.includes('e') ? 1.6 : 0;
+    const y = handle.includes('n') ? -1.6 : handle.includes('s') ? 1.6 : 0;
+    expect(uvHitTest(uv, [x, y], 160, 160)).toBe(handle);
+    expect(resizeUv(uv, handle, [0, 0], textureFrameSize(256, 256))).toEqual(uv);
+  });
+});
+
+describe('selected face mapping', () => {
+  const element: ModelElement = {
+    from: [1, 2, 3], to: [10, 12, 15],
+    faces: {
+      south: { texture: '#a' },
+      north: { texture: '#b', uv: [1, 2, 3, 4], rotation: 90, cullface: 'north', tintindex: 1 },
+      up: { texture: '#c' },
+    },
+  };
+  it('copies the primary default range and texture, retaining independent face properties', () => {
+    const faces = mappedFaces(element, ['west', 'south', 'north'])!;
+    expect(faces.south?.uv).toEqual([1, 4, 10, 14]);
+    expect(faces.north).toEqual({ ...element.faces.north, texture: '#a', uv: faces.south?.uv });
+    expect(faces.north?.uv).not.toBe(faces.south?.uv);
+    expect(faces.west).toBeUndefined();
+    expect(faces.up).toBe(element.faces.up);
+    expect(element.faces.south?.uv).toBeUndefined();
+    expect(mappedFaces({ ...element, faces }, ['south', 'north'])).toBeNull();
+  });
+  it('applies absolute UV coordinates and a new texture together', () => {
+    const uv: Vec4 = [12, 0, 4, 8];
+    const faces = mappedFaces(element, ['north', 'south'], { texture: '#stone', uv, rotation: 180 })!;
+    for (const face of [faces.north, faces.south]) {
+      expect(face).toMatchObject({ texture: '#stone', uv, rotation: 180 });
+    }
+  });
+});
 
 describe('faceUv', () => {
   it('normalises mirrored and reversed UV quads', () => {

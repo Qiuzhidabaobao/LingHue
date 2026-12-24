@@ -252,7 +252,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
       await refresh();
       setReloadSeq((value) => value + 1);
       setConfirm(null);
-      notify('success', '已整体回滚到快照', `source 已恢复为快照 ${formatDateTime(diff?.createdAt)} 的内容`);
+      notify('success', '已回滚到快照', formatDateTime(diff?.createdAt));
     } catch (err) {
       notify('error', '整体回滚失败', errorMessage(err));
     } finally {
@@ -287,7 +287,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
         return;
       }
       setLastReport({ format, outputPath: result.outputPath });
-      notify('success', `${format.toUpperCase()} 差异报告已导出`, `${result.outputPath}\n可在资源管理器中打开`);
+      notify('success', `${format.toUpperCase()} 差异报告已导出`, result.outputPath);
     } catch (err) {
       notify('error', '导出差异报告失败', errorMessage(err));
     } finally {
@@ -395,7 +395,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
         }}
       >
         <span className="lh-tree-twisty">…</span>
-        还有 {row.hidden} 项未渲染 · 点击显示更多
+        显示更多（剩余 {row.hidden} 项）
       </div>
     );
   };
@@ -439,7 +439,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
         />
         显示未变 ({counts.unchanged})
       </label>
-      <label className="lh-check-row" title="只查看与快照相同、没有变化的文件">
+      <label className="lh-check-row" title="仅显示未变更文件">
         <input
           type="checkbox"
           checked={onlyUnchanged}
@@ -532,13 +532,13 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
           <div className="lh-diff-confirm">
             <p>
               将用快照 <strong>{formatDateTime(diff?.createdAt ?? selectedMeta?.createdAt)}</strong>（
-              {selectedMeta?.fileCount ?? diff?.entries.length ?? 0} 个文件）覆盖当前 <code>source</code> 目录。
+              {selectedMeta?.fileCount ?? diff?.entries.length ?? 0} 个文件）覆盖当前项目文件。
             </p>
             <p className="danger-note">
               将影响 {changedCount} 个文件：新增 {counts.added} · 修改 {counts.modified} · 删除{' '}
               {counts.deleted}。当前变化会丢失。
             </p>
-            <p>回滚不可撤销，建议先创建一个快照保留当前状态。</p>
+            <p>回滚不可撤销，建议先创建快照。</p>
           </div>
         </Modal>
       );
@@ -564,7 +564,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
             确定删除快照 <strong>{formatDateTime(selectedMeta?.createdAt)}</strong>（
             {selectedMeta?.fileCount ?? 0} 个文件）吗？
           </p>
-          <p>仅回收其他快照已不再引用的内容。</p>
+          <p>项目文件和其他快照将保留。</p>
           <p className="danger-note">此操作不可撤销。</p>
         </div>
       </Modal>
@@ -587,11 +587,10 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
       }
       return (
         <div className="lh-panel-empty">
-          <div>还没有快照。先打一个快照，再在这里查看与当前文件的差异。</div>
+          <div>暂无快照</div>
           <button className="lh-btn primary" onClick={() => setDialog('snapshot', true)}>
-            打一个快照
+            新建快照
           </button>
-          <div className="lh-hint">相同内容在多份快照间共用存储。</div>
         </div>
       );
     }
@@ -692,7 +691,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
           className="lh-btn sm ghost"
           disabled={!info || actionBusy !== null}
           onClick={() => setDialog('snapshot', true)}
-          title="为当前 source 创建一个新快照"
+          title="为当前项目创建快照"
         >
           新建快照
         </button>
@@ -714,7 +713,7 @@ export function DiffView({ snapshotId }: { snapshotId?: string }): React.ReactEl
           className="lh-btn sm danger"
           disabled={!diff || !selected || changedCount === 0 || actionBusy !== null}
           onClick={() => setConfirm({ kind: 'restore-all' })}
-          title="用该快照覆盖当前全部 source 文件"
+          title="用快照覆盖当前项目文件"
         >
           整体回滚
         </button>

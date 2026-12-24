@@ -1,3 +1,4 @@
+import { useDocumentSave } from '../../utils/workspaceSave';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
@@ -320,6 +321,7 @@ export function JsonFormView(): React.ReactElement {
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
 
   const path = activePath;
+  const projectPath = useProjectStore(s=>s.info?.filePath);
 
   useEffect(() => {
     let cancelled = false;
@@ -382,7 +384,7 @@ export function JsonFormView(): React.ReactElement {
   }, []);
 
   const reload = (): void => {
-    if (dirty && !window.confirm('放弃当前未保存的修改并重新读取磁盘文件？')) return;
+    if (dirty && !window.confirm('放弃未保存的修改并重读文件？')) return;
     setReloadToken((token) => token + 1);
   };
 
@@ -392,7 +394,8 @@ export function JsonFormView(): React.ReactElement {
     setSaveError(null);
     try {
       const text = `${JSON.stringify(draft, null, 2)}\n`;
-      await writeTextFileContent(path, text);
+      if (!projectPath) return false;
+      await writeTextFileContent(path, text, {projectPath, original:rawText});
       setRawText(text);
       setBaseline(JSON.stringify(draft));
       setSavedAt(new Date().toLocaleTimeString());
@@ -409,6 +412,7 @@ export function JsonFormView(): React.ReactElement {
   };
 
   saveRef.current = handleSave;
+  useDocumentSave(handleSave);
   useEffect(() => {
     return () => {
       // handleSave 内部检查 path / phase / dirty，未修改时不会写盘。
@@ -421,7 +425,7 @@ export function JsonFormView(): React.ReactElement {
     if (dirty) {
       const saved = await handleSave();
       if (!saved) {
-        notify('warning', '已取消翻页', '当前 JSON 保存失败，请先处理错误');
+        notify('warning', '已取消翻页', 'JSON 保存失败，请检查错误');
         return;
       }
     }
@@ -433,8 +437,7 @@ export function JsonFormView(): React.ReactElement {
       <div className="lh-doc-view">
         <div className="lh-doc-empty">
           <div className="lh-doc-empty-mark">{'{ }'}</div>
-          <div>从左侧文件树选择一个 JSON 文件</div>
-          <div className="lh-hint">支持模型、blockstate、pack.mcmeta、语言文件等键值表单编辑。</div>
+          <div>请选择 JSON 文件</div>
         </div>
       </div>
     );

@@ -76,13 +76,11 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
       }
     >
       <div className="lh-dialog-note">
-        每次创建都会新增一份历史快照。增量导出使用最新快照作为基准。
+        增量导出以最新快照为基准。
       </div>
 
       <div className="lh-dialog-note">
-        当前材质包版本 <strong>{currentPackVersion}</strong>；创建快照后自动升级为{' '}
-        <strong>{upcomingPackVersion}</strong>，并同步写入 <code>pack.mcmeta</code> 的{' '}
-        <code>version</code> / <code>game_version</code> 字段。
+        创建快照后，材质包版本将从 <strong>{currentPackVersion}</strong> 升至 <strong>{upcomingPackVersion}</strong>。
       </div>
 
       <div className="lh-field">
@@ -145,9 +143,6 @@ export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactEle
         </div>
       )}
 
-      <div className="lh-hint">
-        快照存放于项目内 <code>.linghue/snapshots/</code>，只记录内容哈希与去重后的内容块；游戏会忽略该目录。
-      </div>
     </Modal>
   );
 }

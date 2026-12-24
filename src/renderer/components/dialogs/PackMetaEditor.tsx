@@ -183,12 +183,12 @@ export function PackMetaEditor({ info }: { info: ProjectSessionInfo }): React.Re
       </div>
       {(mixed || bothWritten || mixedOverlay) && (
         <div role="status" className="lh-hint" style={{ color: 'var(--gold)' }}>
-          {mixed || mixedOverlay ? '所选范围跨过新旧两种兼容格式。简单设置会同时写入需要的两套版本信息，让两代游戏各自读取。'
-            : '此文件同时使用了两套版本字段，请检查两套字段声明的范围是否符合预期。'}
+          {mixed || mixedOverlay ? '兼容范围跨越新旧格式，简单设置将写入两套版本信息。'
+            : '已有两套版本信息，请核对兼容范围。'}
         </div>
       )}
       {formatRange && formatRange.min < 18 && formatRange.max > formatRange.min && (
-        <div role="status" className="lh-hint">1.20.2 以前的游戏只识别一个资源包格式，不能识别版本范围或版本专用文件夹。</div>
+        <div role="status" className="lh-hint">1.20.2 之前不支持版本范围和版本专用文件夹。</div>
       )}
       {advanced ? (
         <PackMetaFields label="pack.mcmeta" value={meta} onChange={(value) => setMeta(value as PackMeta)} />
@@ -198,7 +198,7 @@ export function PackMetaEditor({ info }: { info: ProjectSessionInfo }): React.Re
             <span>游戏里显示的介绍</span>
             {pack.description === undefined || typeof pack.description === 'string' ? (
               <textarea rows={2} value={pack.description ?? ''} onChange={(e) => setPackField('description', e.target.value)} />
-            ) : <span className="lh-hint">现有介绍带有文字样式，可在高级表单中逐项修改。</span>}
+             ) : <span className="lh-hint">带样式的介绍请在高级表单中编辑。</span>}
           </label>
           <div className="lh-row" style={{ flexWrap: 'wrap' }}>
             <label className="lh-field"><span>材质包自身的版本号</span>
@@ -218,7 +218,7 @@ export function PackMetaEditor({ info }: { info: ProjectSessionInfo }): React.Re
               onChange={(max) => setRange({ ...range, max })} />
           </div>
           <div className="lh-section-title" style={{ padding: 0 }}>版本专用文件夹</div>
-          <div className="lh-hint">只有指定范围内的游戏会读取这些文件夹。保存后会自动创建贴图、模型、方块状态和语言目录。</div>
+          <div className="lh-hint">文件夹仅在指定版本生效，保存后自动创建资源目录。</div>
           {overlays.map((row, i) => {
             const change = (next: typeof row): void => setOverlays(overlays.map((item, index) => index === i ? next : item));
             return (

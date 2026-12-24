@@ -60,12 +60,6 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
         ))}
       </div>
 
-      {isBedrock && (
-        <div className="lh-hint lh-project-mode-hint">
-          <strong>基岩工作模式</strong>：不支持 Java <code>pack.mcmeta</code> / overlay 兼容设置；版本与兼容信息由{' '}
-          <code>manifest.json</code> 的 <code>min_engine_version</code> 决定。
-        </div>
-      )}
 
       {tab === 'general' && (
         <>
@@ -73,17 +67,17 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
             项目位置
           </div>
           <div className="lh-hint" style={{ wordBreak: 'break-all' }}>
-            项目文件夹（{isBedrock ? '基岩资源包根目录' : '材质包根目录'}）：{info.filePath}
+            {info.filePath}
             <br />
             {isBedrock ? (
               <>
-                <code>manifest.json</code>：版本 {info.config.bedrock.version.join('.')} · 最低引擎{' '}
+                基岩版 {info.config.bedrock.version.join('.')} · 最低引擎版本{' '}
                 {info.config.bedrock.minEngineVersion.join('.')} · 材质包版本{' '}
                 <strong>{info.config.packVersion}</strong>
               </>
             ) : (
               <>
-                <code>pack.mcmeta</code>：pack_format {info.packFormat} · 材质包版本{' '}
+                资源包格式 {info.packFormat} · 材质包版本{' '}
                 <strong>{info.config.packVersion}</strong> · 游戏版本{' '}
                 {info.packMeta.pack.game_version ?? '—'}
                 {info.supportedFormats
@@ -94,18 +88,6 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
             <br />
             文件 {info.files.length} 个 · 文件夹 {info.directories.length} 个 · 快照 {info.snapshotCount} 个
           </div>
-          {isBedrock ? (
-            <div className="lh-hint">
-              基岩版材质包版本写入 <code>manifest.json</code> 的 <code>header.version</code> /{' '}
-              <code>module.version</code>，不再使用 Java 的 <code>pack.mcmeta</code> / overlay 方案。
-            </div>
-          ) : (
-            <div className="lh-hint">
-              材质包沿用已识别的版本号；没有版本号的项目从{' '}
-              <code>v1.0</code> 开始。创建快照时最后一段自动加 1，并同步写入{' '}
-              <code>pack.mcmeta</code> 的 <code>version</code> / <code>game_version</code> 字段。
-            </div>
-          )}
           <div className="lh-row">
             <button className="lh-btn ghost sm" onClick={() => void api.shell.showItemInFolder(info.filePath)}>
               在资源管理器中显示
@@ -122,7 +104,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
           </div>
 
           <div className="lh-section-title" style={{ padding: 0 }}>
-            导出与快照（仅本项目）
+            导出与快照
           </div>
           <label className="lh-check-row">
             <input
@@ -132,12 +114,7 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
             />
             文件有变化时，导出前自动创建快照
           </label>
-          <div className="lh-hint">
-            导出对话框默认以全量打开；需要只打包改动文件时，在对话框里点小字「改为增量导出」。
-          </div>
-          <div className="lh-hint">
-            这些值保存在项目的 <code>project.json</code> 中，只对当前项目生效；全局设置不再包含项目选项。
-          </div>
+          <div className="lh-hint">创建快照会自动递增材质包版本号。</div>
         </>
       )}
 

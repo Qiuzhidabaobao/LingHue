@@ -7,14 +7,33 @@
 // against the final userData path.
 
 import { app } from 'electron';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
-/** Electron's default userData dir; intentionally captured before setPath(). */
-export const DEFAULT_USER_DATA_DIR = app.getPath('userData');
-
 export const DATA_LOCATION_FILE = 'data-location.json';
+/** Captured before setPath(). An install in the default profile also endangers the pointer. */
+const originalDefault = app.getPath('userData');
+const alternateDefault = originalDefault + '-Profile';
+export let DEFAULT_USER_DATA_DIR = !hasExplicitUserDataDir() &&
+  fs.existsSync(path.join(alternateDefault, DATA_LOCATION_FILE)) ? alternateDefault : originalDefault;
+
+/** Resolve existing junctions even when the chosen child directory does not exist yet. */
+function physicalPath(value: string): string {
+  let dir = path.resolve(value);
+  while (!fs.existsSync(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return path.resolve(value);
+    dir = parent;
+  }
+  return path.resolve(fs.realpathSync.native(dir), path.relative(dir, value));
+}
+
+export function overlapsInstallation(data: string, install = path.dirname(process.execPath)): boolean {
+  const overlaps = (a: string, b: string) => isSameDataPath(a, b) || isInside(a, b) || isInside(b, a);
+  return overlaps(data, install) || overlaps(physicalPath(data), physicalPath(install));
+}
 
 /** Chromium caches / locks that must not be copied while the app is running. */
 const SKIPPED_ENTRIES = new Set([
@@ -174,15 +193,31 @@ export function applyConfiguredDataDir(): string {
     return DEFAULT_USER_DATA_DIR;
   }
 
-  const configured = readConfiguredDir();
-  if (!configured) return DEFAULT_USER_DATA_DIR;
-  if (isSameDataPath(configured, DEFAULT_USER_DATA_DIR)) return DEFAULT_USER_DATA_DIR;
+  let configured = readConfiguredDir() ?? DEFAULT_USER_DATA_DIR;
+  if (app.isPackaged && process.platform === 'win32' &&
+      (overlapsInstallation(configured) || overlapsInstallation(DEFAULT_USER_DATA_DIR))) {
+    // Covers a manually moved installation or a legacy pointer restored after installation.
+    // Never start services or a pending update against an unsafe, half-copied profile.
+    const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+      '-File', path.join(process.resourcesPath, 'protect-profile.ps1'),
+      '-Profile', originalDefault, '-Install', path.dirname(process.execPath)],
+    { windowsHide: true });
+    if (fs.existsSync(path.join(alternateDefault, DATA_LOCATION_FILE))) DEFAULT_USER_DATA_DIR = alternateDefault;
+    const migrated = readConfiguredDir();
+    if (!migrated || overlapsInstallation(migrated) || overlapsInstallation(DEFAULT_USER_DATA_DIR)) {
+      throw new Error('数据目录与安装目录仍有重叠');
+    }
+    configured = migrated;
+  }
+  if (isSameDataPath(configured, originalDefault)) return originalDefault;
 
   try {
     fs.mkdirSync(configured, { recursive: true });
     assertWritableDirectory(configured);
     app.setPath('userData', configured);
   } catch (err) {
+    if (DEFAULT_USER_DATA_DIR !== originalDefault) throw err;
     noteBootstrapWarning('[dataDir] 自定义数据目录不可用，回退默认路径', `${configured}：${err instanceof Error ? err.message : String(err)}`);
     return DEFAULT_USER_DATA_DIR;
   }
@@ -201,7 +236,7 @@ export function applyConfiguredDataDir(): string {
 
 function isInside(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 /**
@@ -217,6 +252,9 @@ export async function changeDataDirectory(target: string | null): Promise<DataDi
   const current = path.resolve(app.getPath('userData'));
   const trimmed = typeof target === 'string' ? target.trim() : '';
   const next = trimmed ? path.resolve(trimmed) : DEFAULT_USER_DATA_DIR;
+  if (overlapsInstallation(next)) {
+    throw new Error('数据位置不能与软件安装目录相同，也不能互相包含。请选择独立的文件夹，以免更新时丢失数据。');
+  }
   const result: DataDirChangeResult = {
     dataDir: next,
     defaultDataDir: DEFAULT_USER_DATA_DIR,
@@ -270,7 +308,7 @@ export async function changeDataDirectory(target: string | null): Promise<DataDi
   }
 
   const locationFile = locationFilePath();
-  if (isSameDataPath(next, DEFAULT_USER_DATA_DIR)) {
+  if (isSameDataPath(next, originalDefault)) {
     await fsp.rm(locationFile, { force: true });
   } else {
     await fsp.mkdir(DEFAULT_USER_DATA_DIR, { recursive: true });

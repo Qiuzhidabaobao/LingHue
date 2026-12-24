@@ -23,7 +23,8 @@ export interface ModelToolRailProps {
   onRedo(): void;
   onSave(): void;
   onFitView(): void;
-  onNewModel(): void;
+  onNewModel?(): void;
+  textureDraft?: boolean;
   /** Drawing queue pagination (0 / 0 when no queue exists). */
   queuePosition?: number;
   queueTotal?: number;
@@ -37,23 +38,23 @@ const TOOLS: Array<{ id: ModelTool; label: string; title: string }> = [
   {
     id: 'move',
     label: '移动元素',
-    title: '移动元素：拖动坐标轴平移选中元素（默认 1 格 = 1/16 方块，按住 SHIFT 为 0.1 精细）',
+    title: '沿轴移动 · Shift 微调 0.1 格',
   },
   {
     id: 'rotate',
     label: '旋转元素',
-    title: '旋转元素：围绕旋转原点旋转（22.5° 步进，角度限制 -45°～45°）',
+    title: '旋转 −45° 至 45° · 每次 22.5°',
   },
   {
     id: 'resize',
     label: '修改元素尺寸',
     title:
-      '修改元素尺寸：默认按 1 格步进（锚定最小角）· 按住 ALT 以元素中心对称缩放 · 按住 SHIFT 为 0.1 精细',
+      '拖动手柄调整尺寸 · Alt 居中缩放 · Shift 微调',
   },
   {
     id: 'pivot',
     label: '枢轴',
-    title: '枢轴：点击模型，把选中元素的 rotation.origin 设为命中点（默认 1 格吸附，按住 SHIFT 为 0.1 精细）',
+    title: '点击设置旋转中心 · Shift 微调',
   },
 ];
 
@@ -212,8 +213,8 @@ export function ModelToolRail(props: ModelToolRailProps): React.ReactElement {
         icon="snap"
         title={
           props.vertexSnap
-            ? '顶点捕捉：已开启（默认 1 格 = 1/16 方块，按住 SHIFT 为 0.1 精细，点击关闭）'
-            : '顶点捕捉：已关闭（完全自由拖动；开启后默认 1 格，按住 SHIFT 为 0.1 精细）'
+            ? '关闭顶点捕捉 · Shift 微调 0.1 格'
+            : '开启顶点捕捉 · 每格 1/16 方块'
         }
         active={props.vertexSnap}
         className="lh-mtool-toggle"
@@ -224,20 +225,21 @@ export function ModelToolRail(props: ModelToolRailProps): React.ReactElement {
 
       <RailButton
         icon="undo"
-        title={props.canUndo ? '撤销（Ctrl+Z）' : '撤销（暂无可撤销的操作）'}
+        title={props.canUndo ? '撤销（Ctrl+Z）' : '暂无可撤销操作'}
         disabled={!props.canUndo}
         onClick={props.onUndo}
       />
       <RailButton
         icon="redo"
-        title={props.canRedo ? '重做（Ctrl+Shift+Z）' : '重做（暂无可重做的操作）'}
+        title={props.canRedo ? '重做（Ctrl+Shift+Z）' : '暂无可重做操作'}
         disabled={!props.canRedo}
         onClick={props.onRedo}
       />
       <RailButton
         icon="save"
-        title={props.saving ? '保存中…' : props.dirty ? '保存（有未保存的修改）' : '保存（没有未保存的修改）'}
-        disabled={!props.dirty || props.saving}
+        title={props.saving ? '保存中…' : props.textureDraft ? '创建模型并写入项目' :
+          props.dirty ? '保存修改' : '已保存'}
+        disabled={(!props.dirty && !props.textureDraft) || props.saving}
         onClick={props.onSave}
       >
         {props.dirty ? <span className="lh-mtool-dirty" aria-hidden="true" /> : null}
@@ -263,7 +265,7 @@ export function ModelToolRail(props: ModelToolRailProps): React.ReactElement {
 
       <span className="lh-mtool-spacer" />
 
-      <RailButton icon="new" title="新建方块模型" onClick={props.onNewModel} />
+      {props.onNewModel && <RailButton icon="new" title="新建方块模型" onClick={props.onNewModel} />}
     </nav>
   );
 }

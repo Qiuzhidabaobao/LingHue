@@ -12,7 +12,7 @@ import {
   type ModelElement,
   defaultFaceUv,
 } from '@shared/model/modelFormat';
-import { useModelSession, useProjectTextureNames } from '../session';
+import { editFaceMapping, useModelSession, useProjectTextureNames } from '../session';
 import { FACE_LABELS } from './FacePanel';
 
 function defaultFaceTexture(model: JavaModel | null, textures: Record<string, string>): string {
@@ -32,6 +32,8 @@ function FaceTableRow({
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const selectedElement = useModelSession((s) => s.selectedElement);
   const mutateModel = useModelSession((s) => s.mutateModel);
+  const selected = useModelSession(s => s.selectedFaces);
+  const grouped = selected.length > 1 && selected.includes(name);
 
   const face = element.faces[name];
   const deleted = !face;
@@ -73,15 +75,13 @@ function FaceTableRow({
       return;
     }
     if (value === face.texture) return;
-    patchFace((target) => {
-      target.texture = value;
-    }, `sidebar-face-table-texture-${selectedElement}-${name}`);
+    editFaceMapping({ texture: value }, grouped ? selected : [name]);
   };
 
   return (
-    <div className={`lh-mws-face-table-row${deleted ? ' is-deleted' : ''}`}>
+    <div className={`lh-mws-face-table-row${deleted ? ' is-deleted' : grouped ? ' is-grouped' : ''}`}>
       <span className="lh-mws-face-table-name">{FACE_LABELS[name]}</span>
-      <label className="lh-mws-face-table-check" title="勾选删除该面；取消勾选恢复默认贴图和自动 UV">
+      <label className="lh-mws-face-table-check" title="勾选删除，取消勾选恢复默认贴图和 UV">
         <input
           type="checkbox"
           checked={deleted}
@@ -96,13 +96,14 @@ function FaceTableRow({
         placeholder={deleted ? '已删除' : '#all'}
         disabled={deleted}
         aria-label={`${FACE_LABELS[name]}面贴图`}
+        title={grouped ? '修改后会同步到所有选中面' : '仅修改此面'}
         onChange={(event) => setTextureDraft(event.target.value)}
         onBlur={commitTexture}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
           if (event.key === 'Escape') {
             setTextureDraft(face?.texture ?? '');
-            event.currentTarget.blur();
+            event.currentTarget.select();
           }
         }}
       />
@@ -153,6 +154,7 @@ export function FacePropertyTable(): React.ReactElement {
   const model = useModelSession((s) => s.model);
   const selectedElement = useModelSession((s) => s.selectedElement);
   const textureNames = useProjectTextureNames();
+  const selectedFaces = useModelSession(s => s.selectedFaces);
   const element = model?.elements?.[selectedElement] ?? null;
 
   if (!model || !element) {
@@ -184,7 +186,9 @@ export function FacePropertyTable(): React.ReactElement {
         ))}
       </datalist>
       <div className="lh-mws-face-table-hint">
-        勾选「删除面」后该行输入框会变暗；取消勾选会恢复默认贴图与自动 UV。
+        {selectedFaces.length > 1
+          ? '绿框内同步贴图，着色和剔除单独设置。'
+          : '取消勾选可恢复默认贴图和 UV。'}
       </div>
     </div>
   );

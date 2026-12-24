@@ -10,7 +10,7 @@ import { bytesToObjectUrl } from '../../../utils/image';
 // distinguishable.
 
 import { useEffect, useMemo, useState } from 'react';
-import { textureRefToPath } from '@shared/model/modelFormat';
+import { modelTexturePath } from '../textureToModelPaths';
 import { api, toBytes } from '../../../api';
 
 export type TextureUrlState = 'idle' | 'loading' | 'ready' | 'missing';
@@ -61,8 +61,8 @@ export function useTextureUrl(
   epoch = 0,
 ): { url: string | null; state: TextureUrlState } {
   const path = useMemo(
-    () => (textureRef && !textureRef.startsWith('#') ? textureRefToPath(textureRef) : null),
-    [textureRef],
+    () => (textureRef && !textureRef.startsWith('#') ? modelTexturePath(textureRef) : null),
+    [textureRef, epoch],
   );
   const [url, setUrl] = useState<string | null>(() => {
     if (!path) return null;

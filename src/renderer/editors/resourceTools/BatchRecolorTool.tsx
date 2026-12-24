@@ -1,3 +1,5 @@
+import { adjustColors } from '@shared/packStyle';
+import StylePanel, {readStyle} from './StylePanel';
 import { useState } from 'react';
 import type { ProjectSessionInfo } from '@shared/types';
 import type { ResourceEdit } from '@shared/resourceTools';
@@ -6,12 +8,12 @@ import { useProjectStore } from '../../store/projectStore';
 import { readProjectTextureImage } from '../../utils/textureAsset';
 import { ensureResourceEditsHaveNoDrafts } from '../../utils/resourceDrafts';
 import { encodeMaterialPng } from '../materialMaps/pbr';
-import { reloadTextureFromDisk } from '../texture/state/loadSave';
+import { loadTexture } from '../texture/state/loadSave';
 import { useTextureEditorStore } from '../texture/state/editorStore';
 import type { RgbaImage } from '../texture/core/types';
 
 interface ColorRule { from: string; to: string }
-interface RecolorPreview { path: string; before: string; after: string; count: number; edit?: ResourceEdit }
+interface RecolorPreview { deviation?: string; path: string; before: string; after: string; count: number; edit?: ResourceEdit }
 
 export function recolorPixels(image: RgbaImage, rules: ColorRule[]): { image: RgbaImage; count: number } {
   const colors = new Map(rules.map(({ from, to }) => [parseInt(from.slice(1), 16), parseInt(to.slice(1), 16)]));
@@ -50,7 +52,10 @@ function thumbnail(image: RgbaImage): string {
 export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
   const active = useProjectStore((s) => s.activePath);
   const [selected, setSelected] = useState(() => new Set(active && /\.png$/i.test(active) ? [active] : []));
-  const [rules, setRules] = useState<ColorRule[]>([{ from: '#ffffff', to: '#6cc07d' }]);
+  const [preset] = useState(()=>readStyle(info.filePath));
+  const [style, setStyle] = useState(preset.style);
+  const [useRules, enable] = useState(preset.useRules);
+  const [rules, setRules] = useState<ColorRule[]>(preset.rules.length ? preset.rules : [{from:'#ffffff', to:'#6cc07d'}]);
   const [query, setQuery] = useState('');
   const [previews, setPreviews] = useState<RecolorPreview[]>();
   const [applyPaths, setApplyPaths] = useState(new Set<string>());
@@ -68,15 +73,22 @@ export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
     setStatus('正在生成预览…');
     try {
       ensureResourceEditsHaveNoDrafts(chosen.map(({ path }) => path));
-      if (new Set(rules.map(({ from }) => from)).size !== rules.length) throw new Error('同一个原颜色只能设置一个替换颜色。');
+      if (useRules && new Set(rules.map(({ from }) => from)).size !== rules.length) throw new Error('每种原色只能对应一种替换色。');
       const results: RecolorPreview[] = [];
       for (const file of chosen) {
         if (useProjectStore.getState().info?.filePath !== info.filePath) return;
         const original = await readProjectTextureImage(file.path);
-        const recolored = recolorPixels(original, rules);
+        const recolored = recolorPixels(original, useRules ? rules : []);
+        const adjusted = adjustColors(recolored.image.data, style);
+        recolored.image.data.set(adjusted.data);
+        recolored.count=0;
+        for(let i=0;i<adjusted.data.length;i+=4){
+          if([0,1,2].some(c=>adjusted.data[i+c]!==original.data[i+c]))recolored.count++;
+        }
         const { data, width, height } = recolored.image;
         const before = thumbnail(original);
         results.push({
+          deviation: style.palette.length && adjusted.visible ? '偏离标准色 '+(100*adjusted.distant/adjusted.visible).toFixed(1)+'%' : undefined,
           path: file.path, before, after: recolored.count ? thumbnail(recolored.image) : before, count: recolored.count,
           edit: recolored.count ? { path: file.path, expectedHash: file.hash,
             data: encodeMaterialPng(width, height, 4, new Uint8Array(data)) } : undefined,
@@ -95,15 +107,19 @@ export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
 
   const apply = async (): Promise<void> => {
     const edits = previews?.flatMap((item) => item.edit && applyPaths.has(item.path) ? [item.edit] : []) ?? [];
-    if (!edits.length || !window.confirm(`应用换色并写回 ${edits.length} 张贴图？`)) return;
+    if (!edits.length || !window.confirm(`创建快照并写回 ${edits.length} 张贴图？`)) return;
     setBusy(true);
     setError('');
     try {
       ensureResourceEditsHaveNoDrafts(edits.map(({ path }) => path));
+      if (useProjectStore.getState().info?.filePath !== info.filePath) throw Error('项目已切换');
+      await api.snapshot.createIfChanged('批量换色前');
       await api.project.applyResourceEdits(info.filePath, edits);
+      if (useProjectStore.getState().info?.filePath !== info.filePath) return;
+      await api.project.setProgressBulk(edits.map(e=>({path:e.path,state:'modified'})));
       await useProjectStore.getState().refresh();
       const doc = useTextureEditorStore.getState().doc;
-      if (doc && !doc.dirty && edits.some((item) => item.path === doc.path)) await reloadTextureFromDisk();
+      if (doc && !doc.dirty && edits.some((item) => item.path === doc.path)) await loadTexture(doc.path, { force: true });
       setPreviews(undefined);
       setStatus(`已更新 ${edits.length} 张贴图`);
     } catch (reason) {
@@ -122,7 +138,10 @@ export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
 
   return (
     <fieldset disabled={busy} className="lh-resource-tool-body lh-recolor">
-      <div className="lh-resource-actions">
+      <StylePanel root={info.filePath} paths={files.map(f=>f.path)} style={style} rules={rules} useRules={useRules}
+        update={(next,colors,active)=>{setStyle(next);if(colors?.length)setRules(colors);if(active!==undefined)enable(active);setPreviews(undefined)}}/>
+      <label><input type="checkbox" checked={useRules} onChange={e=>{enable(e.target.checked);setPreviews(undefined)}}/>启用逐色替换</label>
+      {useRules && <div className="lh-resource-actions">
         {rules.map((rule, index) => (
           <div key={index} className="lh-resource-actions">
             {(['from', 'to'] as const).map((key) => <label key={key}>{key === 'from' ? '原颜色' : '替换为'}
@@ -139,8 +158,8 @@ export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
         <button className="lh-btn ghost sm" onClick={() => {
           setRules([...rules, { from: '#000000', to: '#303030' }]); setPreviews(undefined);
         }}>添加颜色</button>
-      </div>
-      <p>只替换完全相同的颜色，保留原有透明度。预览后可逐张选择是否写回。</p>
+      </div>}
+      <p>仅修改合成 PNG，保留分层原稿。请勿选择法线等数据贴图。</p>
       <div className="lh-resource-columns">
         <section>
           <label>查找贴图 <input value={query} onChange={(e) => setQuery(e.target.value)} /></label>
@@ -169,7 +188,7 @@ export function BatchRecolorTool({ info }: { info: ProjectSessionInfo }) {
                 onChange={(e) => setApplyPaths(toggle(applyPaths, item.path, e.target.checked))} />{item.path}</label>
               <div className="lh-recolor-images">
                 <img src={item.before} alt="换色前" /><img src={item.after} alt="换色后" />
-                <small>{item.count ? `替换 ${item.count} 个像素` : '没有匹配颜色'}</small>
+                <small>{item.count ? `替换 ${item.count} 个像素` : '颜色未变化'}</small><small>{item.deviation}</small>
               </div>
             </li>)}</ul>
           </>}

@@ -24,6 +24,7 @@ import {
   readPixel,
   rectPreviewPoints,
   rgbaToHex,
+  wrapPixel,
 } from '../core/pixels';
 import {
   isShapeTool,
@@ -194,7 +195,7 @@ interface StageLayout {
   frameY: number;
   frameHeight: number;
   docWidth: number;
-  /** 3×3 continuous preview; only the centre tile is interactive. */
+  /** 3×3 continuous preview. Pencil and eraser extend across all nine tiles. */
   tile: boolean;
   tileW: number;
   tileH: number;
@@ -362,6 +363,9 @@ export function CanvasStage({
   const pan = useTextureEditorStore((s) => s.pan);
   const grid = useTextureEditorStore((s) => s.grid);
   const tilePreview = useTextureEditorStore((s) => s.tilePreview);
+  const wrap = useTextureEditorStore((s) => s.wrap);
+  const showSeams = useTextureEditorStore((s) => s.showSeams);
+  useTextureEditorStore((s) => s.onionOpacity);
   const symmetry = useTextureEditorStore((s) => s.symmetry);
   const brushSize = useTextureEditorStore((s) => s.brushSize);
   const activeBrushId = useBrushStore((s) => s.activeBrushId);
@@ -441,7 +445,7 @@ export function CanvasStage({
       ui.setTextureReturnView(null);
       return;
     }
-    if (preserveViewportOnResize && fittedRequest.current === fitRequest) return;
+    if (state.manualViewport || (preserveViewportOnResize && fittedRequest.current === fitRequest)) return;
     fittedRequest.current = fitRequest;
     const geometry = stageGeometry(
       current,
@@ -458,8 +462,7 @@ export function CanvasStage({
     const scaleW = (stage.w - 36 - gap) / imageWidth;
     const scaleH = (stage.h - 36) / Math.max(1, geometry.totalH);
     const scale = Math.max(0.25, Math.min(64, Math.min(scaleW, scaleH)));
-    state.setZoom(scale);
-    state.setPan({ x: 0, y: 0 });
+    useTextureEditorStore.setState({ zoom: scale, pan: { x: 0, y: 0 } });
   }, [
     stage.w,
     stage.h,
@@ -567,7 +570,11 @@ export function CanvasStage({
       const offsetY = layout.tile ? layout.tileH : 0;
       const localX = Math.floor((event.clientX - rect.left - layout.originX - offsetX) / layout.scale);
       const localY = Math.floor((event.clientY - rect.top - layout.originY - offsetY) / layout.scale);
-      const inside = localX >= 0 && localY >= 0 && localX < layout.docWidth && localY < layout.frameHeight;
+      const canWrap = layout.tile && (tool === 'pencil' || tool === 'eraser' || tool === 'picker');
+      const marginX = canWrap && wrap.x ? layout.docWidth : 0;
+      const marginY = canWrap && wrap.y ? layout.frameHeight : 0;
+      const inside = localX >= -marginX && localY >= -marginY &&
+        localX < layout.docWidth + marginX && localY < layout.frameHeight + marginY;
       if (!inside) {
         hoverRef.current = null;
         updateCoords(null, null);
@@ -575,11 +582,14 @@ export function CanvasStage({
         return null;
       }
       hoverRef.current = { x: localX, y: localY };
-      updateCoords(localX, localY);
+      const x = wrapPixel(localX, 0, layout.docWidth);
+      const y = wrapPixel(localY, 0, layout.frameHeight);
+      updateCoords(x, y);
       requestDraw();
+      if (tool === 'picker' || (event.altKey && !interactionRef.current)) return { x, y: layout.frameY + y };
       return { x: localX, y: layout.frameY + localY } as Point;
     },
-    [requestDraw, updateCoords],
+    [requestDraw, updateCoords, tool, wrap],
   );
 
   /**
@@ -984,7 +994,11 @@ export function CanvasStage({
       last = now;
       const duration = Math.max(1, times[step] ?? defaultTime) * 50;
       if (accumulated >= duration && sequence.length > 0) {
-        accumulated = 0;
+        accumulated = Math.min(1000, accumulated - duration);
+        if (step === sequence.length - 1 && useTextureEditorStore.getState().playOnce) {
+          useTextureEditorStore.getState().togglePlayback();
+          return;
+        }
         step = (step + 1) % sequence.length;
         useTextureEditorStore.getState().advancePlaybackFrame(sequence[step]);
       }
@@ -998,7 +1012,6 @@ export function CanvasStage({
     animation?.frametime,
     animation?.order,
     animation?.times,
-    doc?.frameIndex,
   ]);
 
   // ---- reference blink ----------------------------------------------------
@@ -1121,7 +1134,7 @@ export function CanvasStage({
     }
 
     // Current texture (current animation frame). In continuous mode the image
-    // is repeated 3×3; only the centre cell is mapped to editing coordinates.
+    // is repeated 3×3; strokes remain in continuous coordinates until rasterised.
     ctx.save();
     ctx.beginPath();
     ctx.rect(originX, originY, geometry.mainW, geometry.mainH);
@@ -1159,6 +1172,20 @@ export function CanvasStage({
         geometry.mainW,
         geometry.mainH,
       );
+    }
+    if (state.onionOpacity && current.animation && !current.animation.playing) {
+      const count = Math.floor(current.height / current.frameHeight);
+      const indices = [current.frameIndex - 1, current.frameIndex + 1].filter(i => i >= 0 && i < count);
+      // Composite translucent neighbours over the artwork, including opaque sprites.
+      ctx.globalAlpha = state.onionOpacity;
+      for (const index of indices) {
+        for (let y = 0; y < (state.tilePreview ? 3 : 1); y++) {
+          for (let x = 0; x < (state.tilePreview ? 3 : 1); x++) {
+            ctx.drawImage(current.composite, 0, index * current.frameHeight, current.width, current.frameHeight,
+              originX + x * tileW, originY + y * tileH, tileW, tileH);
+          }
+        }
+      }
     }
     ctx.restore();
 
@@ -1462,8 +1489,8 @@ export function CanvasStage({
 
     // Canvas border + centre marker for the continuous view.
     if (state.tilePreview) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = state.showSeams ? '#ffb347' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = state.showSeams ? 2 : 1;
       for (let row = 1; row < 3; row++) {
         ctx.beginPath();
         ctx.moveTo(originX, originY + row * tileH + 0.5);
@@ -1476,7 +1503,7 @@ export function CanvasStage({
         ctx.lineTo(originX + column * tileW + 0.5, originY + geometry.mainH);
         ctx.stroke();
       }
-      ctx.strokeStyle = 'rgba(108,192,125,0.95)';
+      ctx.strokeStyle = state.showSeams ? '#ffb347' : 'rgba(108,192,125,0.95)';
       ctx.lineWidth = 2;
       ctx.strokeRect(editX + 1, editY + 1, tileW - 2, tileH - 2);
     } else {
@@ -1499,7 +1526,10 @@ export function CanvasStage({
       const art = brushCursorArt(brushMask);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(editX, editY, tileW, tileH);
+      const continuous = state.tilePreview && (tool === 'pencil' || tool === 'eraser');
+      const wx = continuous && state.wrap.x ? tileW : 0;
+      const wy = continuous && state.wrap.y ? tileH : 0;
+      ctx.rect(editX - wx, editY - wy, tileW + 2 * wx, tileH + 2 * wy);
       ctx.clip();
       ctx.imageSmoothingEnabled = false;
       ctx.globalAlpha = 0.18;
@@ -1649,7 +1679,17 @@ export function CanvasStage({
           {Math.max(1, Math.round(doc.height / doc.frameHeight))} 帧
         </div>
       ) : null}
-      {tilePreview ? <div className="lh-tex-stage-badge lh-tex-stage-badge-tile">连续贴图 3×3 · 中间方块可绘制</div> : null}
+      {tilePreview && <div className="lh-tex-stage-badge lh-tex-stage-badge-tile" role="group" aria-label="连续贴图"
+        style={{ pointerEvents: 'auto', display: 'flex', gap: 6, alignItems: 'center', maxWidth: '95%', flexWrap: 'wrap' }}>
+        <span title="铅笔和橡皮可跨边，其余工具限中间格">连续贴图 3×3</span>
+        {(['x', 'y'] as const).map(axis => <label key={axis}>
+          <input type="checkbox" checked={wrap[axis]} onChange={e =>
+            useTextureEditorStore.setState({ wrap: { ...wrap, [axis]: e.target.checked } })} />
+          {axis === 'x' ? '横向循环' : '纵向循环'}
+        </label>)}
+        <label><input type="checkbox" checked={showSeams}
+          onChange={e => useTextureEditorStore.setState({ showSeams: e.target.checked })} />接缝高亮</label>
+      </div>}
       <GradientPanel />
     </div>
   );

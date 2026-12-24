@@ -44,16 +44,16 @@ export function ShortcutsSettings(): React.ReactElement {
         notify(
           'warning',
           '快捷键冲突',
-          `「${formatBinding(combo)}」已用于「${result.conflict?.label ?? '其他动作'}」，请换一个组合键。`,
+          `「${formatBinding(combo)}」已用于「${result.conflict?.label ?? '其他动作'}」`,
         );
       } else if (result.reason === 'invalid') {
         notify(
           'warning',
           '无法识别该组合键',
-          '请按下包含字母、数字、方向键或符号的组合键（只按修饰键无效）。',
+          '请同时按下字母、数字、方向键或符号键',
         );
       } else {
-        notify('warning', '无法修改该快捷键', '该动作不允许自定义。');
+        notify('warning', '该快捷键不可修改');
       }
       return false;
     },
@@ -91,11 +91,11 @@ export function ShortcutsSettings(): React.ReactElement {
   const resetEverything = (): void => {
     const confirmed =
       typeof window.confirm !== 'function' ||
-      window.confirm('将全部快捷键恢复为默认值？当前自定义的组合键会被覆盖。');
+      window.confirm('恢复全部默认快捷键？自定义设置将被覆盖。');
     if (!confirmed) return;
     resetAll();
     setRecording(null);
-    notify('success', '已恢复默认快捷键', '所有动作均使用默认组合键。');
+    notify('success', '已恢复默认快捷键');
   };
 
   const allDefault = SHORTCUT_ACTIONS.every((action) => {
@@ -105,21 +105,13 @@ export function ShortcutsSettings(): React.ReactElement {
 
   return (
     <div className="lh-sc-settings">
-      <div className="lh-sc-intro">
-        <div className="lh-hint">修改后立即生效并自动保存；录制时按 Esc 取消。</div>
-        <div className="lh-hint">
-          新增动作只需注册到 <code>shortcuts/actions.ts</code>，再在对应处理处调用{' '}
-          <code>matchesShortcut</code>，无需改动本页。
-        </div>
-      </div>
-
       {issues.length > 0 && (
         <div className="lh-sc-issues">
           <div className="lh-sc-issues-head">
             <span>部分快捷键配置已回退</span>
             <div className="lh-toolbar-spacer" />
             <button className="lh-btn ghost sm" onClick={dismissIssues}>
-              知道了
+              关闭
             </button>
           </div>
           {issues.map((issue, index) => (
@@ -144,12 +136,11 @@ export function ShortcutsSettings(): React.ReactElement {
                 const editable = isShortcutEditable(action);
                 return (
                   <div className={`lh-sc-row${isRecording ? ' recording' : ''}`} key={action.id}>
-                    <div className="lh-sc-meta">
+                    <div className="lh-sc-meta" title={action.description}>
                       <div className="lh-sc-label">
                         {action.label}
                         <span className="lh-sc-scope">{SHORTCUT_SCOPE_LABELS[action.scope]}</span>
                       </div>
-                      {action.description && <div className="lh-sc-desc">{action.description}</div>}
                     </div>
                     <div className="lh-sc-binding">
                       {isRecording ? (
@@ -202,9 +193,6 @@ export function ShortcutsSettings(): React.ReactElement {
       })}
 
       <div className="lh-sc-footer">
-        <span className="lh-hint">
-          「清除」表示不绑定快捷键；不同编辑器可共用同一组合键（如贴图与模型都可用 Ctrl + V）。
-        </span>
         <div className="lh-toolbar-spacer" />
         <button className="lh-btn ghost" disabled={allDefault} onClick={resetEverything}>
           全部恢复默认

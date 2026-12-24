@@ -9,6 +9,8 @@ import type {
 } from '@shared/types';
 import { api, errorMessage } from '../api';
 import { notify } from './uiStore';
+import { useProjectStore } from './projectStore';
+import { projectTransitionBlocker } from '../utils/projectTransition';
 
 interface UpdateStoreState {
   info: UpdateInfo | null;
@@ -30,7 +32,7 @@ interface UpdateStoreState {
   resetSkip(): Promise<void>;
   openDialog(): void;
   closeDialog(): void;
-  download(): Promise<void>;
+  restarting: boolean;
   backgroundDownload(): Promise<void>;
   install(): Promise<void>;
   openRelease(): Promise<void>;
@@ -50,6 +52,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   preferences: { autoCheck: true, skippedVersion: null },
   lastCheckedAt: null,
   checking: false,
+  restarting: false,
   downloading: false,
   progress: null,
   downloaded: null,
@@ -59,11 +62,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   async bootstrap() {
     try {
       const state = await api.update.state();
-      const offer =
-        state.preferences.autoCheck &&
-        state.info?.available === true &&
-        state.info.latestVersion !== state.preferences.skippedVersion;
-      set({ ...applyState(state), open: offer });
+      set(applyState(state));
     } catch (err) {
       console.warn('[update] 读取更新状态失败', err);
     }
@@ -72,13 +71,13 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   handleEvent(event) {
     switch (event.type) {
       case 'update:available':
-        set({ info: event.info, error: null, open: true, downloaded: null, progress: null });
+        if (!get().downloaded) set({ info: event.info, error: null, downloading: !!(event.info.asset && event.info.checksumAsset) });
         break;
       case 'update:progress':
         set({ progress: event.progress, downloading: true });
         break;
       case 'update:downloaded':
-        set({ downloaded: event.result, downloading: false, progress: null });
+        set({ downloaded: event.result, downloading: false, progress: null, open: true, error: null });
         break;
       case 'update:error':
         set({ error: event.message, downloading: false, progress: null });
@@ -89,6 +88,11 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   },
 
   async check(manual = true) {
+    if (get().downloaded || get().downloading) {
+      if (manual) set({ open: true });
+      return true;
+    }
+    if (get().checking) return false;
     set({ checking: true, error: null });
     try {
       const state = await api.update.check();
@@ -97,8 +101,9 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
         // The background/startup check must honour "跳过此版本"; an explicit
         // manual check from Settings/menu may still reopen the prompt.
         if (!manual && state.info.latestVersion === state.preferences.skippedVersion) return false;
-        set({ open: true, downloaded: null });
-        if (manual) notify('info', `发现新版本 v${state.info.latestVersion}`, '可以在更新窗口中下载安装');
+        if (state.info.asset && state.info.checksumAsset) {
+          await get().backgroundDownload();
+        } else if (manual) set({ open: true });
         return true;
       }
       if (manual) notify('success', '已是最新版本', `当前 v${state.info?.currentVersion ?? ''}`);
@@ -125,7 +130,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     try {
       const state = await api.update.skip(info.latestVersion);
       set({ ...applyState(state), open: false });
-      notify('info', `已跳过 v${info.latestVersion}`, '下次仍可在 设置 → 更新 中检查');
+      notify('info', `已跳过 v${info.latestVersion}`);
     } catch (err) {
       notify('error', '保存跳过版本失败', errorMessage(err));
     }
@@ -135,7 +140,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     try {
       const state = await api.update.resetSkip();
       set({ ...applyState(state) });
-      notify('success', '已恢复对该版本的更新提醒');
+      notify('success', '已恢复更新提醒');
     } catch (err) {
       notify('error', '重置失败', errorMessage(err));
     }
@@ -153,50 +158,35 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     const info = get().info;
     if (!info) return;
     if (!info.asset) {
-      notify('warning', '该版本没有 Windows 安装包', '可以打开发布页面手动下载');
+      notify('warning', '该版本没有 Windows 安装包');
       return;
     }
-    if (get().downloading) return;
-    // Close the modal immediately: the download runs in the main process and
-    // never blocks editing, exporting or any other app feature.
-    set({ downloading: true, error: null, downloaded: null, progress: null, open: false });
-    notify('info', '已转入后台下载', `v${info.latestVersion} · 安装包默认保存到用户数据目录 updates`);
+    if (get().downloading || get().downloaded) return;
+    set({ downloading: true, error: null, progress: null, open: false });
     try {
       const result = await api.update.download(info);
-      set({ downloading: false, downloaded: result, progress: null });
-      notify('success', '后台更新包下载完成', `下次启动会自动安装：${result.filePath}`);
+      if (!get().downloaded) set({ downloading: false, downloaded: result, progress: null, open: true });
     } catch (err) {
       set({ downloading: false, progress: null, error: errorMessage(err) });
       notify('error', '后台下载更新失败', errorMessage(err));
     }
   },
 
-  async download() {
-    const info = get().info;
-    if (!info) return;
-    if (!info.asset) {
-      set({ error: '该版本没有 Windows 安装包，请打开发布页面下载' });
-      return;
-    }
-    set({ downloading: true, error: null, downloaded: null, progress: null });
-    try {
-      const result = await api.update.download(info);
-      set({ downloading: false, downloaded: result, progress: null });
-      notify('success', '更新包下载完成', result.filePath);
-    } catch (err) {
-      set({ downloading: false, progress: null, error: errorMessage(err) });
-      notify('error', '下载更新失败', errorMessage(err));
-    }
-  },
-
   async install() {
     const downloaded = get().downloaded;
-    if (!downloaded) return;
+    if (!downloaded || get().restarting) return;
+    const blocker = projectTransitionBlocker();
+    if (blocker) {
+      set({ error: blocker + '完成后可从「设置 → 更新」重启。' });
+      return;
+    }
+    set({ restarting: true, error: null });
     try {
+      await useProjectStore.getState().flushUiState();
       await api.update.install(downloaded.filePath);
     } catch (err) {
-      set({ error: errorMessage(err) });
-      notify('error', '启动安装程序失败', errorMessage(err));
+      set({ error: errorMessage(err), restarting: false });
+      notify('error', '重启更新失败', errorMessage(err));
     }
   },
 

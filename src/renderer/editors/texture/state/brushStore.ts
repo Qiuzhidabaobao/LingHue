@@ -3,6 +3,9 @@ import type { BrushMask } from '../core/types';
 import {
   BRUSH_LIBRARY_FORMAT,
   BRUSH_LIBRARY_VERSION,
+  BRUSH_MIN_SIZE,
+  BRUSH_MAX_SIZE,
+  isBrushAlphaEmpty,
   BUILTIN_BRUSHES,
   DEFAULT_BRUSH_ID,
   createCustomBrush,
@@ -27,7 +30,7 @@ interface StoredLibrary {
   format: string;
   version: number;
   activeBrushId: string;
-  brushes: Array<{ name: string; size: number; alpha: string }>;
+  brushes: Array<{ id?: string; name: string; size: number; alpha: string }>;
 }
 
 let customCounter = 1;
@@ -62,6 +65,13 @@ function writeRaw(value: string): void {
   }
 }
 
+// Reject data the persisted library cannot read back. One invalid entry
+// would otherwise make every custom brush disappear on restart.
+function storableBrush(alpha: Uint8Array) {
+  const size = Math.sqrt(alpha.length);
+  return Number.isInteger(size) && size >= BRUSH_MIN_SIZE && size <= BRUSH_MAX_SIZE && !isBrushAlphaEmpty(alpha);
+}
+
 function builtinIds(): Set<string> {
   return new Set(BUILTIN_BRUSHES.map((brush) => brush.id));
 }
@@ -77,9 +87,11 @@ function loadLibrary(): LoadedLibrary {
   if (!raw) return { brushes: builtins, activeBrushId: DEFAULT_BRUSH_ID };
 
   let activeBrushId = DEFAULT_BRUSH_ID;
+  let stored: StoredLibrary['brushes'] = [];
   try {
     const parsed = JSON.parse(raw) as Partial<StoredLibrary>;
     if (typeof parsed.activeBrushId === 'string') activeBrushId = parsed.activeBrushId;
+    if (Array.isArray(parsed.brushes)) stored = parsed.brushes;
   } catch {
     // Fall through to the library parser, which reports the actual problem.
   }
@@ -92,15 +104,25 @@ function loadLibrary(): LoadedLibrary {
 
   const takenNames = new Set(builtins.map((brush) => brush.name));
   const custom: BrushDefinition[] = [];
-  for (const item of result.brushes) {
+  const ids = builtinIds();
+  let migrated = false;
+  for (const [index, item] of result.brushes.entries()) {
     const name = uniqueName(item.name, takenNames);
     takenNames.add(name);
-    const brush = createCustomBrush(customId(), name, item.alpha);
-    custom.push(brush);
+    let id = stored[index]?.id;
+    if (typeof id !== 'string' || !/^custom-[a-z0-9-]{1,64}$/i.test(id) || ids.has(id)) {
+      do { id = customId(); } while (ids.has(id));
+      migrated = true;
+    }
+    ids.add(id);
+    custom.push(createCustomBrush(id, name, item.alpha));
   }
   const brushes = [...builtins, ...custom];
-  const validActive = brushes.some((brush) => brush.id === activeBrushId);
-  return { brushes, activeBrushId: validActive ? activeBrushId : DEFAULT_BRUSH_ID };
+  if (!ids.has(activeBrushId)) activeBrushId = DEFAULT_BRUSH_ID;
+  // Local ids must survive a restart for per-project brush selections to work.
+  // Imported .lhbrush files still receive fresh ids in importLibrary.
+  if (migrated) persist(brushes, activeBrushId);
+  return { brushes, activeBrushId };
 }
 
 /** Appends ` 2`, ` 3`, … until the name is free. */
@@ -126,6 +148,7 @@ function storedPayload(brushes: readonly BrushDefinition[], activeBrushId: strin
     brushes: brushes
       .filter((brush) => !brush.builtin)
       .map((brush) => ({
+        id: brush.id,
         name: brush.name,
         size: brush.size,
         alpha: encodeBrushAlpha(brush.alpha),
@@ -170,9 +193,7 @@ export const useBrushStore = create<BrushLibraryState>((set, get) => ({
   },
 
   addBrush(alpha, name) {
-    if (alpha.length === 0 || Math.round(Math.sqrt(alpha.length)) ** 2 !== alpha.length) {
-      return null;
-    }
+    if (!storableBrush(alpha)) return null;
     const state = get();
     const taken = new Set(state.brushes.map((brush) => brush.name));
     const brush = createCustomBrush(customId(), uniqueName(name, taken), alpha);
@@ -189,12 +210,7 @@ export const useBrushStore = create<BrushLibraryState>((set, get) => ({
     if (!current || current.builtin) return false;
     let next = current;
     if (patch.alpha) {
-      if (
-        patch.alpha.length === 0 ||
-        Math.round(Math.sqrt(patch.alpha.length)) ** 2 !== patch.alpha.length
-      ) {
-        return false;
-      }
+      if (!storableBrush(patch.alpha)) return false;
       next = createCustomBrush(current.id, current.name, patch.alpha);
     }
     if (patch.name !== undefined) {

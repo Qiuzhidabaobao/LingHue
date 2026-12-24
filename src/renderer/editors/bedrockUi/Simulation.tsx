@@ -12,8 +12,8 @@ export function Simulation({boxes,values,setValues}:{
     }
   }
   return <div className="bu-props">
-    <small>这些值只用于预览，不会写入项目。进入游戏后由对应界面提供数据。</small>
-    {!inputs.size&&<p>当前区域没有可模拟的绑定。可以在画布中试用开关、滑块和输入框。</p>}
+    <small>模拟数据不会写入项目。</small>
+    {!inputs.size&&<p>当前区域无可模拟的绑定。</p>}
     {[...inputs].map(([key,type])=>{
       const progress=type==='#clip_ratio';
       const toggle=type==='#visible';

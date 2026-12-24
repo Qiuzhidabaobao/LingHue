@@ -104,6 +104,7 @@ describe('bindTextureToModel', () => {
     });
     expect(result.elements?.[0].faces.north?.texture).toBe('#0');
     expect(result.elements?.[0].faces.south?.texture).toBe('#0');
+    expect(result.elements?.[0].faces.south?.uv).toEqual([0, 0, 16, 16]);
     // Unselected face keeps its old reference.
     expect(result.elements?.[0].faces.east?.texture).toBe('#all');
     // The input model is never mutated.

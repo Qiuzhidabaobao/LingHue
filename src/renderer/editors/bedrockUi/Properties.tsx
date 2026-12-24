@@ -36,12 +36,12 @@ export function Properties({box, images, edit, openTexture}: {
   const f = box.fields;
   const image = texturePath(box);
   const draw=image&&(images.includes(image)||image.startsWith('textures/ui/'))&&<>
-    <button className="primary" onClick={openTexture}>{images.includes(image)?'编辑这张贴图 ↗':'复制原版贴图并绘制 ↗'}</button>
-    <small>{image} · 使用同一图片的控件会一起更新。</small>
+    <button className="primary" onClick={openTexture}>{images.includes(image)?'编辑贴图 ↗':'复制原版并绘制 ↗'}</button>
+    <small>{image}</small>
   </>;
   if(box.virtual)return <div className="bu-props"><strong><Caption box={box}/></strong>
     {draw}
-    <small>此元素来自父级引用的模板。请在控件组中打开对应模板，或选择上一级调整整个组件。</small></div>;
+    <small>请打开原模板编辑，或选中父级调整整个组件。</small></div>;
   const pair = (name: 'size' | 'offset', labels: string[]) => {
     const data = f[name];
     const values = Array.isArray(data) ? data : name === 'offset' ? [0,0] : [box.w,box.h];
@@ -58,8 +58,8 @@ export function Properties({box, images, edit, openTexture}: {
   return <div className="bu-props">
     <strong><Caption box={box}/></strong>
     {draw}
-    {box.source&&<small>来自 {box.source}，修改会作用于引用它的所有实例。</small>}
-    {box.inherited && <small>此控件引用模板。修改仅覆盖当前实例，实际外观由游戏决定。</small>}
+    {box.source&&<small>修改 {box.source} 会影响所有引用实例。</small>}
+    {box.inherited && <small>仅覆盖当前实例，外观以游戏内为准。</small>}
     {box.kind==='stack_panel'&&<label>排列方向<select value={String(f.orientation??'vertical')} onChange={e=>edit({orientation:e.target.value})}>
       <option value="horizontal">从左到右</option><option value="vertical">从上到下</option>
     </select></label>}
@@ -69,7 +69,7 @@ export function Properties({box, images, edit, openTexture}: {
           const dims=gridSize(f);dims[i]=Math.min(32,Math.max(1,Math.round(Number(v))));
           edit({grid_dimensions:dims});
         }}/></label>)}</div>
-      <small>格子模板　{String(f.grid_item_template??'未指定')}<br/>物品来源　{String(f.collection_name??'无，仅重复图片')}<br/>更改格数不会改变游戏中的容器容量。</small>
+      <small>格子模板　{String(f.grid_item_template??'未指定')}<br/>物品来源　{String(f.collection_name??'无，仅重复图片')}<br/>格数不影响容器容量。</small>
     </>}
     {box.kind==='toggle'&&<label><input type="checkbox" checked={(f.$toggle_default_state??f.toggle_default_state)===true}
       onChange={e=>edit({[box.inherited?'$toggle_default_state':'toggle_default_state']:e.target.checked})}/>默认勾选</label>}
@@ -77,15 +77,15 @@ export function Properties({box, images, edit, openTexture}: {
       value={String(f.$slider_steps??f.slider_steps??10)} submit={v=>edit({[box.inherited?'$slider_steps':'slider_steps']:Math.max(1,Math.round(Number(v)))})}/></label>}
     {box.kind==='edit_box'&&<label>输入框名称<Input key={String(f.$text_box_name??f.text_box_name)}
       value={String(f.$text_box_name??f.text_box_name??'')} submit={v=>edit({[box.inherited?'$text_box_name':'text_box_name']:v})}/></label>}
-    {['slider','toggle','edit_box'].includes(box.kind)&&<small>点「预览」试用。要改变游戏行为，还需对应界面的事件或数据绑定。</small>}
-    {box.locked ? <><small>位置或尺寸由游戏计算，保留动态值。</small>
+    {['slider','toggle','edit_box'].includes(box.kind)&&<small>游戏内交互需绑定事件或数据。</small>}
+    {box.locked ? <><small>位置或尺寸由游戏控制。</small>
       {box.source&&Array.isArray(f.offset)&&f.offset.every(v=>typeof v==='number')&&pair('offset',['横移','纵移'])}
     </> : <>
       <div className="bu-anchor">
         <div className="bu-nine">{anchors.map((a,i)=><button key={a} className={anchor === i?'on':''}
           title={['左上','上方','右上','左侧','居中','右侧','左下','下方','右下'][i]}
           onClick={()=>edit(transform(box,box,a))}>{['↖','↑','↗','←','·','→','↙','↓','↘'][i]}</button>)}</div>
-        <div>对齐到父元素<small>{anchor < 0 ? '当前使用两个不同的锚点' : '切换锚点时保持当前位置'}</small></div>
+        <div>对齐到父元素<small>{anchor < 0 ? '当前锚点不同' : '切换锚点时位置不变'}</small></div>
       </div>
       {pair('offset',['横移','纵移'])}
       {pair('size',['宽度','高度'])}
@@ -97,7 +97,7 @@ export function Properties({box, images, edit, openTexture}: {
     {box.kind === 'label' && <>
       {typeof f.text === 'string' && !/^[$#(]/.test(f.text) ?
         <label>内容<Input key={f.text} value={f.text} submit={v=>edit({text:v})}/></label> :
-        <small>文字由游戏或变量提供，保留原始绑定。</small>}
+        <small>动态文字，保留原绑定。</small>}
       {color.length === 3 && color.every(n=>typeof n === 'number' && n>=0 && n<=1) &&
         <label>字色<input type="color" value={'#'+color.map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('')}
           onChange={e=>edit({color:[1,3,5].map(i=>Number((parseInt(e.target.value.slice(i,i+2),16)/255).toFixed(4)))})}/></label>}
@@ -109,7 +109,7 @@ export function Properties({box, images, edit, openTexture}: {
     </>}
     {box.kind === 'image' && <>
       <small>贴图来源</small>
-      {/^[$#(]/.test(image) ? <small>动态贴图，保留原始绑定。</small> :
+      {/^[$#(]/.test(image) ? <small>动态贴图，保留原绑定。</small> :
         <select value={image} onChange={e=>edit({texture:e.target.value.slice(0,-4)})}>
           {!images.includes(image) && <option value={image}>{image || '选择图片'}（项目中未找到）</option>}
           {images.map(path=><option key={path}>{path}</option>)}
@@ -117,9 +117,9 @@ export function Properties({box, images, edit, openTexture}: {
       {(f.nineslice_size === undefined || typeof f.nineslice_size === 'number') &&
         <label>九宫格边宽<Input numeric key={String(f.nineslice_size)} value={String(f.nineslice_size ?? 0)}
           submit={v=>edit({nineslice_size:Number(v)>0?Math.round(Number(v)):undefined})}/></label>}
-      <small>九宫格保留四角，只拉伸中间区域。填 0 关闭。</small>
+      <small>保留四角，填 0 关闭九宫格。</small>
     </>}
-    {box.kind === 'button' && <small>选择子文字来修改标题。新按钮仅有外观，游戏操作需要另行绑定。</small>}
-    {Array.isArray(f.bindings) && <small>已保留 {f.bindings.length} 项游戏数据绑定。</small>}
+    {box.kind === 'button' && <small>选中子文字可改标题。按钮操作需另行绑定。</small>}
+    {Array.isArray(f.bindings) && <small>已保留 {f.bindings.length} 项数据绑定。</small>}
   </div>;
 }

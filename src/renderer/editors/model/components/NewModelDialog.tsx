@@ -87,13 +87,13 @@ export function NewModelDialog(): React.ReactElement | null {
     >
       <div className="lh-mnew">
         <label className="lh-mfield lh-mfield-wide">
-          <span className="lh-mfield-label">文件路径（仅允许 assets/&lt;命名空间&gt;/models/）</span>
+          <span className="lh-mfield-label">模型路径</span>
           <input className="lh-minput lh-mono" value={resolvedPath} readOnly />
         </label>
         {exists && <div className="lh-inline-warn">该路径已存在，请换一个名称。</div>}
 
         <label className="lh-mfield lh-mfield-wide">
-          <span className="lh-mfield-label">模型名称（写入 models/block/&lt;名称&gt;.json）</span>
+          <span className="lh-mfield-label">模型名称</span>
           <input
             className="lh-minput"
             value={name}
@@ -117,7 +117,7 @@ export function NewModelDialog(): React.ReactElement | null {
 
         <div className="lh-mgrid2">
           <label className="lh-mfield">
-            <span className="lh-mfield-label">{template === 'cube_column' ? '顶部（end）贴图' : '贴图（槽位引用）'}</span>
+            <span className="lh-mfield-label">{template === 'cube_column' ? '端面贴图' : '贴图'}</span>
             <input className="lh-minput" list="lh-new-textures" value={texture} onChange={(event) => setTexture(event.target.value)} />
           </label>
           {template === 'cube_column' && (
@@ -133,7 +133,7 @@ export function NewModelDialog(): React.ReactElement | null {
           </datalist>
         </div>
         <div className="lh-hint">
-          可写 block/stone 或 mymod:block/foo。创建后会写入项目并打开；基岩版导出仍会自动丢弃模型。
+          示例 block/stone、mymod:block/foo。基岩版导出不包含模型。
         </div>
 
         <details className="lh-mdisplay">

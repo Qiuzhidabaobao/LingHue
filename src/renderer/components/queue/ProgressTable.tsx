@@ -36,13 +36,14 @@ function QueueThumb({ item }: { item: DrawQueueBoardItem }): React.ReactElement 
 
 const STATE_LABEL: Record<ProgressState, string> = {
   todo: '未开始',
-  modified: '已修改',
+  modified: '绘制中',
+  finished: '已完成',
   vanilla: '沿用原版',
 };
 
 const DISPLAY_STATE_LABEL = {
   ...STATE_LABEL,
-  done: '已完成',
+  existing: '已有待确认',
 } as const;
 
 /** Short label for the board (textures keep the familiar stripped path). */
@@ -89,7 +90,7 @@ export function ProgressTable({
                   className={activePath === item.path ? 'current' : ''}
                   style={{ cursor: 'pointer' }}
                   title={`${item.path}\n${DISPLAY_STATE_LABEL[displayState]}${
-                    item.inProject ? '' : '\n（项目中尚未创建，可点「从原版新建当前贴图」）'
+                    item.inProject ? '' : '\n仅原版'
                   }`}
                   onClick={() => onOpen(item.path)}
                 >
@@ -103,12 +104,7 @@ export function ProgressTable({
                     )}
                   </td>
                   <td>
-                    {displayState === 'done' ? (
-                      <span className="lh-qb-completed" title="项目中已有该文件，自动视为已完成，无需再标记">
-                        已完成
-                      </span>
-                    ) : (
-                      <select
+                                          <select
                         className="lh-select"
                         style={{ height: 24, fontSize: 11.5 }}
                         value={item.state}
@@ -116,11 +112,11 @@ export function ProgressTable({
                         onClick={(event) => event.stopPropagation()}
                         onChange={(event) => onChangeState(item.path, event.target.value as ProgressState)}
                       >
-                        <option value="todo">未开始</option>
-                        <option value="modified">已修改</option>
+                        <option value="todo">{item.inProject ? '已有待确认' : '待绘制'}</option>
+                        <option value="modified">绘制中</option>
+                        <option value="finished" disabled={!item.inProject}>已完成</option>
                         <option value="vanilla">沿用原版</option>
                       </select>
-                    )}
                   </td>
                 </tr>
               );
@@ -130,12 +126,9 @@ export function ProgressTable({
       </div>
       {items.length > MAX_ROWS && (
         <div className="lh-hint">
-          仅显示前 {MAX_ROWS} 项（当前筛选共 {items.length} 项），用搜索或状态筛选缩小范围。
+          显示前 {MAX_ROWS} 项，共 {items.length} 项。
         </div>
       )}
-      <div className="lh-hint">
-        缩略图按需加载，最多 {MAX_THUMBS} 个；状态可直接在下拉框中切换。标注「已完成」的项目内已有文件，属于自动完成，不用再标记；标注「仅原版」的项目在项目内尚无同路径文件。
-      </div>
     </>
   );
 }

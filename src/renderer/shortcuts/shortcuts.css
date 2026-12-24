@@ -1,12 +1,5 @@
 /* Shortcut settings page + read-only overview. */
 
-.lh-sc-intro {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 10px;
-}
-
 .lh-sc-issues {
   margin: 6px 0 12px;
   padding: 8px 10px;
@@ -101,14 +94,6 @@
   font-size: 10px;
   line-height: 16px;
   white-space: nowrap;
-}
-
-.lh-sc-desc {
-  margin-top: 2px;
-  color: var(--lh-text-weak, #8b949c);
-  font-size: 11.5px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
 }
 
 .lh-sc-binding {

@@ -1,3 +1,4 @@
+import { useDocumentSave } from '../../utils/workspaceSave';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
@@ -28,9 +29,10 @@ export function TextView(): React.ReactElement {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   // 切换编辑器会卸载本组件：离开前把未保存草稿写盘一次，避免静默丢失。
-  const saveRef = useRef<() => Promise<void>>(async () => undefined);
+  const saveRef = useRef<() => Promise<boolean>>(async () => true);
 
   const path = activePath;
+  const projectPath = useProjectStore(s=>s.info?.filePath);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,30 +81,34 @@ export function TextView(): React.ReactElement {
   const lineCount = useMemo(() => (text ? text.split('\n').length : 0), [text]);
 
   const reload = (): void => {
-    if (dirty && !window.confirm('放弃当前未保存的修改并重新读取磁盘文件？')) return;
+    if (dirty && !window.confirm('放弃未保存的修改并重读文件？')) return;
     setReloadToken((token) => token + 1);
   };
 
-  const handleSave = async (): Promise<void> => {
-    if (!path || phase !== 'ready' || !dirty || saving) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!path || phase !== 'ready' || !dirty || saving) return !dirty;
     setSaving(true);
     setSaveError(null);
     try {
-      await writeTextFileContent(path, text);
+      if (!projectPath) return false;
+      await writeTextFileContent(path, text, {projectPath, original:baseline});
       setBaseline(text);
       setBytes(new TextEncoder().encode(text).byteLength);
       setSavedAt(new Date().toLocaleTimeString());
       await useProjectStore.getState().refresh();
       notify('success', '文本已保存', path);
+      return true;
     } catch (err) {
       setSaveError(errorMessage(err));
       notify('error', '保存文本失败', errorMessage(err));
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   saveRef.current = handleSave;
+  useDocumentSave(handleSave);
   useEffect(() => {
     return () => {
       // handleSave 内部检查 path / phase / dirty，未修改时不会写盘。
@@ -115,8 +121,7 @@ export function TextView(): React.ReactElement {
       <div className="lh-doc-view">
         <div className="lh-doc-empty">
           <div className="lh-doc-empty-mark">≡</div>
-          <div>从左侧文件树选择一个文本文件</div>
-          <div className="lh-hint">支持 .json / .mcmeta / .lang / .txt 等 UTF-8 文本。</div>
+          <div>请选择 UTF-8 文本文件</div>
         </div>
       </div>
     );
@@ -149,10 +154,10 @@ export function TextView(): React.ReactElement {
       {phase === 'binary' && (
         <div className="lh-doc-empty">
           <div className="lh-doc-empty-mark">{extensionOf(path).toUpperCase() || 'BIN'}</div>
-          <div>{baseName(path)} 是二进制 / 图片文件，不能用文本编辑器修改。</div>
+          <div>{baseName(path)} 无法作为文本编辑。</div>
           <div className="lh-hint">
             {bytes > 0 ? `${formatBytes(bytes)} · ` : ''}
-            {/\.png$/i.test(path) ? '请使用「贴图」编辑器打开。' : '请使用对应的专用编辑器打开。'}
+            {/\.png$/i.test(path) ? '请在「贴图」中打开。' : '请切换编辑器。'}
           </div>
           {/\.png$/i.test(path) && (
             <button type="button" className="lh-doc-btn primary" onClick={() => openEditor('texture')}>
