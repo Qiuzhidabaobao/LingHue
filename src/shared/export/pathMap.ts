@@ -235,19 +235,6 @@ function mapBedrockTextureFolders(canonical: string): string {
   return `textures/${prefix}${[bedrockCategory, ...remainder].join('/')}`;
 }
 
-/**
- * Canonical Java texture path → Bedrock resource-pack path.
- *
- * Applies the Bedrock-era vanilla texture names first (see
- * `applyBedrockLegacyTextureNames`) and then the folder rename
- * (`textures/block` → `textures/blocks`). Animation metadata (`.png.mcmeta`)
- * survives the rename here; `mapExportPath` drops it afterwards because the
- * export engine converts it into `flipbook_textures.json`.
- */
-export function bedrockTexturePath(canonical: string): string {
-  return mapBedrockTextureFolders(applyBedrockLegacyTextureNames(canonical));
-}
-
 function mapBedrockPath(canonical: string, _context: PathMapContext): MappedPath {
   if (/^assets\/[^/]+\/models\//.test(canonical) || /^assets\/[^/]+\/blockstates\//.test(canonical)) {
     return {

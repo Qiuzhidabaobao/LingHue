@@ -11,21 +11,13 @@ import { api, errorMessage, toBytes } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { formatBytes, bytesToObjectUrl } from '../../utils/image';
-import { baseName, extensionOf, isBinaryPath } from '../../utils/textFile';
+import { baseName, extensionOf, isBinaryPath, looksBinary } from '../../utils/textFile';
 import { copyReferenceFiles } from '../../utils/referenceCopy';
 
 type Phase = 'idle' | 'loading' | 'ready' | 'error';
 
 const MAX_TEXT_PREVIEW = 4 * 1024 * 1024;
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i;
-
-function looksBinary(bytes: Uint8Array): boolean {
-  const limit = Math.min(bytes.byteLength, 8192);
-  for (let index = 0; index < limit; index += 1) {
-    if (bytes[index] === 0) return true;
-  }
-  return false;
-}
 
 function imageMime(path: string): string {
   if (/\.png$/i.test(path)) return 'image/png';

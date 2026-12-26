@@ -1097,42 +1097,6 @@ export async function ensureWorkModeStore(
   return { store: opened, warnings, reused: false, created: true };
 }
 
-/**
- * 强制清空并重新转换目标工作目录（供未来 UI / 测试使用）。
- *
- * 对原项目调用时转换 `other(workMode)`；对工作目录调用时重建它自己。
- */
-export async function rebuildWorkModeWorkspace(
-  store: ProjectStore,
-  target: Edition,
-  versions: VersionData,
-  exportContext?: ExportContext,
-): Promise<WorkModeWorkspaceInfo> {
-  const mode = normalizeEdition(target);
-  const pairPath = modePairPath(store);
-  let source = store;
-  let dir: string;
-
-  if (pairPath) {
-    if (mode !== store.workMode) {
-      throw new Error('工作目录不能创建嵌套工作目录，请先切回原项目');
-    }
-    if (!(await pathExists(pairPath))) {
-      throw new Error(`镜像项目对应的原项目不存在：${pairPath}`);
-    }
-    source = await ProjectStore.open(pairPath);
-    dir = path.resolve(store.root);
-  } else {
-    if (mode === normalizeEdition(source.workMode)) {
-      throw new Error('目标模式与当前模式相同，无需重建工作目录');
-    }
-    dir = mirrorRootFor(path.resolve(source.root), mode);
-  }
-
-  const { record } = await convertWorkspaceContent(source, dir, mode, versions, exportContext);
-  return { target: mode, path: dir, record, hasContent: true, created: true };
-}
-
 // ---------------------------------------------------------------------------
 // Active path / mode switch
 // ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { ProjectProgress } from './ProjectProgress';
 import { useAtlas } from '../../editors/atlas/useAtlas';
 import { ensureResourceEditsHaveNoDrafts } from '../../utils/resourceDrafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,7 +8,6 @@ import {
   buildDrawQueueBoardItems,
   computeQueueProgress,
   countDrawQueueBoardItems,
-  displayQueueState,
   filterDrawQueueBoardItems,
   isQueueItemInFolder,
   listCompareFolders,
@@ -46,6 +46,15 @@ const STATE_LABEL: Record<ProgressState, string> = {
   vanilla: '沿用原版',
 };
 
+const progressFilters: [DrawQueueStateFilter, string, string?][] = [
+  ['all', '全部', '显示全部队列项'],
+  ['todo', '未开始', '仅显示既未标记、项目中也不存在的项'],
+  ['existing', '已有', '已有文件，等待确认'],
+  ['finished', '已完成'],
+  ['modified', '绘制中', '已修改但还未确认完成'],
+  ['vanilla', '沿用原版', '显示已标记为沿用原版的项'],
+];
+
 const SOURCE_LABEL: Record<ReferenceSourceKind, string> = {
   jar: '原版 jar',
   zip: '资源包 zip',
@@ -55,13 +64,7 @@ const SOURCE_LABEL: Record<ReferenceSourceKind, string> = {
 /** Rendering cap for the queue list (vanilla packs can contain thousands). */
 const QUEUE_LIST_LIMIT = 400;
 
-function formatImportedAt(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-function formatCreatedAt(value: string | null): string {
+function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
@@ -106,6 +109,7 @@ export function QueueBoard(): React.ReactElement {
   const setVisibleInTree = useQueueStore((s) => s.setVisibleInTree);
   const syncIndexToActive = useQueueStore((s) => s.syncIndexToActive);
 
+  const [showProgress, setShowProgress] = useState(false);
   const [stateFilter, setStateFilter] = useState<DrawQueueStateFilter>('all');
   const [query, setQuery] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
@@ -142,7 +146,7 @@ export function QueueBoard(): React.ReactElement {
     return items.filter(({path}) => terms.every(term => (names.get(path)?.search ?? path.toLowerCase()).includes(term)));
   }, [boardItems, stateFilter, query, names]);
   const batchTargets = filteredItems;
-  const finishable = filteredItems.filter(item => item.inProject && !item.completed);
+  const finishable = useMemo(() => filteredItems.filter(item => item.inProject && !item.completed), [filteredItems]);
   const folderOptions = useMemo(
     () => listCompareFolders(referenceFiles.length > 0 ? referenceFiles : projectFiles),
     [referenceFiles, projectFiles],
@@ -227,7 +231,7 @@ export function QueueBoard(): React.ReactElement {
       notify(
         'success',
         '原版包可读',
-        `${fresh.sourceKind ? SOURCE_LABEL[fresh.sourceKind] : '未知来源'} · ${fresh.fileCount} 个文件 · 导入于 ${formatImportedAt(fresh.importedAt)}`,
+        `${fresh.sourceKind ? SOURCE_LABEL[fresh.sourceKind] : '未知来源'} · ${fresh.fileCount} 个文件 · 导入于 ${formatDateTime(fresh.importedAt)}`,
       );
     } catch (err) {
       notify('error', '扫描原版包失败', errorMessage(err));
@@ -422,7 +426,7 @@ export function QueueBoard(): React.ReactElement {
         <div className="lh-qb-ref-summary">
           <span className="lh-hint">
             {reference.sourceKind ? SOURCE_LABEL[reference.sourceKind] : '未知来源'} · {reference.fileCount} 个文件 · 导入于{' '}
-            {formatImportedAt(reference.importedAt)}
+            {formatDateTime(reference.importedAt)}
           </span>
           <div className="lh-hint lh-qb-wrap" title={reference.sourcePath ?? ''}>
             来源：{reference.sourcePath ?? '—'}
@@ -605,7 +609,7 @@ export function QueueBoard(): React.ReactElement {
                 </span>
               </div>
               <div className="lh-qb-meta">
-                <span>生成于：{formatCreatedAt(createdAt)}</span>
+                <span>生成于：{formatDateTime(createdAt)}</span>
                 <span>来源：{source?.kind === 'reference' ? '原版包' : '项目文件'}</span>
                 <span>文件夹：{compareFolder}</span>
                 {source?.referencePath && (
@@ -657,6 +661,16 @@ export function QueueBoard(): React.ReactElement {
 
             <div className="lh-qb-section">
               <div className="lh-qb-section-head">
+                <button className="lh-btn sm" aria-expanded={showProgress} onClick={() => setShowProgress(!showProgress)}>
+                  {showProgress ? '收起项目制作进度' : '查看项目制作进度'}
+                </button>
+                <span className="lh-hint">按资源分类统计，不受当前队列范围限制</span>
+              </div>
+              {showProgress && <ProjectProgress key={info.filePath} />}
+            </div>
+
+            <div className="lh-qb-section">
+              <div className="lh-qb-section-head">
                 <span className="lh-qb-section-title">3. 进度看板</span>
                 <span className="lh-hint">
                   覆盖率 {summary.coverage}% · 制作进度 {summary.completed}/{summary.total}（{summary.percent}%）
@@ -674,54 +688,15 @@ export function QueueBoard(): React.ReactElement {
               </div>
               <div className="lh-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <div className="lh-chip-row" role="group" aria-label="按状态筛选队列">
-                  <button
-                    type="button"
-                    className={`lh-chip ${stateFilter === 'all' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'all'}
-                    onClick={() => setStateFilter('all')}
-                    title="显示全部队列项"
-                  >
-                    全部 {activeCount}
-                  </button>
-                  <button
-                    type="button"
-                    className={`lh-chip ${stateFilter === 'todo' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'todo'}
-                    onClick={() => setStateFilter('todo')}
-                    title="仅显示既未标记、项目中也不存在的项"
-                  >
-                    未开始 {counts.todo}
-                  </button>
-                  <button
-                    type="button"
-                    className={`lh-chip ${stateFilter === 'existing' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'existing'}
-                    onClick={() => setStateFilter('existing')}
-                    title="已有文件，等待确认"
-                  >
-                    已有 {counts.existing}
-                  </button>
-                  <button type="button" className={'lh-chip ' + (stateFilter === 'finished' ? 'active' : '')} onClick={() => setStateFilter('finished')}>
-                    已完成 {counts.finished}
-                  </button>
-                  <button
-                    type="button"
-                    className={`lh-chip ${stateFilter === 'modified' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'modified'}
-                    onClick={() => setStateFilter('modified')}
-                    title="已修改但还未确认完成"
-                  >
-                    绘制中 {counts.modified}
-                  </button>
-                  <button
-                    type="button"
-                    className={`lh-chip ${stateFilter === 'vanilla' ? 'active' : ''}`}
-                    aria-pressed={stateFilter === 'vanilla'}
-                    onClick={() => setStateFilter('vanilla')}
-                    title="显示已标记为沿用原版的项"
-                  >
-                    沿用原版 {counts.vanilla}
-                  </button>
+                  {progressFilters.map(([state, label, title]) => (
+                    <button key={state} type="button" title={title}
+                      className={stateFilter === state ? 'lh-chip active' : 'lh-chip'}
+                      aria-pressed={stateFilter === state}
+                      onClick={() => setStateFilter(state)}
+                    >
+                      {label} {state === 'all' ? activeCount : counts[state]}
+                    </button>
+                  ))}
                 </div>
                 <div className="lh-toolbar-spacer" />
                 <button
@@ -757,7 +732,7 @@ export function QueueBoard(): React.ReactElement {
               <div className="lh-hint">
                 覆盖率按已有文件计算，进度按已完成和沿用原版计算。
               </div>
-              <ProgressTable
+              <ProgressTable key={JSON.stringify([info.filePath, stateFilter, query, createdAt])}
                 items={filteredItems}
                 activePath={activePath}
                 onOpen={(path) => {

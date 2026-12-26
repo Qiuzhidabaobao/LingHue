@@ -1,3 +1,4 @@
+import { formatBytes } from '@shared/format';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type {
@@ -330,19 +331,6 @@ ${rows}
 
 function statusLabel(status: DiffEntry['status']): string {
   return STATUS_LABEL[status] ?? status;
-}
-
-function formatBytes(size: number | undefined): string {
-  if (size === undefined) return '—';
-  if (size < 1024) return `${size} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = size / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
 }
 
 function sizeDelta(entry: DiffEntry): string {

@@ -1,3 +1,4 @@
+import { EyeIcon } from '../ui/EyeIcon';
 // Right sidebar for model / blockstate files in the workspace.
 //
 // Design reference: 图 1（元素态） / 图 2（属性态）. Width 340, the 46px tab row
@@ -630,7 +631,7 @@ function ElementsPage({
             toggleElementVisibility(index);
           }}
         >
-          <EyeIcon off={hidden} />
+          <EyeIcon size={19} off={hidden} />
         </button>
       </div>
     );
@@ -1388,26 +1389,6 @@ function CopyIcon(): React.ReactElement {
     >
       <rect x="9" y="9" width="11" height="11" rx="1.6" />
       <path d="M15 9V5.6A1.6 1.6 0 0 0 13.4 4H5.6A1.6 1.6 0 0 0 4 5.6v7.8A1.6 1.6 0 0 0 5.6 15H9" />
-    </svg>
-  );
-}
-
-function EyeIcon({ off }: { off?: boolean }): React.ReactElement {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="19"
-      height="19"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
-      <circle cx="12" cy="12" r="2.6" />
-      {off ? <path d="M4 20 20 4" /> : null}
     </svg>
   );
 }

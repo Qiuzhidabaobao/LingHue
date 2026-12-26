@@ -297,8 +297,3 @@ export function getActiveBrush(): BrushDefinition {
 export function activeBrushMask(size: number): BrushMask {
   return getBrushMask(getActiveBrush(), size);
 }
-
-/** True when the id belongs to the immutable built-in set. */
-export function isBuiltinBrushId(id: string): boolean {
-  return builtinIds().has(id);
-}

@@ -6,7 +6,6 @@
 
 import type { FileEntry } from '../types';
 
-export type ChangeKind = 'added' | 'modified';
 export type ChangeCategory = 'texture' | 'model' | 'blockstate' | 'other';
 
 const TEXTURE_PATH = /^(?:[^/]+\/)?(?:assets\/[^/]+\/)?textures\/.+\.png(?:\.mcmeta)?$/i;

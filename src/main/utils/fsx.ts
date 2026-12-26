@@ -134,7 +134,3 @@ export async function walkDirectories(root: string): Promise<string[]> {
   await walk(root, '');
   return result.sort((a, b) => a.localeCompare(b));
 }
-
-export function toPosix(p: string): string {
-  return p.split(path.sep).join('/');
-}

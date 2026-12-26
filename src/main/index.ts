@@ -24,7 +24,6 @@ try {
   app.exit(1);
 }
 
-const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 
 let mainWindow: BrowserWindow | null = null;
@@ -657,7 +656,8 @@ if (!gotLock) {
       if (hasUpdateOnQuit()) await applyPendingUpdate(false);
     }).catch(error => console.warn('[update]', error)).finally(() => {
       closed = true;
-      app.quit();
+      // Resume after Electron has finished cancelling the first will-quit event.
+      setImmediate(() => app.quit());
     });
   });
 }

@@ -171,11 +171,6 @@
   border-color: var(--border);
 }
 
-.lh-workspace .lh-diff-section,
-.lh-workspace .lh-preview-card {
-  background: var(--bg-2);
-}
-
 /* ---------------------------------------------------------------------------
    Toasts are rendered outside the workspace/modal scopes; they keep the new
    design on both the launch page and the workspace.

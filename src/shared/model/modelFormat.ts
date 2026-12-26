@@ -102,17 +102,6 @@ export const DISPLAY_SLOTS: DisplaySlot[] = [
   'fixed',
 ];
 
-export const DISPLAY_SLOT_LABELS: Record<DisplaySlot, string> = {
-  thirdperson_righthand: '第三人称右手',
-  thirdperson_lefthand: '第三人称左手',
-  firstperson_righthand: '第一人称右手',
-  firstperson_lefthand: '第一人称左手',
-  gui: 'GUI',
-  head: '头盔',
-  ground: '地面',
-  fixed: '展示框',
-};
-
 export interface BlockstateVariant {
   model: string;
   x?: number;
@@ -674,26 +663,6 @@ export function serializeBlockstateWithRaw(blockstate: BlockstateFile, raw: unkn
 // Defaults / templates
 // ---------------------------------------------------------------------------
 
-export function emptyModel(): JavaModel {
-  return {
-    textures: { all: 'block/stone', particle: '#all' },
-    elements: [
-      {
-        from: [0, 0, 0],
-        to: [16, 16, 16],
-        faces: {
-          north: { uv: [0, 0, 16, 16], texture: '#all' },
-          south: { uv: [0, 0, 16, 16], texture: '#all' },
-          east: { uv: [0, 0, 16, 16], texture: '#all' },
-          west: { uv: [0, 0, 16, 16], texture: '#all' },
-          up: { uv: [0, 0, 16, 16], texture: '#all' },
-          down: { uv: [0, 0, 16, 16], texture: '#all' },
-        },
-      },
-    ],
-  };
-}
-
 export type ModelTemplateId = 'cube_all' | 'cube_column' | 'empty';
 
 export interface ModelTemplateInfo {
@@ -1226,10 +1195,6 @@ export function parseVariantKey(key: string): VariantCondition[] | null {
     result.push({ property, value });
   }
   return result;
-}
-
-export function formatVariantKey(conditions: VariantCondition[]): string {
-  return conditions.map((c) => `${c.property}=${c.value}`).join(',');
 }
 
 export interface BlockstateVariantLocation {

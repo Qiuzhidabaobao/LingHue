@@ -1,42 +1,7 @@
-import { bytesToObjectUrl } from '../../../utils/image';
-// Thumbnails for the texture slots table + "open in texture editor" action.
-
-import { useEffect, useState } from 'react';
 import { modelTexturePath } from '../textureToModelPaths';
-import { api, toBytes } from '../../../api';
 import { useProjectStore } from '../../../store/projectStore';
 import { useUiStore } from '../../../store/uiStore';
 import { useModelSession } from '../session';
-
-const thumbCache = new Map<string, string | null>();
-const thumbPending = new Map<string, Promise<string | null>>();
-
-function loadThumb(path: string): Promise<string | null> {
-  if (thumbCache.has(path)) return Promise.resolve(thumbCache.get(path) ?? null);
-  const pending = thumbPending.get(path);
-  if (pending) return pending;
-  const task = (async () => {
-    try {
-      let bytes: Uint8Array;
-      try {
-        bytes = toBytes(await api.project.readFile(path));
-      } catch {
-        // Fall back to the imported vanilla/reference pack for previewing.
-        bytes = toBytes(await api.reference.readFile(path));
-      }
-      const url = bytesToObjectUrl(bytes);
-      thumbCache.set(path, url);
-      return url;
-    } catch {
-      thumbCache.set(path, null);
-      return null;
-    } finally {
-      thumbPending.delete(path);
-    }
-  })();
-  thumbPending.set(path, task);
-  return task;
-}
 
 /** Model file the texture editor should return to when the 模型 tab is clicked. */
 function modelReturnTarget(): string | null {
@@ -68,63 +33,4 @@ export function openTextureInEditor(ref: string): boolean {
   useProjectStore.getState().setActivePath(path);
   useUiStore.getState().requestPanel('texture');
   return true;
-}
-
-export function TextureThumb(props: {
-  /** Direct texture reference (`block/stone`) or slot reference (`#all`). */
-  ref: string | null;
-  size?: number;
-  onClick?: () => void;
-  title?: string;
-}): React.ReactElement {
-  // Bare texture references default to `minecraft:` (vanilla resource location rule).
-  const path = props.ref && !props.ref.startsWith('#') ? modelTexturePath(props.ref) : null;
-  const [url, setUrl] = useState<string | null>(() => (path ? thumbCache.get(path) ?? null : null));
-
-  useEffect(() => {
-    if (!path) {
-      setUrl(null);
-      return;
-    }
-    let alive = true;
-    void loadThumb(path).then((result) => {
-      if (alive) setUrl(result);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [path]);
-
-  const size = props.size ?? 22;
-  if (!path) {
-    return (
-      <span
-        className="lh-mthumb empty"
-        style={{ width: size, height: size }}
-        title={props.ref?.startsWith('#') ? `槽位引用 ${props.ref} · 请选择贴图` : '无贴图'}
-      >
-        #
-      </span>
-    );
-  }
-  if (!url) {
-    return (
-      <span className="lh-mthumb missing" style={{ width: size, height: size }} title={`贴图不存在：${path}`}>
-        !
-      </span>
-    );
-  }
-  return (
-    <img
-      className="lh-mthumb"
-      src={url}
-      width={size}
-      height={size}
-      alt={props.ref ?? ''}
-      title={props.title ?? path}
-      draggable={false}
-      onClick={props.onClick}
-      style={{ cursor: props.onClick ? 'pointer' : 'default' }}
-    />
-  );
 }

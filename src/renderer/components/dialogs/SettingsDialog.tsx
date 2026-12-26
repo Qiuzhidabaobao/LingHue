@@ -1,3 +1,4 @@
+import { formatBytes, formatTime } from '@shared/format';
 import { useEffect, useMemo, useState } from 'react';
 import type { LogFileInfo, LogReadResult, VanillaSourcePreference } from '@shared/types';
 import {
@@ -42,24 +43,6 @@ function isSamePath(a: string | null | undefined, b: string | null | undefined):
   if (!a || !b) return false;
   const normalize = (value: string): string => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   return normalize(a) === normalize(b);
-}
-
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = size / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
-}
-
-function formatTime(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
 }
 
 /** Global (software-level) settings. Project settings live in ProjectSettingsDialog. */

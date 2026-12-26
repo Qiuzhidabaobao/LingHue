@@ -28,7 +28,6 @@ function FaceTableRow({
   name: FaceName;
   element: ModelElement;
 }): React.ReactElement {
-  const model = useModelSession((s) => s.model);
   const effectiveTextures = useModelSession((s) => s.effectiveTextures);
   const selectedElement = useModelSession((s) => s.selectedElement);
   const mutateModel = useModelSession((s) => s.mutateModel);

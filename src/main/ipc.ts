@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, net, shell } from 'elec
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { IPC } from '@shared/ipcChannels';
+import { IPC, type IpcChannel } from '@shared/ipcChannels';
 import { QQ_GROUP } from '@shared/appMeta';
 import type { MaintenanceRequest } from '@shared/maintenance';
 import { listMaintenanceHistory, undoMaintenance } from './services/maintenanceBackup';
@@ -151,10 +151,6 @@ let updateService: UpdateService | null = null;
 let autoReferenceToken = 0;
 let getWindow: () => BrowserWindow | null = () => null;
 const detachers: Array<() => void> = [];
-
-export function getCurrentStore(): ProjectStore | null {
-  return store;
-}
 
 export function getVersionService(): VersionService {
   if (!versionService) throw new Error('版本服务尚未初始化');
@@ -581,8 +577,9 @@ async function resolveExportStores(
 const activeInvocations = new Set<Promise<unknown>>();
 let exclusiveInvocation: Promise<unknown> | null = null;
 
-const wrap = <T>(fn: (...args: never[]) => Promise<T>, exclusive = false) => {
-  return async (event: Electron.IpcMainInvokeEvent, ...args: unknown[]): Promise<T> => {
+// Register every request through the same sender checks and project-operation queue.
+function handle<T>(channel: IpcChannel, fn: (...args: never[]) => Promise<T>, exclusive = false): void {
+  ipcMain.handle(channel, async (event: Electron.IpcMainInvokeEvent, ...args: unknown[]): Promise<T> => {
     if (!isTrustedRenderer(event, getWindow())) throw new Error('调用来源未经授权');
     while (exclusiveInvocation) await exclusiveInvocation.catch(() => undefined);
 
@@ -606,8 +603,8 @@ const wrap = <T>(fn: (...args: never[]) => Promise<T>, exclusive = false) => {
       if (exclusiveInvocation === invocation) exclusiveInvocation = null;
       activeInvocations.delete(invocation);
     }
-  };
-};
+  });
+}
 
 /**
  * Normalizes the new-project dialog's compatibility range. Both bounds must be
@@ -700,388 +697,319 @@ function scheduleMinecraftReference(target: ProjectStore): void {
 export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   getWindow = windowGetter;
 
-  ipcMain.handle(
-    IPC.appInfo,
-    wrap(async () => ({
-      appVersion: APP_VERSION,
-      electron: process.versions.electron,
-      chromium: process.versions.chrome,
-      node: process.versions.node,
-      platform: process.platform,
-      userDataPath: app.getPath('userData'),
-      defaultUserDataPath: DEFAULT_USER_DATA_DIR,
-      customDataDir: !isSameDataPath(app.getPath('userData'), DEFAULT_USER_DATA_DIR),
-      appName: '灵织绘梦 · 材质工坊',
-      documentsPath: app.getPath('documents'),
-      minecraftResourcePacksDir: detectResourcePacksDir(),
-      logsPath: getLogService().directory,
-    })),
-  );
+  handle(IPC.appInfo, async () => ({
+    appVersion: APP_VERSION,
+    electron: process.versions.electron,
+    chromium: process.versions.chrome,
+    node: process.versions.node,
+    platform: process.platform,
+    userDataPath: app.getPath('userData'),
+    defaultUserDataPath: DEFAULT_USER_DATA_DIR,
+    customDataDir: !isSameDataPath(app.getPath('userData'), DEFAULT_USER_DATA_DIR),
+    appName: '灵织绘梦 · 材质工坊',
+    documentsPath: app.getPath('documents'),
+    minecraftResourcePacksDir: detectResourcePacksDir(),
+    logsPath: getLogService().directory,
+  }));
 
-  ipcMain.handle(
-    IPC.appJoinQqGroup,
-    wrap(async () => joinQqGroup()),
-  );
+  handle(IPC.appJoinQqGroup, async () => joinQqGroup());
 
-  ipcMain.handle(
-    IPC.appSetDataDir,
-    wrap(async (target: string | null) => {
-      // Persist the latest window geometry first so the migration copies it.
-      flushWindowState();
-      const result = await changeDataDirectory(target);
-      const unchanged = isSameDataPath(result.dataDir, app.getPath('userData'));
-      const log = getLogService();
-      if (unchanged) {
-        log.info('dataDir', '数据位置未变化，无需重启', result.dataDir);
-        return result;
-      }
-      log.info(
-        'dataDir',
-        `数据位置已切换：${result.dataDir}`,
-        `复制 ${result.copied.length} 项${result.failed.length > 0 ? `；失败 ${result.failed.length} 项：${result.failed.join('、')}` : ''}`,
-      );
-      if (!result.applied) {
-        // Locked files must never silently switch the app to a half-migrated
-        // folder: the old location stays active and the renderer lists what failed.
-        log.warn(
-          'dataDir',
-          '部分数据未能复制（文件可能被占用），数据位置未切换',
-          result.failed.join('、'),
-        );
-        return result;
-      }
-      // Give IPC a moment to deliver the result before the relaunch cuts it off.
-      scheduleRelaunch(900);
+  handle(IPC.appSetDataDir, async (target: string | null) => {
+    // Persist the latest window geometry first so the migration copies it.
+    flushWindowState();
+    const result = await changeDataDirectory(target);
+    const unchanged = isSameDataPath(result.dataDir, app.getPath('userData'));
+    const log = getLogService();
+    if (unchanged) {
+      log.info('dataDir', '数据位置未变化，无需重启', result.dataDir);
       return result;
-    }),
-  );
+    }
+    log.info(
+      'dataDir',
+      `数据位置已切换：${result.dataDir}`,
+      `复制 ${result.copied.length} 项${result.failed.length > 0 ? `；失败 ${result.failed.length} 项：${result.failed.join('、')}` : ''}`,
+    );
+    if (!result.applied) {
+      // Locked files must never silently switch the app to a half-migrated
+      // folder: the old location stays active and the renderer lists what failed.
+      log.warn(
+        'dataDir',
+        '部分数据未能复制（文件可能被占用），数据位置未切换',
+        result.failed.join('、'),
+      );
+      return result;
+    }
+    // Give IPC a moment to deliver the result before the relaunch cuts it off.
+    scheduleRelaunch(900);
+    return result;
+  });
 
-  ipcMain.handle(
-    IPC.dialogOpenProject,
-    wrap(async () => {
-      const win = getWindow();
+  handle(IPC.dialogOpenProject, async () => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: '打开材质包项目（选择 pack 文件夹）',
+      properties: ['openDirectory'],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogChooseDirectory, async (title?: string) => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: title ?? '选择文件夹',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogOpenImage, async (defaultPath?: string) => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: '选择贴图',
+      defaultPath: defaultPath || undefined,
+      properties: ['openFile'],
+      filters: [{ name: 'PNG 贴图', extensions: ['png'] }],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogOpenLegacy, async () => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: '打开旧版 .mcproj 项目（会转换为材质包文件夹）',
+      properties: ['openFile'],
+      filters: [{ name: 'LingHue 旧版项目', extensions: ['mcproj'] }],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogOpenPack, async (kind: 'zip' | 'jar') => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: kind === 'jar' ? '选择 Minecraft jar 或材质包压缩包' : '选择 ZIP 或 MCPACK 材质包',
+      properties: ['openFile'],
+      filters: [{ name: kind === 'jar' ? 'jar / zip' : 'zip / mcpack', extensions: kind === 'jar' ? ['zip','jar'] : ['zip', 'mcpack'] }],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogOpenAsset, async (kind: ReferenceSourceKind) => {
+    const win = getWindow();
+    if (kind === 'folder') {
       const result = await dialog.showOpenDialog(win!, {
-        title: '打开材质包项目（选择 pack 文件夹）',
+        title: '选择解包后的资源包文件夹',
         properties: ['openDirectory'],
       });
       return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+    }
+    const extensions = kind === 'jar' ? ['jar', 'zip'] : ['zip', 'jar', 'mcpack'];
+    const result = await dialog.showOpenDialog(win!, {
+      title: kind === 'jar' ? '选择原版 jar 或资源包' : '选择资源包 zip',
+      properties: ['openFile'],
+      filters: [{ name: kind === 'jar' ? 'Minecraft jar / 资源包' : '资源包', extensions }],
+    });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
 
-  ipcMain.handle(
-    IPC.dialogChooseDirectory,
-    wrap(async (title?: string) => {
-      const win = getWindow();
-      const result = await dialog.showOpenDialog(win!, {
-        title: title ?? '选择文件夹',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+  handle(IPC.dialogSaveFile, async (options: SaveFileOptions) => {
+    const win = getWindow();
+    const result = await dialog.showSaveDialog(win!, {
+      title: options.title ?? '保存文件',
+      defaultPath: options.defaultPath,
+      filters: options.filters,
+    });
+    return result.canceled || !result.filePath ? null : result.filePath;
+  });
 
-  ipcMain.handle(
-    IPC.dialogOpenImage,
-    wrap(async (defaultPath?: string) => {
-      const win = getWindow();
-      const result = await dialog.showOpenDialog(win!, {
-        title: '选择贴图',
-        defaultPath: defaultPath || undefined,
-        properties: ['openFile'],
-        filters: [{ name: 'PNG 贴图', extensions: ['png'] }],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+  handle(IPC.brushExport, async (request: BrushExportRequest) => {
+    const win = getWindow();
+    const result = await dialog.showSaveDialog(win!, {
+      title: '导出画笔',
+      defaultPath: request.defaultName,
+      filters: [
+        { name: 'LingHue 画笔库', extensions: ['lhbrush'] },
+        { name: 'JSON', extensions: ['json'] },
+      ],
+    });
+    if (result.canceled || !result.filePath) return null;
+    // The brush library is plain JSON text; write it straight to the path the
+    // user picked (outside the project root, so project.writeFile cannot help).
+    await writeFileAtomic(result.filePath, request.data);
+    return result.filePath;
+  });
 
-  ipcMain.handle(
-    IPC.dialogOpenLegacy,
-    wrap(async () => {
-      const win = getWindow();
-      const result = await dialog.showOpenDialog(win!, {
-        title: '打开旧版 .mcproj 项目（会转换为材质包文件夹）',
-        properties: ['openFile'],
-        filters: [{ name: 'LingHue 旧版项目', extensions: ['mcproj'] }],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+  handle(IPC.brushImport, async (): Promise<BrushImportResult | null> => {
+    const win = getWindow();
+    const result = await dialog.showOpenDialog(win!, {
+      title: '导入画笔',
+      properties: ['openFile'],
+      filters: [{ name: 'LingHue 画笔库', extensions: ['lhbrush', 'json'] }],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const filePath = result.filePaths[0];
+    const data = await fs.promises.readFile(filePath, 'utf8');
+    return { path: filePath, data };
+  });
 
-  ipcMain.handle(
-    IPC.dialogOpenPack,
-    wrap(async (kind: 'zip' | 'jar') => {
-      const win = getWindow();
-      const result = await dialog.showOpenDialog(win!, {
-        title: kind === 'jar' ? '选择 Minecraft jar 或材质包压缩包' : '选择 ZIP 或 MCPACK 材质包',
-        properties: ['openFile'],
-        filters: [{ name: kind === 'jar' ? 'jar / zip' : 'zip / mcpack', extensions: kind === 'jar' ? ['zip','jar'] : ['zip', 'mcpack'] }],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+  handle(IPC.projectCreate, async (dirPath: string, name: string, options: CreateProjectOptions = {}) => {
+    await closeCurrent();
+    const prefs = getHomeService().state().preferences;
+    const workMode: Edition = options.workMode === 'bedrock' ? 'bedrock' : 'java';
+    const javaVersion = options.javaVersion?.trim() || prefs.defaultJavaVersion;
+    const bedrockVersion = options.bedrockVersion?.trim() || prefs.defaultBedrockVersion;
+    const packFormat = getVersionService().findJava(javaVersion)?.packFormat ?? 46;
 
-  ipcMain.handle(
-    IPC.dialogOpenAsset,
-    wrap(async (kind: ReferenceSourceKind) => {
-      const win = getWindow();
-      if (kind === 'folder') {
-        const result = await dialog.showOpenDialog(win!, {
-          title: '选择解包后的资源包文件夹',
-          properties: ['openDirectory'],
-        });
-        return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-      }
-      const extensions = kind === 'jar' ? ['jar', 'zip'] : ['zip', 'jar', 'mcpack'];
-      const result = await dialog.showOpenDialog(win!, {
-        title: kind === 'jar' ? '选择原版 jar 或资源包' : '选择资源包 zip',
-        properties: ['openFile'],
-        filters: [{ name: kind === 'jar' ? 'Minecraft jar / 资源包' : '资源包', extensions }],
-      });
-      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
-    }),
-  );
+    // 新建项目时把描述传给 create，基岩项目直接写进 manifest.json。
+    const description = options.description?.trim() ?? '';
+    const packDescription = description || `${name} — made with LingHue`;
+    store = await ProjectStore.create(dirPath, name, packFormat, {
+      workMode,
+      description,
+      bedrockVersion,
+    });
 
-  ipcMain.handle(
-    IPC.dialogSaveFile,
-    wrap(async (options: SaveFileOptions) => {
-      const win = getWindow();
-      const result = await dialog.showSaveDialog(win!, {
-        title: options.title ?? '保存文件',
-        defaultPath: options.defaultPath,
-        filters: options.filters,
-      });
-      return result.canceled || !result.filePath ? null : result.filePath;
-    }),
-  );
+    const exportTargets = [
+      { edition: 'java' as const, version: javaVersion },
+      { edition: 'bedrock' as const, version: bedrockVersion },
+    ];
 
-  ipcMain.handle(
-    IPC.brushExport,
-    wrap(async (request: BrushExportRequest) => {
-      const win = getWindow();
-      const result = await dialog.showSaveDialog(win!, {
-        title: '导出画笔',
-        defaultPath: request.defaultName,
-        filters: [
-          { name: 'LingHue 画笔库', extensions: ['lhbrush'] },
-          { name: 'JSON', extensions: ['json'] },
-        ],
-      });
-      if (result.canceled || !result.filePath) return null;
-      // The brush library is plain JSON text; write it straight to the path the
-      // user picked (outside the project root, so project.writeFile cannot help).
-      await writeFileAtomic(result.filePath, request.data);
-      return result.filePath;
-    }),
-  );
-
-  ipcMain.handle(
-    IPC.brushImport,
-    wrap(async (): Promise<BrushImportResult | null> => {
-      const win = getWindow();
-      const result = await dialog.showOpenDialog(win!, {
-        title: '导入画笔',
-        properties: ['openFile'],
-        filters: [{ name: 'LingHue 画笔库', extensions: ['lhbrush', 'json'] }],
-      });
-      if (result.canceled || !result.filePaths[0]) return null;
-      const filePath = result.filePaths[0];
-      const data = await fs.promises.readFile(filePath, 'utf8');
-      return { path: filePath, data };
-    }),
-  );
-
-  ipcMain.handle(
-    IPC.projectCreate,
-    wrap(async (dirPath: string, name: string, options: CreateProjectOptions = {}) => {
-      await closeCurrent();
-      const prefs = getHomeService().state().preferences;
-      const workMode: Edition = options.workMode === 'bedrock' ? 'bedrock' : 'java';
-      const javaVersion = options.javaVersion?.trim() || prefs.defaultJavaVersion;
-      const bedrockVersion = options.bedrockVersion?.trim() || prefs.defaultBedrockVersion;
-      const packFormat = getVersionService().findJava(javaVersion)?.packFormat ?? 46;
-
-      // 新建项目时把描述传给 create，基岩项目直接写进 manifest.json。
-      const description = options.description?.trim() ?? '';
-      const packDescription = description || `${name} — made with LingHue`;
-      store = await ProjectStore.create(dirPath, name, packFormat, {
-        workMode,
+    if (workMode === 'bedrock') {
+      // 基岩项目没有 pack.mcmeta：只把描述 / 工作模式 / 导出目标写进 config。
+      await store.updateConfig({
         description,
-        bedrockVersion,
+        workMode: 'bedrock',
+        settings: { ...store.config.settings, exportTargets },
+      });
+    } else {
+      // New projects start with the launch-page target versions so the first
+      // export matches what the user picked on the welcome screen, and keep the
+      // description the user typed in the dialog.
+      await store.updateConfig({
+        description,
+        workMode: 'java',
+        java: { description: packDescription },
+        settings: { ...store.config.settings, exportTargets },
       });
 
-      const exportTargets = [
-        { edition: 'java' as const, version: javaVersion },
-        { edition: 'bedrock' as const, version: bedrockVersion },
-      ];
-
-      if (workMode === 'bedrock') {
-        // 基岩项目没有 pack.mcmeta：只把描述 / 工作模式 / 导出目标写进 config。
-        await store.updateConfig({
-          description,
-          workMode: 'bedrock',
-          settings: { ...store.config.settings, exportTargets },
+      // An explicit compatibility range is written to pack.mcmeta together with
+      // the effective description; without a range nothing is added.
+      const supportedFormats = normalizeSupportedFormats(options.supportedFormats);
+      if (supportedFormats || description) {
+        const meta = withSupportedFormats(store.packMeta, supportedFormats);
+        await store.updatePackMeta({
+          ...meta,
+          pack: { ...meta.pack, description: packDescription },
         });
-      } else {
-        // New projects start with the launch-page target versions so the first
-        // export matches what the user picked on the welcome screen, and keep the
-        // description the user typed in the dialog.
-        await store.updateConfig({
-          description,
-          workMode: 'java',
-          java: { description: packDescription },
-          settings: { ...store.config.settings, exportTargets },
-        });
-
-        // An explicit compatibility range is written to pack.mcmeta together with
-        // the effective description; without a range nothing is added.
-        const supportedFormats = normalizeSupportedFormats(options.supportedFormats);
-        if (supportedFormats || description) {
-          const meta = withSupportedFormats(store.packMeta, supportedFormats);
-          await store.updatePackMeta({
-            ...meta,
-            pack: { ...meta.pack, description: packDescription },
-          });
-        }
       }
+    }
 
-      store.markClean();
-      // 导出目标已写入 config：现在准备另一模式的工作目录（失败不阻止新建）。
-      await prepareWorkModeWorkspace(store);
-      attachStoreEvents(store);
-      await recordSession(store);
-      scheduleMinecraftReference(store);
-      return store.sessionInfo();
-    }),
-  );
+    store.markClean();
+    // 导出目标已写入 config：现在准备另一模式的工作目录（失败不阻止新建）。
+    await prepareWorkModeWorkspace(store);
+    attachStoreEvents(store);
+    await recordSession(store);
+    scheduleMinecraftReference(store);
+    return store.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectOpen,
-    wrap(async (dirPath: string) => openWorkspace(dirPath), true),
-  );
+  handle(IPC.projectOpen, async (dirPath: string) => openWorkspace(dirPath), true);
 
-  ipcMain.handle(
-    IPC.projectSwitchWorkMode,
-    wrap(async (mode: Edition, activePath?: string): Promise<WorkModeSwitchResult> => {
-      const current = requireStore();
-      const target: Edition = mode === 'bedrock' ? 'bedrock' : 'java';
-      if (current.workMode === target) {
-        // 同模式：不重新打开项目，避免丢掉当前编辑状态。
-        return {
-          path: current.filePath,
-          mode: current.workMode,
-          info: await current.sessionInfo(),
-          warnings: [],
-        };
-      }
-      await verifyProject(current);
-      const result = await switchProjectWorkMode(current, target, activePath, getVersionService().data);
-      await closeCurrent();
-      store = result.store;
-      attachStoreEvents(store);
-      await recordSession(store);
-      scheduleMinecraftReference(store);
-      getLogService().info(
-        'project',
-        `工作模式已切换：${target} → ${store.filePath}`,
-        result.warnings.length > 0 ? result.warnings.join('\n') : undefined,
-      );
+  handle(IPC.projectSwitchWorkMode, async (mode: Edition, activePath?: string): Promise<WorkModeSwitchResult> => {
+    const current = requireStore();
+    const target: Edition = mode === 'bedrock' ? 'bedrock' : 'java';
+    if (current.workMode === target) {
+      // 同模式：不重新打开项目，避免丢掉当前编辑状态。
       return {
-        path: store.filePath,
-        mode: store.workMode,
-        info: await store.sessionInfo(),
-        warnings: result.warnings,
+        path: current.filePath,
+        mode: current.workMode,
+        info: await current.sessionInfo(),
+        warnings: [],
       };
-    }),
-  );
+    }
+    await verifyProject(current);
+    const result = await switchProjectWorkMode(current, target, activePath, getVersionService().data);
+    await closeCurrent();
+    store = result.store;
+    attachStoreEvents(store);
+    await recordSession(store);
+    scheduleMinecraftReference(store);
+    getLogService().info(
+      'project',
+      `工作模式已切换：${target} → ${store.filePath}`,
+      result.warnings.length > 0 ? result.warnings.join('\n') : undefined,
+    );
+    return {
+      path: store.filePath,
+      mode: store.workMode,
+      info: await store.sessionInfo(),
+      warnings: result.warnings,
+    };
+  });
 
-  ipcMain.handle(
-    IPC.projectImport,
-    wrap(async (request: PackImportRequest) => {
-      const previous = store;
-      const source = request.kind === 'drop' ? { ...request, destination: app.getPath('documents') } : request;
-      const imported = await importPack(source, (progress) => {
-        emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
-      }, reportPackWarning);
-      await prepareWorkModeWorkspace(imported);
-      if (store !== previous) {
-        await imported.close();
-        throw new Error('当前项目已切换，导入的项目保存在 ' + imported.filePath);
-      }
-      await closeCurrent();
-      store = imported;
-      attachStoreEvents(store);
-      await recordSession(store);
-      scheduleMinecraftReference(store);
-      return store.sessionInfo();
-    }),
-  );
+  handle(IPC.projectImport, async (request: PackImportRequest) => {
+    const previous = store;
+    const source = request.kind === 'drop' ? { ...request, destination: app.getPath('documents') } : request;
+    const imported = await importPack(source, (progress) => {
+      emit({ type: 'reference:progress', done: progress.done, total: progress.total, message: progress.message });
+    }, reportPackWarning);
+    await prepareWorkModeWorkspace(imported);
+    if (store !== previous) {
+      await imported.close();
+      throw new Error('当前项目已切换，导入的项目保存在 ' + imported.filePath);
+    }
+    await closeCurrent();
+    store = imported;
+    attachStoreEvents(store);
+    await recordSession(store);
+    scheduleMinecraftReference(store);
+    return store.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectHotInstall,
-    wrap(async (mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult> => {
-      const current = requireStore();
-      await verifyProject(current);
-      const root = resourcePacksDir ? path.resolve(resourcePacksDir) : detectResourcePacksDir();
-      if (!root) {
-        throw new Error('未找到 .minecraft/resourcepacks 目录，请手动选择资源包文件夹');
-      }
-      return installPackToResourcePacks(current.filePath, root, mode);
-    }),
-  );
+  handle(IPC.projectHotInstall, async (mode: 'junction' | 'copy', resourcePacksDir?: string): Promise<HotInstallResult> => {
+    const current = requireStore();
+    await verifyProject(current);
+    const root = resourcePacksDir ? path.resolve(resourcePacksDir) : detectResourcePacksDir();
+    if (!root) {
+      throw new Error('未找到 .minecraft/resourcepacks 目录，请手动选择资源包文件夹');
+    }
+    return installPackToResourcePacks(current.filePath, root, mode);
+  });
 
-  ipcMain.handle(
-    IPC.projectClose,
-    wrap(async () => {
-      await closeCurrent();
-      updateWindowTitle(null);
-    }, true),
-  );
+  handle(IPC.projectClose, async () => {
+    await closeCurrent();
+    updateWindowTitle(null);
+  }, true);
 
-  ipcMain.handle(
-    IPC.projectSave,
-    wrap(async () => {
-      const current = requireStore();
-      await current.save();
-      updateWindowTitle(current);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.projectSave, async () => {
+    const current = requireStore();
+    await current.save();
+    updateWindowTitle(current);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectSaveAs,
-    wrap(async (filePath: string) => {
-      const current = requireStore();
-      await verifyProject(current);
-      await current.saveAs(filePath);
-      attachStoreEvents(current);
-      // SaveAs 会清掉 work-modes：重新登记 pending 工作目录。
-      await prepareWorkModeWorkspace(current);
-      updateWindowTitle(current);
-      await recordSession(current);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.projectSaveAs, async (filePath: string) => {
+    const current = requireStore();
+    await verifyProject(current);
+    await current.saveAs(filePath);
+    attachStoreEvents(current);
+    // SaveAs 会清掉 work-modes：重新登记 pending 工作目录。
+    await prepareWorkModeWorkspace(current);
+    updateWindowTitle(current);
+    await recordSession(current);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectInfo,
-    wrap(async () => (store ? store.sessionInfo() : null)),
-  );
+  handle(IPC.projectInfo, async () => (store ? store.sessionInfo() : null));
 
-  ipcMain.handle(
-    IPC.projectListFiles,
-    wrap(async () => requireStore().listFiles()),
-  );
+  handle(IPC.projectListFiles, async () => requireStore().listFiles());
 
-  ipcMain.handle(
-    IPC.projectReadFile,
-    wrap(async (relPath: string) => {
-      const data = await requireStore().readFile(relPath);
-      return data;
-    }),
-  );
+  handle(IPC.projectReadFile, async (relPath: string) => {
+    const data = await requireStore().readFile(relPath);
+    return data;
+  });
 
   const tails = new WeakMap<ProjectStore, GameLogTail>();
-  ipcMain.handle(IPC.selectGameLog, wrap(async (root: string) => {
+  handle(IPC.selectGameLog, async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw Error('项目已切换');
     const result = await dialog.showOpenDialog(getWindow()!, {
@@ -1093,21 +1021,21 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     await tail.start();
     tails.set(current, tail);
     return path.basename(result.filePaths[0]);
-  }));
-  ipcMain.handle(IPC.pollGameLog, wrap(async (root: string) => {
+  });
+  handle(IPC.pollGameLog, async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw Error('项目已切换');
     return tails.get(current)?.poll() ?? '';
-  }));
-  ipcMain.handle(IPC.textureSource, wrap(async (root: string, file: string, kind: 'saved' | 'draft', data?: Uint8Array | null) =>
-    textureSource(requireStore(), root, file, kind, data), true));
-  ipcMain.handle(IPC.assetNames, wrap(async (root: string) => {
+  });
+  handle(IPC.textureSource, async (root: string, file: string, kind: 'saved' | 'draft', data?: Uint8Array | null) =>
+    textureSource(requireStore(), root, file, kind, data), true);
+  handle(IPC.assetNames, async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw Error('项目已切换');
     const paths = new Set([...current.listFiles(), ...await reference.listReferenceFiles(current)].map(f => f.path));
     return Object.fromEntries(await resolveChangeReportNames(current, [...paths]));
-  }));
-  ipcMain.handle(IPC.saveTextureGif, wrap(async (name: string, data: Uint8Array) => {
+  });
+  handle(IPC.saveTextureGif, async (name: string, data: Uint8Array) => {
     if (!(data instanceof Uint8Array) || !/^GIF8[79]a/.test(Buffer.from(data.subarray(0, 6)).toString('ascii'))) throw Error('GIF 数据无效');
     const result = await dialog.showSaveDialog(getWindow()!, {
       title: '导出 GIF 动画', defaultPath: path.basename(name), filters: [{ name: 'GIF', extensions: ['gif'] }],
@@ -1116,9 +1044,9 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     if (!/\.gif$/i.test(result.filePath)) throw Error('请选择 .gif 文件');
     await writeFileAtomic(result.filePath, data);
     return result.filePath;
-  }));
+  });
 
-  ipcMain.handle(IPC.vanillaUi, wrap(async (file: string, refresh?: boolean) => {
+  handle(IPC.vanillaUi, async (file: string, refresh?: boolean) => {
     if (requireStore().workMode !== 'bedrock') throw Error('请先切换到基岩版项目');
     return readVanillaUi(file, {
       source: getHomeService().state().preferences.vanillaSource,
@@ -1126,46 +1054,34 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       fetch: process.env.LINGHUE_SMOKE === '1' ? undefined : (url, init) => net.fetch(url, init),
       refresh,
     });
-  }));
+  });
 
-  ipcMain.handle(
-    IPC.projectWriteFile,
-    wrap(async (relPath: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard) => {
-      const current = requireStore();
-      const entry = await current.writeFile(relPath, new Uint8Array(data), guard);
-      updateWindowTitle(current);
-      return entry;
-    }),
-  );
+  handle(IPC.projectWriteFile, async (relPath: string, data: Uint8Array, guard?: import('@shared/types').TextWriteGuard) => {
+    const current = requireStore();
+    const entry = await current.writeFile(relPath, new Uint8Array(data), guard);
+    updateWindowTitle(current);
+    return entry;
+  });
 
-  ipcMain.handle(
-    IPC.projectImportFile,
-    wrap(async (sourcePath: string, targetPath: string) => {
-      if (!/\.png$/i.test(sourcePath)) throw new Error('只能导入 .png 贴图');
-      const current = requireStore();
-      const data = new Uint8Array(await fs.promises.readFile(sourcePath));
-      const entry = await current.writeFile(targetPath, data);
-      await current.setProgress(targetPath, 'modified');
-      updateWindowTitle(current);
-      return entry;
-    }),
-  );
+  handle(IPC.projectImportFile, async (sourcePath: string, targetPath: string) => {
+    if (!/\.png$/i.test(sourcePath)) throw new Error('只能导入 .png 贴图');
+    const current = requireStore();
+    const data = new Uint8Array(await fs.promises.readFile(sourcePath));
+    const entry = await current.writeFile(targetPath, data);
+    await current.setProgress(targetPath, 'modified');
+    updateWindowTitle(current);
+    return entry;
+  });
 
-  ipcMain.handle(
-    IPC.projectDeleteFile,
-    wrap(async (relPath: string) => {
-      const current = requireStore();
-      await current.deleteFile(relPath);
-      updateWindowTitle(current);
-    }),
-  );
+  handle(IPC.projectDeleteFile, async (relPath: string) => {
+    const current = requireStore();
+    await current.deleteFile(relPath);
+    updateWindowTitle(current);
+  });
 
-  ipcMain.handle(
-    IPC.projectRenameFile,
-    wrap(async (from: string, to: string) => requireStore().renameFile(from, to)),
-  );
+  handle(IPC.projectRenameFile, async (from: string, to: string) => requireStore().renameFile(from, to));
 
-  ipcMain.handle(IPC.maintenance, wrap(async (root: string, request: MaintenanceRequest) => {
+  handle(IPC.maintenance, async (root: string, request: MaintenanceRequest) => {
     const current = requireStore();
     if (root !== current.root) throw Error('项目已切换，请重新扫描。');
     if (request.type !== 'pick' && request.type !== 'official') await verifyProject(current);
@@ -1204,20 +1120,20 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       case 'undo': return undoMaintenance(current, request.id);
       default: throw Error('未知的资源维护操作。');
     }
-  }, true));
+  }, true);
 
-  ipcMain.handle(IPC.projectResourceEdits, wrap(async (root: string, edits: ResourceEdit[]) => {
+  handle(IPC.projectResourceEdits, async (root: string, edits: ResourceEdit[]) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     await current.applyResourceEdits(edits);
-  }, true));
-  ipcMain.handle(IPC.projectResourceRenamePreview, wrap(async (root: string, from: string, name: string) => {
+  }, true);
+  handle(IPC.projectResourceRenamePreview, async (root: string, from: string, name: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     await verifyProject(current);
     return (await planResourceRename(current, from, name)).preview;
-  }));
-  ipcMain.handle(IPC.projectResourceRename, wrap(async (root: string, from: string, name: string, revision: string) => {
+  });
+  handle(IPC.projectResourceRename, async (root: string, from: string, name: string, revision: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     await verifyProject(current);
@@ -1225,509 +1141,380 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     if (preview.revision !== revision || preview.warnings.length) throw new Error('引用或目标文件已变化，请重新检查');
     await current.applyResourceRename(edits, preview.moves);
     return preview.to;
-  }, true));
-  ipcMain.handle(IPC.projectResourceReferences, wrap(async (root: string, path: string) => {
+  }, true);
+  handle(IPC.projectResourceReferences, async (root: string, path: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     await verifyProject(current);
     return findResourceReferences(current, path);
-  }));
-  ipcMain.handle(IPC.projectResourceRenameUndo, wrap(async (root: string) => {
+  });
+  handle(IPC.projectResourceRenameUndo, async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     await verifyProject(current);
     return current.undoResourceRename();
-  }, true));
-  ipcMain.handle(IPC.projectResourceRenameUndoPaths, wrap(async (root: string) => {
+  }, true);
+  handle(IPC.projectResourceRenameUndoPaths, async (root: string) => {
     const current = requireStore();
     if (root !== current.root) throw new Error('项目已切换');
     return current.resourceRenameUndoPaths();
-  }));
+  });
 
-  ipcMain.handle(
-    IPC.projectUpdateConfig,
-    wrap(async (patch: Partial<ProjectConfig>) => {
-      const current = requireStore();
-      const previousJava = current.config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
-      const config = await current.updateConfig(patch);
-      const nextJava = config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
-      if (nextJava && nextJava !== previousJava && current.workMode === 'java') {
-        // Keep the on-disk pack.mcmeta valid so F3+T picks the pack up after a
-        // target-version switch (hot testing relies on this). 基岩项目没有
-        // pack.mcmeta，跳过同步。
-        const entry = getVersionService().findJava(nextJava);
-        if (entry) {
-          await current.syncPackFormat(entry.packFormat, entry.packFormatMinor);
-          return current.config;
-        }
+  handle(IPC.projectUpdateConfig, async (patch: Partial<ProjectConfig>) => {
+    const current = requireStore();
+    const previousJava = current.config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
+    const config = await current.updateConfig(patch);
+    const nextJava = config.settings.exportTargets.find((t) => t.edition === 'java')?.version;
+    if (nextJava && nextJava !== previousJava && current.workMode === 'java') {
+      // Keep the on-disk pack.mcmeta valid so F3+T picks the pack up after a
+      // target-version switch (hot testing relies on this). 基岩项目没有
+      // pack.mcmeta，跳过同步。
+      const entry = getVersionService().findJava(nextJava);
+      if (entry) {
+        await current.syncPackFormat(entry.packFormat, entry.packFormatMinor);
+        return current.config;
       }
-      return config;
-    }),
-  );
+    }
+    return config;
+  });
 
-  ipcMain.handle(
-    IPC.projectUpdatePackMeta,
-    wrap(async (meta: PackMeta) => {
-      const current = requireStore();
-      await current.updatePackMeta(meta);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.projectUpdatePackMeta, async (meta: PackMeta) => {
+    const current = requireStore();
+    await current.updatePackMeta(meta);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectCreateFolder,
-    wrap(async (relPath: string) => {
-      const current = requireStore();
-      await current.createFolder(relPath);
-      getLogService().info('project', `新建文件夹：${relPath}`);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.projectCreateFolder, async (relPath: string) => {
+    const current = requireStore();
+    await current.createFolder(relPath);
+    getLogService().info('project', `新建文件夹：${relPath}`);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.projectSetProgress,
-    wrap(async (relPath: string, state: ProgressState) => requireStore().setProgress(relPath, state)),
-  );
+  handle(IPC.projectSetProgress, async (relPath: string, state: ProgressState) => requireStore().setProgress(relPath, state));
 
-  ipcMain.handle(
-    IPC.projectSetProgressBulk,
-    wrap(async (entries: Array<{ path: string; state: ProgressState }>) => requireStore().setProgressBulk(entries)),
-  );
+  handle(IPC.projectSetProgressBulk, async (entries: Array<{ path: string; state: ProgressState }>) => requireStore().setProgressBulk(entries));
 
-  ipcMain.handle(
-    IPC.snapshotCreate,
-    wrap(async (note?: string, onlyIfChanged = false) => {
-      const current = requireStore();
-      await verifyProject(current);
-      const meta = await snapshots.createSnapshot(current, note ?? '', onlyIfChanged);
-      if (!meta) return null;
-      getLogService().info(
-        'snapshot',
-        `快照已创建：${meta.id}`,
-        `${meta.fileCount} 个文件 · ${meta.totalBytes} 字节${meta.note ? ` · ${meta.note}` : ''}`,
-      );
-      updateWindowTitle(store);
-      return meta;
-    }),
-  );
+  handle(IPC.snapshotCreate, async (note?: string, onlyIfChanged = false) => {
+    const current = requireStore();
+    await verifyProject(current);
+    const meta = await snapshots.createSnapshot(current, note ?? '', onlyIfChanged);
+    if (!meta) return null;
+    getLogService().info(
+      'snapshot',
+      `快照已创建：${meta.id}`,
+      `${meta.fileCount} 个文件 · ${meta.totalBytes} 字节${meta.note ? ` · ${meta.note}` : ''}`,
+    );
+    updateWindowTitle(store);
+    return meta;
+  });
 
-  ipcMain.handle(
-    IPC.snapshotList,
-    wrap(async () => snapshots.listSnapshots(requireStore())),
-  );
+  handle(IPC.snapshotList, async () => snapshots.listSnapshots(requireStore()));
 
-  ipcMain.handle(
-    IPC.snapshotDiff,
-    wrap(async (snapshotId: string) => {
-      const current = requireStore();
-      await verifyProject(current);
-      return snapshots.diffSnapshot(current, snapshotId);
-    }),
-  );
+  handle(IPC.snapshotDiff, async (snapshotId: string) => {
+    const current = requireStore();
+    await verifyProject(current);
+    return snapshots.diffSnapshot(current, snapshotId);
+  });
 
-  ipcMain.handle(
-    IPC.snapshotRestoreAll,
-    wrap(async (snapshotId: string) => {
-      const current = requireStore();
-      await verifyProject(current);
-      await snapshots.restoreAll(current, snapshotId);
-      updateWindowTitle(current);
-      return current.sessionInfo();
-    }, true),
-  );
+  handle(IPC.snapshotRestoreAll, async (snapshotId: string) => {
+    const current = requireStore();
+    await verifyProject(current);
+    await snapshots.restoreAll(current, snapshotId);
+    updateWindowTitle(current);
+    return current.sessionInfo();
+  }, true);
 
-  ipcMain.handle(
-    IPC.snapshotRestoreFile,
-    wrap(async (snapshotId: string, relPath: string) => snapshots.restoreFile(requireStore(), snapshotId, relPath)),
-  );
+  handle(IPC.snapshotRestoreFile, async (snapshotId: string, relPath: string) => snapshots.restoreFile(requireStore(), snapshotId, relPath));
 
-  ipcMain.handle(
-    IPC.snapshotReadFile,
-    wrap(async (snapshotId: string, relPath: string) => snapshots.readSnapshotFile(requireStore(), snapshotId, relPath)),
-  );
+  handle(IPC.snapshotReadFile, async (snapshotId: string, relPath: string) => snapshots.readSnapshotFile(requireStore(), snapshotId, relPath));
 
-  ipcMain.handle(
-    IPC.snapshotDelete,
-    wrap(async (snapshotId: string) => snapshots.deleteSnapshot(requireStore(), snapshotId)),
-  );
+  handle(IPC.snapshotDelete, async (snapshotId: string) => snapshots.deleteSnapshot(requireStore(), snapshotId));
 
-  ipcMain.handle(
-    IPC.snapshotExportReport,
-    wrap(async (snapshotId: string, format: 'csv' | 'html') => {
-      const current = requireStore();
-      const win = getWindow();
-      const result = await dialog.showSaveDialog(win!, {
-        title: '导出差异报告',
-        defaultPath: path.join(
-          app.getPath('documents'),
-          `${current.config.name}-diff-${snapshotId}.${format}`,
-        ),
-        filters: [{ name: format.toUpperCase(), extensions: [format] }],
-      });
-      if (result.canceled || !result.filePath) return { outputPath: null, written: false };
-      await verifyProject(current);
-      await snapshots.exportReport(current, snapshotId, format, result.filePath);
-      return { outputPath: result.filePath, written: true };
-    }),
-  );
+  handle(IPC.snapshotExportReport, async (snapshotId: string, format: 'csv' | 'html') => {
+    const current = requireStore();
+    const win = getWindow();
+    const result = await dialog.showSaveDialog(win!, {
+      title: '导出差异报告',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        `${current.config.name}-diff-${snapshotId}.${format}`,
+      ),
+      filters: [{ name: format.toUpperCase(), extensions: [format] }],
+    });
+    if (result.canceled || !result.filePath) return { outputPath: null, written: false };
+    await verifyProject(current);
+    await snapshots.exportReport(current, snapshotId, format, result.filePath);
+    return { outputPath: result.filePath, written: true };
+  });
 
-  ipcMain.handle(
-    IPC.exportValidate,
-    wrap(async (targets: ExportTarget[], mode: ExportMode) => {
-      const current = requireStore();
-      // 工作模式下导出到另一模式：按目标模式解析 store，校验语义与导出保持一致。
-      // 先取基岩原版索引，第一次生成工作目录时也能用上动态索引。
-      const context = await getBedrockExportContext(targets);
-      const resolution = await resolveExportStores(
+  handle(IPC.exportValidate, async (targets: ExportTarget[], mode: ExportMode) => {
+    const current = requireStore();
+    // 工作模式下导出到另一模式：按目标模式解析 store，校验语义与导出保持一致。
+    // 先取基岩原版索引，第一次生成工作目录时也能用上动态索引。
+    const context = await getBedrockExportContext(targets);
+    const resolution = await resolveExportStores(
+      current,
+      targets.map((target) => target.edition),
+      context,
+    );
+    try {
+      const validation = await exportEngine.validateExport(
         current,
-        targets.map((target) => target.edition),
+        targets,
+        mode,
+        getVersionService().data,
         context,
+        resolution.storeFor,
       );
-      try {
-        const validation = await exportEngine.validateExport(
-          current,
-          targets,
-          mode,
-          getVersionService().data,
-          context,
-          resolution.storeFor,
-        );
-        if (resolution.warnings.length > 0) {
-          const warnings: ValidationIssue[] = resolution.warnings.map((message) => ({
-            severity: 'warning',
-            code: 'work-mode.workspace',
-            message,
-          }));
-          validation.issues = [...validation.issues, ...warnings];
-        }
-        return validation;
-      } finally {
-        await resolution.closeOwned();
+      if (resolution.warnings.length > 0) {
+        const warnings: ValidationIssue[] = resolution.warnings.map((message) => ({
+          severity: 'warning',
+          code: 'work-mode.workspace',
+          message,
+        }));
+        validation.issues = [...validation.issues, ...warnings];
       }
-    }),
-  );
+      return validation;
+    } finally {
+      await resolution.closeOwned();
+    }
+  });
 
-  ipcMain.handle(
-    IPC.exportRun,
-    wrap(async (request: ExportRequest) => {
-      const current = requireStore();
-      const win = getWindow();
-      let outputPath = request.outputPath;
-      if (!outputPath) {
-        const suffix = `${current.config.name}-${current.config.packVersion}-${request.target.edition}-${request.target.version}`;
-        const extension = exportEngine.exportArchiveExtension(request.target.edition);
-        const filter =
-          request.target.edition === 'bedrock'
-            ? { name: 'Minecraft 基岩版资源包', extensions: ['mcpack'] }
-            : { name: 'ZIP', extensions: ['zip'] };
-        const result = await dialog.showSaveDialog(win!, {
-          title: '导出材质包',
-          defaultPath: path.join(app.getPath('documents'), `${suffix}.${extension}`),
-          filters: [filter],
+  handle(IPC.exportRun, async (request: ExportRequest) => {
+    const current = requireStore();
+    const win = getWindow();
+    let outputPath = request.outputPath;
+    if (!outputPath) {
+      const suffix = `${current.config.name}-${current.config.packVersion}-${request.target.edition}-${request.target.version}`;
+      const extension = exportEngine.exportArchiveExtension(request.target.edition);
+      const filter =
+        request.target.edition === 'bedrock'
+          ? { name: 'Minecraft 基岩版资源包', extensions: ['mcpack'] }
+          : { name: 'ZIP', extensions: ['zip'] };
+      const result = await dialog.showSaveDialog(win!, {
+        title: '导出材质包',
+        defaultPath: path.join(app.getPath('documents'), `${suffix}.${extension}`),
+        filters: [filter],
+      });
+      if (result.canceled || !result.filePath) throw new Error('已取消导出');
+      outputPath = result.filePath;
+    }
+    // 默认文件名仍沿用当前项目的名称 / 包版本；实际打包用目标模式的工作目录 store。
+    const context = await getBedrockExportContext([request.target]);
+    const resolved = await resolveExportStore(current, request.target.edition, context);
+    try {
+      const result = await exportEngine.runExport(resolved.store, {
+        ...request, outputPath, snapshotBaselineId: resolved.store === current ? request.snapshotBaselineId : undefined,
+      }, getVersionService().data, (progress) => {
+        emit({
+          type: 'export:progress',
+          target: request.target,
+          done: progress.done,
+          total: progress.total,
+          message: progress.message,
         });
-        if (result.canceled || !result.filePath) throw new Error('已取消导出');
-        outputPath = result.filePath;
+      }, context);
+      getLogService().info(
+        'export',
+        `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
+        `${result.fileCount} 个文件 · ${result.bytes} 字节`,
+      );
+      if (result.changeReportPath) {
+        getLogService().info('export', `变更说明已生成：${result.changeReportPath}`);
       }
-      // 默认文件名仍沿用当前项目的名称 / 包版本；实际打包用目标模式的工作目录 store。
-      const context = await getBedrockExportContext([request.target]);
-      const resolved = await resolveExportStore(current, request.target.edition, context);
-      try {
-        const result = await exportEngine.runExport(resolved.store, {
-          ...request, outputPath, snapshotBaselineId: resolved.store === current ? request.snapshotBaselineId : undefined,
-        }, getVersionService().data, (progress) => {
+      if (result.changeReportError) {
+        getLogService().warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputPath);
+      }
+      for (const message of resolved.warnings) {
+        result.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
+      }
+      return result;
+    } finally {
+      // 只关闭为导出临时打开 / 转换出的派生 store；当前项目 store 永不关闭。
+      if (resolved.owned) await resolved.store.close().catch(() => undefined);
+    }
+  });
+
+  handle(IPC.exportBatchRun, async (request: BatchExportRequest) => {
+    const current = requireStore();
+    const log = getLogService();
+    log.info(
+      'export',
+      `开始多版本导出：${request.targets.length} 个目标 → ${request.outputDir}`,
+      request.targets.map((target) => `${target.edition} ${target.version}`).join('\n'),
+    );
+    // 预解析每个目标模式的 store（同一模式只解析一次），变更说明仍由主 store 生成。
+    const context = await getBedrockExportContext(request.targets);
+    const resolution = await resolveExportStores(
+      current,
+      request.targets.map((target) => target.edition),
+      context,
+    );
+    try {
+      const result = await exportEngine.runBatchExport(
+        current,
+        request,
+        getVersionService().data,
+        (target, progress) => {
           emit({
             type: 'export:progress',
-            target: request.target,
+            target,
             done: progress.done,
             total: progress.total,
             message: progress.message,
           });
-        }, context);
-        getLogService().info(
-          'export',
-          `导出完成：${request.target.edition} ${request.target.version} → ${result.outputPath}`,
-          `${result.fileCount} 个文件 · ${result.bytes} 字节`,
-        );
-        if (result.changeReportPath) {
-          getLogService().info('export', `变更说明已生成：${result.changeReportPath}`);
-        }
-        if (result.changeReportError) {
-          getLogService().warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputPath);
-        }
-        for (const message of resolved.warnings) {
-          result.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
-        }
-        return result;
-      } finally {
-        // 只关闭为导出临时打开 / 转换出的派生 store；当前项目 store 永不关闭。
-        if (resolved.owned) await resolved.store.close().catch(() => undefined);
-      }
-    }),
-  );
-
-  ipcMain.handle(
-    IPC.exportBatchRun,
-    wrap(async (request: BatchExportRequest) => {
-      const current = requireStore();
-      const log = getLogService();
+        },
+        context,
+        resolution.storeFor,
+      );
       log.info(
         'export',
-        `开始多版本导出：${request.targets.length} 个目标 → ${request.outputDir}`,
-        request.targets.map((target) => `${target.edition} ${target.version}`).join('\n'),
+        `多版本导出完成：成功 ${result.results.length} / 失败 ${result.failures.length}`,
+        [
+          ...result.results.map(
+            (item) => `${item.target.edition} ${item.target.version} → ${item.outputPath}（${item.fileCount} 个文件）`,
+          ),
+          ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
+        ].join('\n'),
       );
-      // 预解析每个目标模式的 store（同一模式只解析一次），变更说明仍由主 store 生成。
-      const context = await getBedrockExportContext(request.targets);
-      const resolution = await resolveExportStores(
-        current,
-        request.targets.map((target) => target.edition),
-        context,
-      );
-      try {
-        const result = await exportEngine.runBatchExport(
-          current,
-          request,
-          getVersionService().data,
-          (target, progress) => {
-            emit({
-              type: 'export:progress',
-              target,
-              done: progress.done,
-              total: progress.total,
-              message: progress.message,
-            });
-          },
-          context,
-          resolution.storeFor,
-        );
-        log.info(
-          'export',
-          `多版本导出完成：成功 ${result.results.length} / 失败 ${result.failures.length}`,
-          [
-            ...result.results.map(
-              (item) => `${item.target.edition} ${item.target.version} → ${item.outputPath}（${item.fileCount} 个文件）`,
-            ),
-            ...result.failures.map((item) => `${item.target.edition} ${item.target.version} 失败：${item.message}`),
-          ].join('\n'),
-        );
-        if (result.changeReportPath) {
-          log.info('export', `变更说明已生成：${result.changeReportPath}`);
-        }
-        if (result.changeReportError) {
-          log.warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputDir);
-        }
-        for (const message of resolution.warnings) {
-          for (const item of result.results) {
-            item.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
-          }
-        }
-        return result;
-      } finally {
-        await resolution.closeOwned();
+      if (result.changeReportPath) {
+        log.info('export', `变更说明已生成：${result.changeReportPath}`);
       }
-    }),
-  );
+      if (result.changeReportError) {
+        log.warn('export', `变更说明生成失败：${result.changeReportError}`, result.outputDir);
+      }
+      for (const message of resolution.warnings) {
+        for (const item of result.results) {
+          item.issues.push({ severity: 'warning', code: 'work-mode.workspace', message });
+        }
+      }
+      return result;
+    } finally {
+      await resolution.closeOwned();
+    }
+  });
 
   // -- diagnostics log -------------------------------------------------------
 
-  ipcMain.handle(
-    IPC.logsList,
-    wrap(async () => getLogService().list()),
-  );
+  handle(IPC.logsList, async () => getLogService().list());
 
-  ipcMain.handle(
-    IPC.logsRead,
-    wrap(async (name: string, maxLines?: number) => getLogService().read(name, maxLines)),
-  );
+  handle(IPC.logsRead, async (name: string, maxLines?: number) => getLogService().read(name, maxLines));
 
-  ipcMain.handle(
-    IPC.logsClear,
-    wrap(async () => {
-      const removed = await getLogService().clear();
-      return { removed };
-    }),
-  );
+  handle(IPC.logsClear, async () => {
+    const removed = await getLogService().clear();
+    return { removed };
+  });
 
-  ipcMain.handle(
-    IPC.logsOpenDir,
-    wrap(async () => {
-      const dir = getLogService().directory;
-      await shell.openPath(dir);
-    }),
-  );
+  handle(IPC.logsOpenDir, async () => {
+    const dir = getLogService().directory;
+    await shell.openPath(dir);
+  });
 
-  ipcMain.handle(
-    IPC.logsWrite,
-    wrap(async (request: LogWriteRequest) => {
-      getLogService().write(request);
-    }),
-  );
+  handle(IPC.logsWrite, async (request: LogWriteRequest) => {
+    getLogService().write(request);
+  });
 
   // -- application updates ---------------------------------------------------
 
-  ipcMain.handle(
-    IPC.updateState,
-    wrap(async () => getUpdateService().state()),
-  );
+  handle(IPC.updateState, async () => getUpdateService().state());
 
-  ipcMain.handle(
-    IPC.updateCheck,
-    wrap(async () => {
-      const service = getUpdateService();
-      const next = await service.check(true);
-      getLogService().info(
-        'update',
-        next.info?.available
-          ? `手动检查：发现 v${next.info.latestVersion}`
-          : `手动检查：已是最新版本 v${service.current}`,
-      );
-      return next;
-    }),
-  );
+  handle(IPC.updateCheck, async () => {
+    const service = getUpdateService();
+    const next = await service.check(true);
+    getLogService().info(
+      'update',
+      next.info?.available
+        ? `手动检查：发现 v${next.info.latestVersion}`
+        : `手动检查：已是最新版本 v${service.current}`,
+    );
+    return next;
+  });
 
-  ipcMain.handle(
-    IPC.updateSetPreferences,
-    wrap(async (patch: Partial<UpdatePreferences>) => getUpdateService().setPreferences(patch)),
-  );
+  handle(IPC.updateSetPreferences, async (patch: Partial<UpdatePreferences>) => getUpdateService().setPreferences(patch));
 
-  ipcMain.handle(
-    IPC.updateSkip,
-    wrap(async (version: string) => {
-      getLogService().info('update', `用户跳过版本 v${version}`);
-      return getUpdateService().skip(version);
-    }),
-  );
+  handle(IPC.updateSkip, async (version: string) => {
+    getLogService().info('update', `用户跳过版本 v${version}`);
+    return getUpdateService().skip(version);
+  });
 
-  ipcMain.handle(
-    IPC.updateResetSkip,
-    wrap(async () => getUpdateService().resetSkip()),
-  );
+  handle(IPC.updateResetSkip, async () => getUpdateService().resetSkip());
 
-  ipcMain.handle(IPC.updateDownload, wrap(async (info: UpdateInfo) => stageUpdate(info)));
+  handle(IPC.updateDownload, async (info: UpdateInfo) => stageUpdate(info));
 
-  ipcMain.handle(
-    IPC.updateInstall,
-    wrap(async (filePath: string) => {
-      if (pendingUpdate?.filePath !== filePath) throw new Error('请选择已验证的更新');
-      await applyPendingUpdate(true);
-      app.quit();
-      return true;
-    }),
-  );
+  handle(IPC.updateInstall, async (filePath: string) => {
+    if (pendingUpdate?.filePath !== filePath) throw new Error('请选择已验证的更新');
+    await applyPendingUpdate(true);
+    app.quit();
+    return true;
+  });
 
-  ipcMain.handle(
-    IPC.updateOpenRelease,
-    wrap(async (url: string) => {
-      const target = /^https:\/\/github\.com\/Qiuzhidabaobao\/LingHue\//i.test(url)
-        ? url
-        : 'https://github.com/Qiuzhidabaobao/LingHue/releases';
-      await shell.openExternal(target);
-    }),
-  );
+  handle(IPC.updateOpenRelease, async (url: string) => {
+    const target = /^https:\/\/github\.com\/Qiuzhidabaobao\/LingHue\//i.test(url)
+      ? url
+      : 'https://github.com/Qiuzhidabaobao/LingHue/releases';
+    await shell.openExternal(target);
+  });
 
-  ipcMain.handle(
-    IPC.referenceImport,
-    wrap(async (kind: ReferenceSourceKind, sourcePath: string) => {
-      const current = requireStore();
-      await reference.importReference(current, kind, sourcePath, reportPackWarning);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.referenceImport, async (kind: ReferenceSourceKind, sourcePath: string) => {
+    const current = requireStore();
+    await reference.importReference(current, kind, sourcePath, reportPackWarning);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.referenceClear,
-    wrap(async () => {
-      const current = requireStore();
-      await reference.clearReference(current);
-      return current.sessionInfo();
-    }),
-  );
+  handle(IPC.referenceClear, async () => {
+    const current = requireStore();
+    await reference.clearReference(current);
+    return current.sessionInfo();
+  });
 
-  ipcMain.handle(
-    IPC.referenceReadFile,
-    wrap(async (relPath: string) => reference.readReferenceFile(requireStore(), relPath)),
-  );
+  handle(IPC.referenceReadFile, async (relPath: string) => reference.readReferenceFile(requireStore(), relPath));
 
-  ipcMain.handle(
-    IPC.referenceListFiles,
-    wrap(async () => reference.listReferenceFiles(requireStore())),
-  );
+  handle(IPC.referenceListFiles, async () => reference.listReferenceFiles(requireStore()));
 
-  ipcMain.handle(
-    IPC.referenceCopyToProject,
-    wrap(async (paths: string[], options?: { overwrite?: boolean }) => {
-      const current = requireStore();
-      await verifyProject(current);
-      return reference.copyReferenceToProject(current, paths, options);
-    }, true),
-  );
+  handle(IPC.referenceCopyToProject, async (paths: string[], options?: { overwrite?: boolean }) => {
+    const current = requireStore();
+    await verifyProject(current);
+    return reference.copyReferenceToProject(current, paths, options);
+  }, true);
 
-  ipcMain.handle(
-    IPC.versionsGet,
-    wrap(async () => getVersionService().data),
-  );
+  handle(IPC.versionsGet, async () => getVersionService().data);
 
-  ipcMain.handle(
-    IPC.versionsUpdate,
-    wrap(async (force?: boolean) => {
-      const result = await getVersionService().update(force);
-      if (result.updated) emit({ type: 'versions:updated', source: result.source });
-      return result;
-    }),
-  );
+  handle(IPC.versionsUpdate, async (force?: boolean) => {
+    const result = await getVersionService().update(force);
+    if (result.updated) emit({ type: 'versions:updated', source: result.source });
+    return result;
+  });
 
-  ipcMain.handle(
-    IPC.homeGet,
-    wrap(async () => getHomeService().state()),
-  );
+  handle(IPC.homeGet, async () => getHomeService().state());
 
-  ipcMain.handle(
-    IPC.homeSetPreferences,
-    wrap(async (patch: Partial<HomePreferences>) => getHomeService().setPreferences(patch ?? {})),
-  );
+  handle(IPC.homeSetPreferences, async (patch: Partial<HomePreferences>) => getHomeService().setPreferences(patch ?? {}));
 
-  ipcMain.handle(
-    IPC.homeRemoveRecent,
-    wrap(async (target: string) => getHomeService().removeRecent(target)),
-  );
+  handle(IPC.homeRemoveRecent, async (target: string) => getHomeService().removeRecent(target));
 
-  ipcMain.handle(
-    IPC.homeClearRecents,
-    wrap(async () => getHomeService().clearRecents()),
-  );
+  handle(IPC.homeClearRecents, async () => getHomeService().clearRecents());
 
-  ipcMain.handle(
-    IPC.shellOpenPath,
-    wrap(async (target: string) => {
-      const stat = await fs.promises.lstat(target);
-      if (!stat.isDirectory()) {
-        if (!stat.isFile() || !/.txt$/i.test(target)) {
-          throw new Error('材质包安全检查已阻止系统打开：仅支持目录和 TXT 报告');
-        }
-        assertPackFile(path.basename(target), await fs.promises.readFile(target));
+  handle(IPC.shellOpenPath, async (target: string) => {
+    const stat = await fs.promises.lstat(target);
+    if (!stat.isDirectory()) {
+      if (!stat.isFile() || !/.txt$/i.test(target)) {
+        throw new Error('材质包安全检查已阻止系统打开：仅支持目录和 TXT 报告');
       }
-      await shell.openPath(target);
-    }),
-  );
+      assertPackFile(path.basename(target), await fs.promises.readFile(target));
+    }
+    await shell.openPath(target);
+  });
 
-  ipcMain.handle(
-    IPC.shellOpenExternal,
-    wrap(async (url: string) => {
-      if (!/^https?:\/\//i.test(url)) throw new Error('只允许打开 http(s) 链接');
-      await shell.openExternal(url);
-    }),
-  );
+  handle(IPC.shellOpenExternal, async (url: string) => {
+    if (!/^https?:\/\//i.test(url)) throw new Error('只允许打开 http(s) 链接');
+    await shell.openExternal(url);
+  });
 
-  ipcMain.handle(
-    IPC.shellShowItem,
-    wrap(async (target: string) => {
-      if (await pathExists(target)) shell.showItemInFolder(target);
-    }),
-  );
+  handle(IPC.shellShowItem, async (target: string) => {
+    if (await pathExists(target)) shell.showItemInFolder(target);
+  });
 
-  ipcMain.handle(
-    IPC.appOpenPath,
-    wrap(async (targetPath: string) => openWorkspace(targetPath), true),
-  );
+  handle(IPC.appOpenPath, async (targetPath: string) => openWorkspace(targetPath), true);
 }
 
 export async function closeStoreOnQuit(): Promise<void> {

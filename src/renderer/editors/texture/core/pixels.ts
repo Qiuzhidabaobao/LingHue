@@ -40,23 +40,12 @@ export function cloneImage(image: RgbaImage): RgbaImage {
   return { width: image.width, height: image.height, data: new Uint8ClampedArray(image.data) };
 }
 
-export function imageFromData(width: number, height: number, data: Uint8ClampedArray): RgbaImage {
-  return { width, height, data };
-}
-
 export function packRgba(r: number, g: number, b: number, a: number): number {
   return (((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)) >>> 0;
 }
 
 export function unpackRgba(value: number): Rgba {
   return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
-}
-
-export function getPacked(image: RgbaImage, x: number, y: number): number {
-  if (x < 0 || y < 0 || x >= image.width || y >= image.height) return 0;
-  const i = (y * image.width + x) * 4;
-  const { data } = image;
-  return packRgba(data[i], data[i + 1], data[i + 2], data[i + 3]);
 }
 
 export function readPixel(image: RgbaImage, x: number, y: number): Rgba | null {
@@ -98,10 +87,6 @@ export function unionRect(a: Rect | null, b: Rect | null): Rect | null {
   const x2 = Math.max(a.x + a.w, b.x + b.w);
   const y2 = Math.max(a.y + a.h, b.y + b.h);
   return { x, y, w: x2 - x, h: y2 - y };
-}
-
-export function rectsEqual(a: Rect, b: Rect): boolean {
-  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
 
 // ---------------------------------------------------------------------------
@@ -470,45 +455,23 @@ export function paintLine(
   return dirty;
 }
 
-export function paintRect(
-  image: RgbaImage,
-  from: Point,
-  to: Point,
-  options: PaintOptions & { filled: boolean },
-): Rect | null {
-  let dirty: Rect | null = null;
-  const points = options.filled
-    ? rectFillPoints(from.x, from.y, to.x, to.y)
-    : rectOutlinePoints(from.x, from.y, to.x, to.y);
-  const seen = new Set<string>();
-  for (const point of points) {
-    const key = `${point.x},${point.y}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    dirty = unionRect(dirty, paintPoint(image, point.x, point.y, options));
-  }
-  return dirty;
+function shapePainter(outline: typeof rectOutlinePoints, fill: typeof rectFillPoints) {
+  return (image: RgbaImage, from: Point, to: Point, options: PaintOptions & { filled: boolean }): Rect | null => {
+    let dirty: Rect | null = null;
+    const points = (options.filled ? fill : outline)(from.x, from.y, to.x, to.y);
+    const seen = new Set<string>();
+    for (const point of points) {
+      const key = point.x + ',' + point.y;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      dirty = unionRect(dirty, paintPoint(image, point.x, point.y, options));
+    }
+    return dirty;
+  };
 }
 
-export function paintEllipse(
-  image: RgbaImage,
-  from: Point,
-  to: Point,
-  options: PaintOptions & { filled: boolean },
-): Rect | null {
-  let dirty: Rect | null = null;
-  const points = options.filled
-    ? ellipseFillPoints(from.x, from.y, to.x, to.y)
-    : ellipseOutlinePoints(from.x, from.y, to.x, to.y);
-  const seen = new Set<string>();
-  for (const point of points) {
-    const key = `${point.x},${point.y}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    dirty = unionRect(dirty, paintPoint(image, point.x, point.y, options));
-  }
-  return dirty;
-}
+export const paintRect = shapePainter(rectOutlinePoints, rectFillPoints);
+export const paintEllipse = shapePainter(ellipseOutlinePoints, ellipseFillPoints);
 
 /**
  * Fills the 4-connected region of exactly matching RGBA pixels. `area` limits

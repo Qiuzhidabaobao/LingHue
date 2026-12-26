@@ -1,3 +1,4 @@
+import { errorMessage } from '../../../api';
 // Paste helpers shared by the Ctrl+V shortcut and the canvas drop target.
 //
 // The editor store creates the new layer and writes its pixels (one undo
@@ -15,10 +16,6 @@ export interface PasteTextureResult {
   /** True when the source size differs from the editable frame size. */
   clipped: boolean;
   error?: string;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /** True when the image does not exactly match the current frame. */

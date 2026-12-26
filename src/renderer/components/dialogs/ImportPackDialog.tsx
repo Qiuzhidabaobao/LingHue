@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Modal } from '../ui/Modal';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
-import { useUiStore } from '../../store/uiStore';
 
 type Mode = 'folder' | 'zip' | 'jar' | 'legacy';
 

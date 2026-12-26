@@ -255,19 +255,6 @@ export function createDocument(
   };
 }
 
-export function cloneDocument(doc: TextureDoc): TextureDoc {
-  const base = createDocument(
-    doc.path,
-    cloneImage(doc.layers[0].image),
-    doc.animation ? { ...doc.animation, playing: false } : null,
-    doc.frameHeight,
-  );
-  restoreDoc(base, captureDoc(doc));
-  base.dirty = doc.dirty;
-  base.frameIndex = doc.frameIndex;
-  return base;
-}
-
 export function docFrameCount(doc: TextureDoc): number {
   return frameCountOf(doc.height, doc.frameHeight);
 }
@@ -334,13 +321,6 @@ export function renderSheet(doc: TextureDoc): HTMLCanvasElement {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   return canvas;
-}
-
-/** Reads one composited pixel (frame-relative y is handled by the caller). */
-export function compositePixel(doc: TextureDoc, x: number, y: number): [number, number, number, number] | null {
-  if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return null;
-  const data = doc.compositeCtx.getImageData(x, y, 1, 1).data;
-  return [data[0], data[1], data[2], data[3]];
 }
 
 /** Replaces a layer's pixels and resets its caches. */

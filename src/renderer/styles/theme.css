@@ -65,9 +65,6 @@
 .lh-launch-menu-trigger:hover,
 .lh-launch-menu-trigger[aria-expanded='true'],
 .lh-launch-menu-item:hover,
-.lh-launch-view-option.active,
-.lh-launch-version label,
-.lh-launch-recent-title,
 .lh-launch-footer {
   color: var(--lh-strong-text, #ffffff);
 }
@@ -76,8 +73,6 @@
 .lh-workspace-menu-item,
 .lh-launch-menu-trigger,
 .lh-launch-menu-item,
-.lh-launch-recent,
-.lh-launch-recent *,
 .lh-workspace-tabs-path {
   color: var(--lh-text-dim, #bdc0c3);
 }
@@ -153,8 +148,7 @@
 
 .lh-modal .lh-dialog-note,
 .lh-modal .lh-update-notes,
-.lh-modal .lh-log-content,
-.lh-modal .lh-version-grid {
+.lh-modal .lh-log-content {
   background-color: var(--lh-panel-2, #08161f);
   border-color: var(--lh-border, #243239);
   color: var(--lh-text-dim, #bdc0c3);
@@ -193,28 +187,24 @@
 }
 
 .lh-ws-tab,
-.lh-ws-sidebar-tab,
 .lh-mws-tab,
 .lh-mws-subtab {
   color: var(--lh-text-weak, #8f9a99);
 }
 
 .lh-ws-tab:hover,
-.lh-ws-sidebar-tab:hover,
 .lh-mws-tab:hover,
 .lh-mws-subtab:hover {
   color: var(--lh-text, #cfd6d5);
 }
 
 .lh-ws-tab.active,
-.lh-ws-sidebar-tab.active,
 .lh-mws-tab.active,
 .lh-mws-subtab.active {
   color: var(--lh-strong-text, #ffffff);
 }
 
 .lh-mws-empty-title,
-.lh-mws-fp-title,
 .lh-ws-section-title,
 .lh-ws-layers-title {
   color: var(--lh-strong-text, #ffffff);
@@ -241,7 +231,6 @@
   background: #e7efee;
 }
 
-:root[data-theme='light'] .lh-workspace-vlabel,
 :root[data-theme='light'] .lh-launch-vlabel {
   color: #4b5563;
 }
@@ -257,8 +246,7 @@
 
 :root[data-theme='light'] .lh-tree-embedded .lh-tree-count,
 :root[data-theme='light'] .lh-tree-embedded .lh-tree-size,
-:root[data-theme='light'] .lh-tree-embedded .lh-tree-twisty,
-:root[data-theme='light'] .lh-gallery-meta {
+:root[data-theme='light'] .lh-tree-embedded .lh-tree-twisty {
   color: #6b7280;
 }
 
@@ -304,7 +292,6 @@
 :root[data-theme='light'] .lh-launch-menu-trigger[aria-expanded='true'],
 :root[data-theme='light'] .lh-launch-menu-item:hover,
 :root[data-theme='light'] .lh-ws-tab.active,
-:root[data-theme='light'] .lh-ws-sidebar-tab.active,
 :root[data-theme='light'] .lh-workspace-brand-name,
 :root[data-theme='light'] .lh-launch-brand-name,
 :root[data-theme='light'] .lh-launch-headline,
@@ -325,13 +312,7 @@
   color: var(--lh-strong-text, #101214);
 }
 
-:root[data-theme='light'] .lh-launch-recent-panel,
-:root[data-theme='light'] .lh-launch-recent-head {
-  background-color: var(--lh-panel-2, #ebe6dc);
-}
-
-:root[data-theme='light'] .lh-tree-row:hover,
-:root[data-theme='light'] .lh-launch-recent-row:hover {
+:root[data-theme='light'] .lh-tree-row:hover {
   background-color: var(--lh-hover, #e3ded4);
 }
 

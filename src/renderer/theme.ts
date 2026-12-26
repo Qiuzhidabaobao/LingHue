@@ -105,7 +105,3 @@ export function applyTheme(accentValue: string, backgroundValue = readStoredBack
 export function applyAccent(value: string): ThemePalette {
   return applyTheme(value, readStoredBackground());
 }
-
-export function resetAccent(): void {
-  applyAccent(DEFAULT_ACCENT);
-}

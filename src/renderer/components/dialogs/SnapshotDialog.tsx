@@ -1,21 +1,10 @@
+import { formatBytes } from '@shared/format';
 import { useState } from 'react';
 import { nextPackVersion } from '@shared/packVersion';
 import { Modal } from '../ui/Modal';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
-
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = size / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
-}
 
 export function SnapshotDialog({ onClose }: { onClose(): void }): React.ReactElement {
   const snapshots = useProjectStore((s) => s.snapshots);

@@ -276,7 +276,7 @@ export function ColorPicker({
     });
   };
 
-  const hueFromPoint = (clientX: number, clientY: number): void => {
+  const hueFromPoint = (clientY: number): void => {
     const element = hueRef.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
@@ -299,12 +299,12 @@ export function ColorPicker({
   const onHuePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (!beginPointerDrag(event)) return;
     dragRef.current = 'hue';
-    hueFromPoint(event.clientX, event.clientY);
+    hueFromPoint(event.clientY);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (dragRef.current === 'sv') svFromPoint(event.clientX, event.clientY);
-    else if (dragRef.current === 'hue') hueFromPoint(event.clientX, event.clientY);
+    else if (dragRef.current === 'hue') hueFromPoint(event.clientY);
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {

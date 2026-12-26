@@ -54,12 +54,3 @@ export function installRendererLogging(): void {
     send('error', 'window', 'Unhandled promise rejection', reason instanceof Error ? reason.stack : stringify(reason));
   });
 }
-
-export function rendererLog(
-  level: 'debug' | 'info' | 'warn' | 'error',
-  scope: string,
-  message: string,
-  detail?: string,
-): void {
-  send(level, scope, message, detail);
-}

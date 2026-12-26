@@ -28,10 +28,6 @@ export function animationMetaPath(texturePath: string): string {
   return `${texturePath}.mcmeta`;
 }
 
-export function isAnimationMeta(raw: unknown): boolean {
-  return Boolean(raw && typeof raw === 'object' && 'animation' in (raw as Record<string, unknown>));
-}
-
 export function parseAnimationMeta(raw: unknown): ParsedAnimation | null {
   if (!raw || typeof raw !== 'object') return null;
   const meta = raw as Record<string, unknown>;

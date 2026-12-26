@@ -30,30 +30,6 @@ export async function readTextFile(path: string): Promise<string> {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
-export async function writeTextFile(path: string, text: string): Promise<void> {
-  await api.project.writeFile(path, new TextEncoder().encode(text));
-}
-
-export function isTexturePath(path: string): boolean {
-  return /\.(png)$/i.test(path);
-}
-
-export function isModelPath(path: string): boolean {
-  return /^assets\/[^/]+\/models\/.+\.json$/i.test(path);
-}
-
-export function isBlockstatePath(path: string): boolean {
-  return /^assets\/[^/]+\/blockstates\/.+\.json$/i.test(path);
-}
-
-export function isLangPath(path: string): boolean {
-  return /^assets\/[^/]+\/lang\/.+\.(json|lang)$/i.test(path);
-}
-
-export function isAnimationMetaPath(path: string): boolean {
-  return /\.mcmeta$/i.test(path);
-}
-
 export function baseName(path: string): string {
   const index = path.lastIndexOf('/');
   return index >= 0 ? path.slice(index + 1) : path;

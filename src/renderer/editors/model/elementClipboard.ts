@@ -51,9 +51,6 @@ export interface CopiedGroupItem {
 /** Clipboard content: exactly one element, or a whole group of elements. */
 export type CopiedItem = CopiedElementItem | CopiedGroupItem;
 
-/** Backwards-compatible alias for the single-element branch. */
-export type CopiedElement = CopiedElementItem;
-
 /** Result of appending a clipboard element to a model draft. */
 export interface PasteResult {
   /** The freshly cloned element that was appended. */
@@ -101,11 +98,6 @@ export function isModelElement(value: unknown): value is ModelElement {
 /** True when the clipboard holds a whole group (not a single element). */
 export function isCopiedGroup(copied: CopiedItem | null | undefined): copied is CopiedGroupItem {
   return Boolean(copied && copied.kind === 'group');
-}
-
-/** True when the clipboard holds exactly one element. */
-export function isCopiedElement(copied: CopiedItem | null | undefined): copied is CopiedElementItem {
-  return Boolean(copied && copied.kind === 'element');
 }
 
 /** POSIX-normalized source path (backslashes never reach the clipboard). */

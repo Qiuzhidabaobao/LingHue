@@ -114,14 +114,6 @@ export function createThreeViewport(host: HTMLElement, options: { background?: s
   return { host, scene, camera, renderer, controls, invalidate, setAnimationLoop, resize, dispose };
 }
 
-/** A 2×2×2-ish guide grid in Minecraft model space (0–16). */
-export function addModelGrid(scene: THREE.Scene, size = 16): THREE.GridHelper {
-  const grid = new THREE.GridHelper(size, size, 0x394154, 0x262c3b);
-  grid.position.set(size / 2, 0, size / 2);
-  scene.add(grid);
-  return grid;
-}
-
 export function disposeObject(object: THREE.Object3D): void {
   object.traverse((child) => {
     const mesh = child as THREE.Mesh;

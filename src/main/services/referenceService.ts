@@ -1,6 +1,5 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { strFromU8 } from 'fflate';
 import type {
   FileEntry,
   ReferenceCopyResult,
@@ -367,8 +366,4 @@ export async function clearReference(store: ProjectStore): Promise<void> {
   await store.saveReferenceManifest(null);
   store.setReferenceCache(null);
   store.touch();
-}
-
-export function referenceManifestText(manifest: ReferenceManifest | null): string {
-  return manifest ? strFromU8(new TextEncoder().encode(JSON.stringify(manifest))) : '';
 }

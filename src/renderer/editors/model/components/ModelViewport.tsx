@@ -138,10 +138,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function vecToArray(value: THREE.Vector3, scale = 1): Vec3 {
-  return [roundModel(value.x * scale), roundModel(value.y * scale), roundModel(value.z * scale)];
-}
-
 /**
  * Converts a quaternion to Minecraft's single-axis rotation. The dominant axis
  * wins, the angle is snapped to 22.5° and clamped to the valid -45°–45° range

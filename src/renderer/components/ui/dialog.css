@@ -458,13 +458,6 @@
   border-top-color: var(--lh-sage, #7b8f8c);
 }
 
-/* Dialog-specific helpers (multi-version export / logs / updates). */
-.lh-modal .lh-dialog-cols {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
-}
-
 .lh-modal .lh-dialog-note {
   padding: 10px 12px;
   border: 1px solid var(--lh-border, #243239);
@@ -478,24 +471,6 @@
 .lh-modal .lh-dialog-note strong {
   color: #ffffff;
   font-weight: 600;
-}
-
-.lh-modal .lh-dialog-warning {
-  border-color: rgba(201, 168, 106, 0.4);
-  background: rgba(201, 168, 106, 0.08);
-  color: #d8c49a;
-}
-
-.lh-modal .lh-version-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 5px 8px;
-  max-height: 210px;
-  overflow-y: auto;
-  padding: 10px;
-  border: 1px solid var(--lh-border, #243239);
-  border-radius: 4px;
-  background: var(--lh-panel-2, #08161f);
 }
 
 .lh-modal .lh-version-option {
@@ -644,27 +619,4 @@
 
 .lh-modal .lh-update-arrow {
   color: var(--lh-sage, #7b8f8c);
-}
-
-/* ---------------------------------------------------------------------------
-   Project work-mode notice (ProjectSettingsDialog)
---------------------------------------------------------------------------- */
-
-.lh-modal .lh-project-mode-hint {
-  margin: 8px 0 2px;
-  padding: 8px 10px;
-  border: 1px solid rgba(201, 168, 106, 0.32);
-  border-radius: 4px;
-  background: rgba(201, 168, 106, 0.08);
-  color: #d8c49a;
-  line-height: 1.6;
-}
-
-.lh-modal .lh-project-mode-hint strong {
-  color: #f0e2c4;
-  font-weight: 600;
-}
-
-.lh-modal .lh-project-mode-hint code {
-  color: #f0e2c4;
 }

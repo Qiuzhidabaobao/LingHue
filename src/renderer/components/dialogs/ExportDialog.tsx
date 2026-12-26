@@ -1,3 +1,4 @@
+import { formatBytes as formatSize } from '../../utils/image';
 import { useExportReturn } from './ExportReturn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -25,9 +26,7 @@ function targetKey(target: ExportTarget): string {
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return formatSize(bytes);
 }
 
 function severityLabel(severity: ValidationIssue['severity']): string {
@@ -45,91 +44,54 @@ function findProjectFilePath(path: string | undefined): string | null {
 }
 
 /** UI-only remediation hints; the validation code is the stable contract. */
+const issueAdvice: Readonly<Record<string, string>> = {
+  'model.slot-missing': '补全 textures 中的槽位，或改用现有槽位。',
+  'model.texture-missing': '补齐贴图或修正贴图路径。',
+  'model.parent-missing': '补齐父模型或修正 parent。',
+  'model.chain-missing': '补齐缺失的父模型或更换 parent。',
+  'path.case-conflict': '统一文件名大小写，避免路径冲突。',
+  'path.duplicate': '为重复文件设置不同的导出路径。',
+  'path.illegal-character': '移除文件名中的非法字符。',
+  'lang.convert-failed': '检查 JSON 键值和 UTF-8 编码。',
+  'legacy.unmapped-name': '请改用 1.13 之前的资源名称，或从旧版导出中排除。',
+  'item-model.overrides-manual': '已生成基础 items 定义。overrides 和 CustomModelData 仍需手动转换为新版结构。',
+  'item-model.definitions-unsupported': '1.21.3 及以前需改用 models/item 的 overrides，或导出到 1.21.4 及以上。',
+  'item-model.overrides-summary': '同类问题仅显示部分结果。',
+  'item-model.definitions-summary': '同类问题仅显示部分结果。',
+  'texture.non-power-of-two': '将贴图尺寸改为 2 的幂，如 16、32 或 64。',
+  'texture.size-unknown': '请重新保存为有效的 PNG。',
+  'export.empty': '请先标记已修改文件，或改用全量导出。',
+  'version.unknown': '请在版本兼容设置中更新版本数据。',
+  'model.parse-error': '检查模型 JSON 语法。',
+  'blockstate.parse-error': '检查 variants 或 multipart 结构。',
+  'animation.parse-error': '检查 .mcmeta 中的 animation 格式。',
+  'animation.invalid-json': '检查 .mcmeta 中的 animation 格式。',
+  'animation.frames-out-of-range': '移除越界帧编号或补齐贴图帧。',
+  'animation.invalid-frame-size': '贴图尺寸应为单帧宽高的整数倍。',
+  'animation.missing-texture': '检查同名 PNG 和版本目录是否生效。',
+  'overlay.inactive': '请在项目设置中调整目录的版本范围。',
+  'overlay.undeclared': '请在项目设置中登记目录和版本范围。',
+  'model.uv-out-of-bounds': '将面 UV 调整到 0–16 范围内。',
+  'model.element-out-of-bounds': '将元素的 from、to 坐标调整到 −16 至 32 之间。',
+  'export.no-target': '至少选择一个导出目标。',
+  'export.dropped': '基岩版将跳过 Java 模型和方块状态。',
+  'export.skipped': '声音、实体或字体配置需在基岩版工作区补齐。',
+  'export.auto-included': '已自动补入内容有变化的文件。',
+  'bedrock.vanilla-unavailable': '无法获取原版索引，已使用内置命名表。',
+  'bedrock.vanilla-index': '贴图路径和图集键已按原版索引转换。',
+  'bedrock.vanilla-updated': '已应用原版索引中的新增贴图路径和图集键。',
+  'bedrock.texture-remapped': '已按原版索引修正贴图路径。',
+  'bedrock.texture-unmatched': '原版索引中无对应项。自定义方块引用时请补充图集键。',
+  'flipbook.item-unsupported': '基岩版不支持物品动画，整张帧图将作为图标。建议裁剪首帧。',
+  'flipbook.frames-out-of-range': '检查 .mcmeta 中的 frames 和 PNG 帧数。',
+  'flipbook.frame-size-unsupported': '基岩版要求等尺寸帧纵向排列，当前动画可能失真。',
+};
+
 function adviceForIssue(issue: ValidationIssue): string {
-  switch (issue.code) {
-    case 'model.slot-missing':
-      return '补全 textures 中的槽位，或改用现有槽位。';
-    case 'model.texture-missing':
-      return '补齐贴图或修正贴图路径。';
-    case 'model.parent-missing':
-      return '补齐父模型或修正 parent。';
-    case 'model.chain-missing':
-      return '补齐缺失的父模型或更换 parent。';
-    case 'path.case-conflict':
-      return '统一文件名大小写，避免路径冲突。';
-    case 'path.duplicate':
-      return '为重复文件设置不同的导出路径。';
-    case 'path.illegal-character':
-      return '移除文件名中的非法字符。';
-    case 'lang.convert-failed':
-      return '检查 JSON 键值和 UTF-8 编码。';
-    case 'legacy.unmapped-name':
-      return '请改用 1.13 之前的资源名称，或从旧版导出中排除。';
-    case 'item-model.overrides-manual':
-      return '已生成基础 items 定义。overrides 和 CustomModelData 仍需手动转换为新版结构。';
-    case 'item-model.definitions-unsupported':
-      return '1.21.3 及以前需改用 models/item 的 overrides，或导出到 1.21.4 及以上。';
-    case 'item-model.overrides-summary':
-    case 'item-model.definitions-summary':
-      return '同类问题仅显示部分结果。';
-    case 'texture.non-power-of-two':
-      return '将贴图尺寸改为 2 的幂，如 16、32 或 64。';
-    case 'texture.size-unknown':
-      return '请重新保存为有效的 PNG。';
-    case 'export.empty':
-      return '请先标记已修改文件，或改用全量导出。';
-    case 'version.unknown':
-      return '请在版本兼容设置中更新版本数据。';
-    case 'model.parse-error':
-      return '检查模型 JSON 语法。';
-    case 'blockstate.parse-error':
-      return '检查 variants 或 multipart 结构。';
-    case 'animation.parse-error':
-    case 'animation.invalid-json':
-      return '检查 .mcmeta 中的 animation 格式。';
-    case 'animation.frames-out-of-range':
-      return '移除越界帧编号或补齐贴图帧。';
-    case 'animation.invalid-frame-size':
-      return '贴图尺寸应为单帧宽高的整数倍。';
-    case 'animation.missing-texture':
-      return '检查同名 PNG 和版本目录是否生效。';
-    case 'overlay.inactive':
-      return '请在项目设置中调整目录的版本范围。';
-    case 'overlay.undeclared':
-      return '请在项目设置中登记目录和版本范围。';
-    case 'model.uv-out-of-bounds':
-      return '将面 UV 调整到 0–16 范围内。';
-    case 'model.element-out-of-bounds':
-      return '将元素的 from、to 坐标调整到 −16 至 32 之间。';
-    case 'export.no-target':
-      return '至少选择一个导出目标。';
-    case 'export.dropped':
-      return '基岩版将跳过 Java 模型和方块状态。';
-    case 'export.skipped':
-      return '声音、实体或字体配置需在基岩版工作区补齐。';
-    case 'export.auto-included':
-      return '已自动补入内容有变化的文件。';
-    case 'bedrock.vanilla-unavailable':
-      return '无法获取原版索引，已使用内置命名表。';
-    case 'bedrock.vanilla-index':
-      return '贴图路径和图集键已按原版索引转换。';
-    case 'bedrock.vanilla-updated':
-      return '已应用原版索引中的新增贴图路径和图集键。';
-    case 'bedrock.texture-remapped':
-      return '已按原版索引修正贴图路径。';
-    case 'bedrock.texture-unmatched':
-      return '原版索引中无对应项。自定义方块引用时请补充图集键。';
-    case 'flipbook.item-unsupported':
-      return '基岩版不支持物品动画，整张帧图将作为图标。建议裁剪首帧。';
-    case 'flipbook.frames-out-of-range':
-      return '检查 .mcmeta 中的 frames 和 PNG 帧数。';
-    case 'flipbook.frame-size-unsupported':
-      return '基岩版要求等尺寸帧纵向排列，当前动画可能失真。';
-    default:
-      if (issue.severity === 'error') return '请修正后重新校验，强制导出可能导致加载失败。';
-      if (issue.severity === 'warning') return '请核对相关文件。';
-      return '无需修改。';
-  }
+  if (Object.hasOwn(issueAdvice, issue.code)) return issueAdvice[issue.code];
+  if (issue.severity === 'error') return '请修正后重新校验，强制导出可能导致加载失败。';
+  if (issue.severity === 'warning') return '请核对相关文件。';
+  return '无需修改。';
 }
 
 function ReportList({

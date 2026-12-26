@@ -16,13 +16,6 @@ export interface TextFileContent {
 const BINARY_EXTENSIONS =
   /\.(png|jpe?g|gif|webp|bmp|ico|tga|tiff?|psd|jar|zip|gz|7z|rar|ogg|wav|mp3|flac|m4a|nbt|dat|bin|exe|dll|so|dylib|ttf|otf|woff2?|eot|pdf)$/i;
 
-const TEXT_EXTENSIONS =
-  /\.(json|mcmeta|lang|txt|md|markdown|properties|cfg|ini|toml|ya?ml|csv|tsv|xml|html?|css|scss|js|mjs|cjs|ts|tsx|jsx|glsl|vert|frag|obj|mtl|mcfunction|mcstructure|snbt)$/i;
-
-export function isJsonPath(path: string | null | undefined): boolean {
-  return Boolean(path && /\.json$/i.test(path));
-}
-
 export function isJsonLikePath(path: string | null | undefined): boolean {
   return Boolean(path && /\.(json|mcmeta)$/i.test(path));
 }
@@ -33,19 +26,8 @@ export function isBinaryPath(path: string | null | undefined): boolean {
   return BINARY_EXTENSIONS.test(path);
 }
 
-/** Files the text editor should open by default (used for hints only). */
-export function isTextPath(path: string | null | undefined): boolean {
-  if (!path) return false;
-  if (TEXT_EXTENSIONS.test(path)) return true;
-  return !isBinaryPath(path);
-}
-
-function looksBinary(bytes: Uint8Array): boolean {
-  const limit = Math.min(bytes.byteLength, 8192);
-  for (let index = 0; index < limit; index += 1) {
-    if (bytes[index] === 0) return true;
-  }
-  return false;
+export function looksBinary(bytes: Uint8Array): boolean {
+  return bytes.subarray(0, 8192).includes(0);
 }
 
 /**

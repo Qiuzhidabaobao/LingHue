@@ -1,23 +1,11 @@
-import { useDocumentSave } from '../../utils/workspaceSave';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { errorMessage } from '../../api';
-import { useProjectStore } from '../../store/projectStore';
+import { isRecord } from '@shared/jsonText';
+import { useCallback, useState } from 'react';
+import { DocumentHeader, jsonForm, useFileDocument } from './useFileDocument';
+import { baseName } from '../../utils/textFile';
 import { useUiStore } from '../../store/uiStore';
 import { useQueueStore } from '../../store/queueStore';
 import { QueueAdvanceActions } from '../queue/QueueAdvanceActions';
 import { navigateQueue } from '../../queue/queueNavigation';
-import {
-  baseName,
-  isJsonLikePath,
-  readTextFileContent,
-  writeTextFileContent,
-} from '../../utils/textFile';
-
-type Phase = 'idle' | 'loading' | 'ready' | 'parse-error' | 'read-error' | 'unsupported';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Immutable deep write; `keys` addresses the node from the JSON root. */
 function setIn(root: unknown, keys: Array<string | number>, value: unknown): unknown {
@@ -302,122 +290,15 @@ function JsonField({ label, value, keys, depth, onChange }: JsonFieldProps): Rea
  * file is still inspectable.
  */
 export function JsonFormView(): React.ReactElement {
-  const activePath = useProjectStore((s) => s.activePath);
+  const doc = useFileDocument(jsonForm);
+  const { path, draft, setDraft, rawText, error, phase, dirty, handleSave } = doc;
   const notify = useUiStore((s) => s.notify);
   const queueTotal = useQueueStore((s) => s.queue.length);
   const queueIndex = useQueueStore((s) => s.index);
   const queuePosition = queueTotal === 0 ? 0 : Math.min(queueIndex + 1, queueTotal);
 
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [draft, setDraft] = useState<unknown>(undefined);
-  const [rawText, setRawText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [baseline, setBaseline] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
-  // 切换编辑器会卸载本组件：离开前把未保存的 JSON 草稿写盘一次。
-  const saveRef = useRef<() => Promise<boolean>>(async () => true);
-
-  const path = activePath;
-  const projectPath = useProjectStore(s=>s.info?.filePath);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    setSaveError(null);
-    setSavedAt(null);
-
-    if (!path) {
-      setPhase('idle');
-      setDraft(undefined);
-      setRawText('');
-      return () => {
-        cancelled = true;
-      };
-    }
-    if (!isJsonLikePath(path)) {
-      setPhase('unsupported');
-      setDraft(undefined);
-      setRawText('');
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setPhase('loading');
-    void readTextFileContent(path)
-      .then((content) => {
-        if (cancelled) return;
-        setRawText(content.text);
-        try {
-          const parsed = JSON.parse(content.text) as unknown;
-          setDraft(parsed);
-          setBaseline(JSON.stringify(parsed));
-          setPhase('ready');
-        } catch (err) {
-          setDraft(undefined);
-          setError(errorMessage(err));
-          setPhase('parse-error');
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setRawText('');
-        setError(errorMessage(err));
-        setPhase('read-error');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [path, reloadToken]);
-
-  const dirty = useMemo(
-    () => phase === 'ready' && draft !== undefined && JSON.stringify(draft) !== baseline,
-    [phase, draft, baseline],
-  );
-
   const updateAt = useCallback((keys: Array<string | number>, value: unknown): void => {
     setDraft((current: unknown) => setIn(current, keys, value));
-  }, []);
-
-  const reload = (): void => {
-    if (dirty && !window.confirm('放弃未保存的修改并重读文件？')) return;
-    setReloadToken((token) => token + 1);
-  };
-
-  const handleSave = async (): Promise<boolean> => {
-    if (!path || phase !== 'ready' || !dirty || saving) return !dirty;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const text = `${JSON.stringify(draft, null, 2)}\n`;
-      if (!projectPath) return false;
-      await writeTextFileContent(path, text, {projectPath, original:rawText});
-      setRawText(text);
-      setBaseline(JSON.stringify(draft));
-      setSavedAt(new Date().toLocaleTimeString());
-      await useProjectStore.getState().refresh();
-      notify('success', 'JSON 已保存', path);
-      return true;
-    } catch (err) {
-      setSaveError(errorMessage(err));
-      notify('error', '保存 JSON 失败', errorMessage(err));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  saveRef.current = handleSave;
-  useDocumentSave(handleSave);
-  useEffect(() => {
-    return () => {
-      // handleSave 内部检查 path / phase / dirty，未修改时不会写盘。
-      void saveRef.current();
-    };
   }, []);
 
   /** Saves the dirty JSON draft, then steps the persisted drawing queue. */
@@ -457,15 +338,7 @@ export function JsonFormView(): React.ReactElement {
 
   return (
     <div className="lh-doc-view">
-      <header className="lh-doc-head">
-        <span className="lh-doc-title">JSON 表单</span>
-        <span className="lh-doc-file" title={path}>
-          {path}
-        </span>
-        {dirty && <span className="lh-doc-badge is-dirty">未保存</span>}
-        {!dirty && savedAt && <span className="lh-doc-badge is-saved">已保存 {savedAt}</span>}
-        {saveError && <span className="lh-doc-badge is-error">{saveError}</span>}
-        <span className="lh-doc-spacer" />
+      <DocumentHeader doc={doc} title="JSON 表单">
         <span className="lh-doc-queue-nav">
           <span className="lh-hint">
             {queueTotal > 0 ? `绘制队列 ${queuePosition} / ${queueTotal}` : '无绘制队列'}
@@ -490,18 +363,7 @@ export function JsonFormView(): React.ReactElement {
           </button>
           <QueueAdvanceActions saveCurrent={async () => !dirty || await handleSave()} />
         </span>
-        <button type="button" className="lh-doc-btn" onClick={reload} disabled={saving}>
-          重新加载
-        </button>
-        <button
-          type="button"
-          className="lh-doc-btn primary"
-          onClick={() => void handleSave()}
-          disabled={!dirty || saving}
-        >
-          {saving ? '保存中…' : '保存'}
-        </button>
-      </header>
+      </DocumentHeader>
 
       <div className="lh-doc-body lh-json-body">
         {phase === 'loading' && (

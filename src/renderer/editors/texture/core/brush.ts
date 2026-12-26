@@ -1,3 +1,4 @@
+import { isRecord } from '@shared/jsonText';
 // Pure data core for the texture editor "brush shape" feature.
 //
 // This module is deliberately free of DOM / Electron / React / third-party
@@ -525,10 +526,6 @@ export function serializeBrushLibrary(brushes: readonly BrushDefinition[]): stri
 export type BrushLibraryParseResult =
   | { ok: true; brushes: BrushDefinition[] }
   | { ok: false; error: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function libraryError(message: string): BrushLibraryParseResult {
   return { ok: false, error: message };

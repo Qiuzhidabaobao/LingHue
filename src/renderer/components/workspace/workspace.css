@@ -58,116 +58,6 @@
   border-bottom: 1px solid var(--lh-ws-frame);
 }
 
-.lh-workspace-brand {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  margin-left: 12px;
-  flex: none;
-}
-
-.lh-workspace-brand-name {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: 0.2px;
-  color: var(--lh-strong-text, #eef2f1);
-  white-space: nowrap;
-}
-
-.lh-workspace-brand-sub {
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1.2;
-  letter-spacing: 0.3px;
-  color: var(--lh-text-weak, #8b949c);
-  white-space: nowrap;
-}
-
-.lh-workspace-menus {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
-.lh-workspace-sep {
-  width: 1px;
-  height: 22px;
-  margin: 0 12px;
-  flex: none;
-  background: var(--lh-ws-sep);
-}
-
-.lh-workspace-menu {
-  position: relative;
-}
-
-.lh-workspace-menu-trigger {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--lh-text-dim, #c9d0d0);
-  font-size: var(--lh-heading);
-  line-height: 1;
-  cursor: pointer;
-}
-
-.lh-workspace-menu-trigger:hover,
-.lh-workspace-menu-trigger[aria-expanded='true'] {
-  background: var(--lh-hover);
-  color: var(--lh-strong-text);
-}
-
-.lh-workspace-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: -6px;
-  z-index: 60;
-  min-width: 216px;
-  padding: 6px;
-  background: var(--lh-panel-bg);
-  border: 1px solid var(--lh-ws-border);
-  border-radius: 8px;
-  box-shadow: var(--lh-shadow);
-}
-
-.lh-workspace-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 28px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--lh-text-dim, #c9d0d0);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.lh-workspace-menu-item:hover {
-  background: var(--lh-hover);
-  color: var(--lh-strong-text);
-}
-
-.lh-workspace-shortcut {
-  color: var(--lh-ws-text-weak);
-  font-size: 12px;
-}
-
-.lh-workspace-menu-divider {
-  height: 1px;
-  margin: 5px 6px;
-  background: var(--lh-ws-border);
-}
-
 .lh-workspace-path {
   min-width: 0;
   max-width: 340px;
@@ -212,16 +102,6 @@
   gap: 14px;
   margin-left: auto;
   flex: none;
-}
-
-.lh-workspace-version-capsule {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 14px;
-  border: 1px solid var(--lh-ws-input-border);
-  border-radius: 6px;
 }
 
 /* Work-mode switch (Java / 基岩) + the active mode's version select. */
@@ -317,12 +197,6 @@
   cursor: default;
 }
 
-.lh-workspace-vlabel {
-  font-size: var(--lh-heading);
-  color: var(--lh-text-dim);
-  white-space: nowrap;
-}
-
 .lh-workspace-select {
   appearance: none;
   -webkit-appearance: none;
@@ -351,14 +225,6 @@
 .lh-workspace-select option {
   background: var(--lh-panel-bg);
   color: var(--lh-ws-text);
-}
-
-.lh-workspace-select-java {
-  width: 160px;
-}
-
-.lh-workspace-select-bedrock {
-  width: 84px;
 }
 
 /* 热测试 + 导出：共用外圆角分段按钮，中间为 1px 平直分隔线。 */
@@ -674,24 +540,6 @@
   min-width: 0;
   border-left: 1px solid var(--lh-ws-frame);
   border-top: 0;
-}
-
-.lh-workspace-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: hidden;
-  background: var(--lh-ws-bg);
-}
-
-/* Keep the three-column frame on the same structural divider colour as the
-   header/tab strip (the embedded tree and sidebar default to var(--lh-border, #243239)). */
-.lh-workspace-body .lh-tree-embedded {
-  border-right-color: var(--lh-ws-frame);
-}
-
-.lh-workspace-body .lh-ws-sidebar {
-  border-left-color: var(--lh-ws-frame);
 }
 
 .lh-editor-host {
@@ -1232,13 +1080,6 @@
   letter-spacing: 0.2px;
 }
 
-.lh-workspace-footer-file {
-  max-width: 58%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .lh-workspace-footer-dirty {
   flex: none;
   color: #e2b455;
@@ -1259,9 +1100,6 @@
 --------------------------------------------------------------------------- */
 
 @media (max-width: 1320px) {
-  .lh-workspace-select-java {
-    width: 136px;
-  }
 
   .lh-workspace-mode-version {
     width: 116px;
@@ -1279,14 +1117,6 @@
 @media (max-width: 1120px) {
   .lh-workspace-brand-sub {
     display: none;
-  }
-
-  .lh-workspace-select-java {
-    width: 112px;
-  }
-
-  .lh-workspace-select-bedrock {
-    width: 72px;
   }
 
   .lh-workspace-mode-version {

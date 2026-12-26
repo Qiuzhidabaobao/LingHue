@@ -1,0 +1,109 @@
+:is(.lh-launch-brand, .lh-workspace-brand) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  margin-left: 12px;
+  flex: none;
+}
+
+:is(.lh-launch-brand-name, .lh-workspace-brand-name) {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  color: var(--lh-strong-text, #eef2f1);
+  white-space: nowrap;
+}
+
+:is(.lh-launch-brand-sub, .lh-workspace-brand-sub) {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.3px;
+  color: var(--lh-text-weak, #8b949c);
+  white-space: nowrap;
+}
+
+:is(.lh-launch-menus, .lh-workspace-menus) {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+:is(.lh-launch-sep, .lh-workspace-sep) {
+  width: 1px;
+  height: 22px;
+  margin: 0 12px;
+  flex: none;
+  background: var(--lh-border, #2c3940);
+}
+
+:is(.lh-launch-menu, .lh-workspace-menu) {
+  position: relative;
+}
+
+:is(.lh-launch-menu-trigger, .lh-workspace-menu-trigger) {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lh-text-dim, #c9d0d0);
+  font-size: var(--lh-heading);
+  line-height: 1;
+  cursor: pointer;
+}
+
+:is(.lh-launch-menu-trigger, .lh-workspace-menu-trigger):hover,
+:is(.lh-launch-menu-trigger, .lh-workspace-menu-trigger)[aria-expanded='true'] {
+  background: var(--lh-hover);
+  color: var(--lh-strong-text);
+}
+
+:is(.lh-launch-dropdown, .lh-workspace-dropdown) {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -6px;
+  z-index: 60;
+  min-width: 216px;
+  padding: 6px;
+  background: var(--lh-panel-bg);
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  box-shadow: var(--lh-shadow);
+}
+
+:is(.lh-launch-menu-item, .lh-workspace-menu-item) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lh-text-dim, #c9d0d0);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.lh-launch-menu-item, .lh-workspace-menu-item):hover {
+  background: var(--lh-hover);
+  color: var(--lh-strong-text);
+}
+
+:is(.lh-launch-shortcut, .lh-workspace-shortcut) {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+}
+
+:is(.lh-launch-menu-divider, .lh-workspace-menu-divider) {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--lh-border, #243239);
+}

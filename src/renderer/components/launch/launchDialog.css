@@ -98,13 +98,6 @@
   outline-offset: 1px;
 }
 
-.lh-launch-dialog-mode-hint {
-  min-width: 0;
-  color: var(--lh-text-dim);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
 .lh-launch-dialog-compat-note {
   margin-top: 4px;
   padding: 8px 10px;
@@ -136,12 +129,6 @@
   font-size: 14px;
   line-height: 1.2;
   color: var(--lh-strong-text);
-}
-
-.lh-launch-dialog-hint {
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--lh-text-dim);
 }
 
 /* Composite “最低版本 | 1.21.1 最高版本 | 1.21.1” control from the design. */

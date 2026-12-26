@@ -4,23 +4,6 @@ export async function decodePng(bytes: Uint8Array): Promise<ImageBitmap> {
   return createImageBitmap(imageBlob(bytes, 'image/png'));
 }
 
-export async function decodeImageElement(bytes: Uint8Array): Promise<HTMLImageElement> {
-  const url = bytesToObjectUrl(bytes);
-  try {
-    const image = new Image();
-    image.decoding = 'async';
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('图片解码失败'));
-      image.src = url;
-    });
-    return image;
-  } finally {
-    // The element keeps its own decoded copy after load.
-    URL.revokeObjectURL(url);
-  }
-}
-
 function imageBlob(bytes: Uint8Array, type: string): Blob {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);

@@ -7,7 +7,7 @@
 // This module is pure data/function code (no fs / DOM / Electron) so the main
 // process, the renderer and the tests can share it.
 
-import type { JavaVersionEntry, VersionData } from '@shared/types';
+import type { VersionData } from '@shared/types';
 
 export function numericParts(versionId: string): number[] {
   return versionId
@@ -45,13 +45,6 @@ export function versionOrder(versions: VersionData, versionId: string): number |
   const lower = list.filter((entry) => compareVersionIds(entry.id, versionId) <= 0);
   if (lower.length === 0) return null;
   return Math.max(...lower.map((entry) => entry.order));
-}
-
-/** The newest known entry at or below `versionId` (falls back to the oldest). */
-export function nearestJavaEntry(versions: VersionData, versionId: string): JavaVersionEntry | undefined {
-  const sorted = [...versions.java].sort((a, b) => a.order - b.order);
-  const lower = sorted.filter((entry) => compareVersionIds(entry.id, versionId) <= 0);
-  return lower[lower.length - 1] ?? sorted[0];
 }
 
 /**

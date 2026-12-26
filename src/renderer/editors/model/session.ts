@@ -1,3 +1,5 @@
+import { askRecovery } from '../../utils/documentRecovery';
+import { createRecovery, draftKey } from '../../utils/recoveryStore';
 // Editor session for the M7 model / blockstate editor.
 //
 // The session owns the in-memory document, its undo/redo stack, the selection
@@ -170,6 +172,27 @@ let validateTimer: ReturnType<typeof setTimeout> | null = null;
 let validateToken = 0;
 let loadingPath: string | null = null;
 let loadToken = 0;
+let checkpoint: ReturnType<typeof createRecovery> | undefined;
+let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushModelDraft() {
+  clearTimeout(checkpointTimer);
+  checkpointTimer = undefined;
+  const state = useModelSession.getState();
+  if (!checkpoint || !state.dirty || state.loading || state.textureDraft) return;
+  try {
+    if (state.model) checkpoint.edit(serializeModelWithRaw(state.model, state.rawJson));
+    else if (state.blockstate) checkpoint.edit(serializeBlockstateWithRaw(state.blockstate, state.rawJson));
+    checkpoint.flush();
+  } catch {
+    useUiStore.getState().notify('warning', '模型草稿写入失败，请手动保存');
+  }
+}
+
+function detachCheckpoint() {
+  flushModelDraft();
+  checkpoint = undefined;
+}
 let deleteSequence = 0;
 
 /**
@@ -471,6 +494,33 @@ const EMPTY_STATE = {
   createTargetPath: null,
 };
 
+function stepHistory(from: Snapshot[], to: Snapshot[]): void {
+  const snapshot = from.pop();
+  if (!snapshot) return;
+  const state = useModelSession.getState();
+  to.push(snapshotOf(state));
+  lastHistoryKey = '';
+  lastHistoryAt = 0;
+  useModelSession.setState({
+    ...restoreFaceSelection(state, snapshot),
+    model: snapshot.model,
+    blockstate: snapshot.blockstate,
+    rawJson: snapshot.rawJson,
+    sourceText: snapshot.sourceText,
+    dirty: true,
+    dragPreview: null,
+    dragging: false,
+    undoDepth: past.length,
+    redoDepth: future.length,
+    rebuildNonce: state.rebuildNonce + 1,
+    selectedElement:
+      snapshot.model?.elements && snapshot.model.elements.length > 0
+        ? Math.min(Math.max(state.selectedElement, 0), snapshot.model.elements.length - 1)
+        : -1,
+  });
+  useModelSession.getState().refreshValidation();
+}
+
 export const useModelSession = create<ModelSessionState>((set, get) => ({
   ...EMPTY_STATE,
 
@@ -496,6 +546,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
         return;
       }
     }
+    detachCheckpoint();
     const token = ++loadToken;
     ++validateToken;
     loadingPath = null;
@@ -528,7 +579,15 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
         zoom: '—',
         coords: '—',
       });
-      const text = new TextDecoder('utf-8').decode(bytes);
+      const original = new TextDecoder('utf-8').decode(bytes);
+      let text = original;
+      if (root && !generated && typeof window !== 'undefined') {
+        const warn = () => useUiStore.getState().notify('warning', '模型草稿不可用，请手动保存', path);
+        try {
+          checkpoint = createRecovery(draftKey(root, path, 'model'), original, window.localStorage, warn);
+          text = checkpoint.restore((changed, time) => askRecovery(path, changed, time), true);
+        } catch { warn(); }
+      }
       let raw: unknown = null;
       let model: JavaModel | null = null;
       let blockstate: BlockstateFile | null = null;
@@ -557,11 +616,11 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
         model,
         blockstate,
         textureDraft: generated?.draft ?? null,
-        diskText: generated ? null : text,
+        diskText: generated ? null : original,
         rawJson: model || blockstate ? raw : null,
         sourceText: text,
         error,
-        dirty: false,
+        dirty: !error && text !== original,
         lastSavedAt: null,
         selectedElement,
         selectedFace: selectedFaces[0],
@@ -609,6 +668,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   },
 
   reset() {
+    detachCheckpoint();
     loadToken += 1;
     loadingPath = null;
     if (validateTimer) {
@@ -662,12 +722,18 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
         ? serializeModelWithRaw(state.model, state.rawJson)
         : serializeBlockstateWithRaw(state.blockstate!, state.rawJson);
     const generation = loadToken;
+    const savingCheckpoint = checkpoint;
     set({ saving: true, error: null });
     try {
       await api.project.writeFile(state.path, new TextEncoder().encode(text), {
         projectPath: info.filePath,
         original: state.textureDraft ? null : state.diskText,
       });
+      if (savingCheckpoint && generation === loadToken) {
+        if (get().model !== state.model || get().blockstate !== state.blockstate) flushModelDraft();
+        else savingCheckpoint.edit(text);
+        savingCheckpoint.saved(text);
+      }
       if (generation !== loadToken) return true;
       if (get().path !== state.path) {
         set({ saving: false });
@@ -741,59 +807,8 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     }
   },
 
-  undo() {
-    const state = get();
-    if (past.length === 0) return;
-    const snapshot = past.pop()!;
-    future.push(snapshotOf(state));
-    lastHistoryKey = '';
-    lastHistoryAt = 0;
-    set({
-      ...restoreFaceSelection(state, snapshot),
-      model: snapshot.model,
-      blockstate: snapshot.blockstate,
-      rawJson: snapshot.rawJson,
-      sourceText: snapshot.sourceText,
-      dirty: true,
-      dragPreview: null,
-      dragging: false,
-      undoDepth: past.length,
-      redoDepth: future.length,
-      rebuildNonce: state.rebuildNonce + 1,
-      selectedElement:
-        snapshot.model?.elements && snapshot.model.elements.length > 0
-          ? Math.min(Math.max(state.selectedElement, 0), snapshot.model.elements.length - 1)
-          : -1,
-    });
-    get().refreshValidation();
-  },
-
-  redo() {
-    const state = get();
-    if (future.length === 0) return;
-    const snapshot = future.pop()!;
-    past.push(snapshotOf(state));
-    lastHistoryKey = '';
-    lastHistoryAt = 0;
-    set({
-      ...restoreFaceSelection(state, snapshot),
-      model: snapshot.model,
-      blockstate: snapshot.blockstate,
-      rawJson: snapshot.rawJson,
-      sourceText: snapshot.sourceText,
-      dirty: true,
-      dragPreview: null,
-      dragging: false,
-      undoDepth: past.length,
-      redoDepth: future.length,
-      rebuildNonce: state.rebuildNonce + 1,
-      selectedElement:
-        snapshot.model?.elements && snapshot.model.elements.length > 0
-          ? Math.min(Math.max(state.selectedElement, 0), snapshot.model.elements.length - 1)
-          : -1,
-    });
-    get().refreshValidation();
-  },
+  undo() { stepHistory(past, future); },
+  redo() { stepHistory(future, past); },
 
   selectElement(index) {
     const state = get();
@@ -954,7 +969,7 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
     get().refreshValidation();
   },
 
-  beginDrag(index) {
+  beginDrag() {
     const state = get();
     if (!state.model) return;
     dragSnapshot = snapshotOf(state);
@@ -1056,21 +1071,6 @@ export const useModelSession = create<ModelSessionState>((set, get) => ({
   },
 }));
 
-/** Project model references for dropdowns (`block/stone`, `mymod:block/foo`). */
-export function useProjectModelNames(): string[] {
-  const files = useProjectStore((s) => s.info?.files);
-  return useMemo(() => {
-    const names = new Set<string>();
-    for (const file of files ?? []) {
-      const match = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(file.path);
-      if (!match) continue;
-      const [, ns, name] = match;
-      names.add(ns === 'minecraft' ? name : `${ns}:${name}`);
-    }
-    return [...names].sort((a, b) => a.localeCompare(b));
-  }, [files]);
-}
-
 /** Apply one absolute mapping to the selection in a single undo step. */
 export function editFaceMapping(edit: MappingEdit, names?: FaceName[], historyKey?: string): void {
   const state = useModelSession.getState();
@@ -1115,7 +1115,15 @@ function rememberModelSelection() {
   } });
 }
 
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('blur', flushModelDraft);
+  window.addEventListener('pagehide', flushModelDraft);
+}
 useModelSession.subscribe((state, old) => {
+  if (checkpoint && state.dirty && !state.loading &&
+      (state.model !== old.model || state.blockstate !== old.blockstate || state.diskText !== old.diskText)) {
+    checkpointTimer ??= setTimeout(flushModelDraft, 1200);
+  }
   if (state.selectedElement !== old.selectedElement || state.selectedFaces !== old.selectedFaces ||
       state.model?.elements?.length !== old.model?.elements?.length) rememberModelSelection();
 });

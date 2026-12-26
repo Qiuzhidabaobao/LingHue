@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { bresenham, clampRect } from '../core/pixels';
+import { bresenham } from '../core/pixels';
 import type { Point } from '../core/types';
 import {
   BRUSH_MIN_SIZE,
@@ -283,11 +283,3 @@ export const useBrushEditorStore = create<BrushEditorState>((set, get) => ({
     return { ok: true, brush };
   },
 }));
-
-/** Square draft mask helpers used by the on-screen preview. */
-export function draftCell(draft: BrushDraft | null, x: number, y: number): boolean {
-  if (!draft) return false;
-  const rect = clampRect({ x, y, w: 1, h: 1 }, draft.size, draft.size);
-  if (!rect) return false;
-  return draft.alpha[y * draft.size + x] > 0;
-}

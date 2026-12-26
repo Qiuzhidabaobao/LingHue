@@ -313,11 +313,6 @@
   box-shadow: inset 0 0 0 1px rgba(99, 168, 232, 0.32);
 }
 
-.lh-gallery-more {
-  width: 100%;
-  margin-top: 2px;
-}
-
 /* ==========================================================================
    Embedded mode (workspace left pane, design image 1)
    WorkspaceTabs owns the top tabs, so this pane is only the tree itself:
@@ -676,11 +671,6 @@
   padding: 16px 10px;
   color: var(--lh-text-weak, #7b8186);
   line-height: 1.7;
-}
-
-.lh-tree-embedded .lh-gallery-more {
-  border-radius: 3px;
-  font-size: 11px;
 }
 
 /* ---------- asset drag sources (project tree rows + texture gallery tiles) ----------

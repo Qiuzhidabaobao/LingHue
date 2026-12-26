@@ -1,18 +1,17 @@
 import { createThumbnailCache } from '../../utils/thumbnailCache';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProgressState } from '@shared/types';
 import { displayQueueState, type DrawQueueBoardItem } from '@shared/drawQueue';
 import { displayTexturePath } from '../../queue/buildQueue';
 
-const MAX_ROWS = 400;
-/** §4.5-3: only load thumbnails for roughly one screenful. */
-const MAX_THUMBS = 60;
+const PAGE_SIZE = 48;
 const thumbCache = createThumbnailCache(140);
 
 function QueueThumb({ item }: { item: DrawQueueBoardItem }): React.ReactElement {
   // Missing project files fall back to the read-only vanilla reference image.
   const source: 'project' | 'reference' = item.inProject ? 'project' : 'reference';
   const key = `${source}:${item.path}@${item.hash}`;
+  const placeholder = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string | null>(() => thumbCache.get(key));
   useEffect(() => {
     let alive = true;
@@ -23,14 +22,22 @@ function QueueThumb({ item }: { item: DrawQueueBoardItem }): React.ReactElement 
         alive = false;
       };
     }
-    void thumbCache.load(key, item.path, source).then((result) => {
-      if (alive) setUrl(result);
-    });
+    const node = placeholder.current;
+    if (!node || thumbCache.get(key)) return;
+    const observer = new IntersectionObserver(entries => {
+      if (!alive || !entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void thumbCache.load(key, item.path, source).then(result => {
+        if (alive) setUrl(result);
+      });
+    }, {root: node.closest('.lh-qb-table-wrap'), rootMargin: '80px'});
+    observer.observe(node);
     return () => {
       alive = false;
+      observer.disconnect();
     };
   }, [key, item.path, source]);
-  if (!url) return <span className="lh-qb-thumb" />;
+  if (!url) return <span ref={placeholder} className="lh-qb-thumb" />;
   return <img className="lh-qb-thumb" src={url} alt="" draggable={false} />;
 }
 
@@ -66,13 +73,17 @@ export function ProgressTable({
   onOpen,
   onChangeState,
 }: ProgressTableProps): React.ReactElement {
+  const [requested, setPage] = useState(0);
+  const pages = Math.ceil(items.length / PAGE_SIZE);
+  const page = Math.max(0, Math.min(requested, pages - 1));
+  useEffect(() => { if (requested !== page) setPage(page); }, [page, requested]);
   if (items.length === 0) {
-    return <div className="lh-empty-note">当前筛选没有队列项目。</div>;
+    return <div className="lh-empty-note">当前筛选没有匹配的资源。</div>;
   }
-  const rows = items.slice(0, MAX_ROWS);
+  const rows = items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (
     <>
-      <div className="lh-qb-table-wrap">
+      <div className="lh-qb-table-wrap" key={page}>
         <table className="lh-table lh-qb-table">
           <thead>
             <tr>
@@ -82,7 +93,7 @@ export function ProgressTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((item, position) => {
+            {rows.map((item) => {
               const displayState = displayQueueState(item);
               return (
                 <tr
@@ -94,7 +105,7 @@ export function ProgressTable({
                   }`}
                   onClick={() => onOpen(item.path)}
                 >
-                  <td>{position < MAX_THUMBS ? <QueueThumb item={item} /> : null}</td>
+                  <td><QueueThumb key={String(item.inProject) + item.hash} item={item} /></td>
                   <td className="mono">
                     {displayBoardPath(item.path)}
                     {!item.inProject && (
@@ -124,9 +135,11 @@ export function ProgressTable({
           </tbody>
         </table>
       </div>
-      {items.length > MAX_ROWS && (
-        <div className="lh-hint">
-          显示前 {MAX_ROWS} 项，共 {items.length} 项。
+      {pages > 1 && (
+        <div className="lh-row" style={{gap:8}}>
+          <button className="lh-btn sm" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
+          <span className="lh-hint">第 {page + 1} / {pages} 页 · 共 {items.length} 项</span>
+          <button className="lh-btn sm" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>下一页</button>
         </div>
       )}
     </>

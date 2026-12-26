@@ -1,3 +1,4 @@
+import { numericParts } from '@shared/export/versionOrder';
 import { promises as fs, readdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -69,13 +70,6 @@ interface BedrockVanillaCacheFile {
   checkedAt: number;
   fingerprint: string;
   index: BedrockVanillaIndex;
-}
-
-function numericParts(version: string): number[] {
-  return version
-    .split(/[^0-9]+/)
-    .filter((part) => part.length > 0)
-    .map(Number);
 }
 
 export function compareBedrockVersions(a: string, b: string): number {

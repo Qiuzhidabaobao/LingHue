@@ -1,3 +1,4 @@
+import { EyeIcon } from '../ui/EyeIcon';
 import { BrushProperties } from '../../editors/brush/BrushEditor';
 import { useBrushEditorStore } from '../../editors/texture/state/brushEditorStore';
 import { useEffect, useRef, useState } from 'react';
@@ -866,26 +867,6 @@ function SidebarLayerThumb({
       height={44}
       className={`lh-ws-layer-thumb ${layer.visible ? '' : 'off'}`}
     />
-  );
-}
-
-function EyeIcon({ off }: { off?: boolean }): React.ReactElement {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="20"
-      height="20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
-      <circle cx="12" cy="12" r="2.6" />
-      {off ? <path d="M4 20 20 4" /> : null}
-    </svg>
   );
 }
 

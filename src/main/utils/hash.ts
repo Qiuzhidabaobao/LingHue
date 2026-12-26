@@ -10,8 +10,3 @@ export async function hashFile(filePath: string): Promise<string> {
   const data = await fs.readFile(filePath);
   return hashBytes(data);
 }
-
-/** Short hash used for human-facing ids (never for content addressing). */
-export function shortHash(hash: string, length = 8): string {
-  return hash.slice(0, length);
-}

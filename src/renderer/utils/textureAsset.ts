@@ -62,13 +62,6 @@ export async function inspectProjectTexture(path: string): Promise<TextureConten
   }
 }
 
-/** True when the project texture exists and every pixel is fully transparent. */
-export async function isProjectTextureEmpty(path: string): Promise<boolean | null> {
-  const info = await inspectProjectTexture(path);
-  if (!info) return null;
-  return !info.hasContent;
-}
-
 /** Reads a project PNG as raw RGBA (used by canvas paste). */
 export async function readProjectTextureImage(path: string): Promise<RgbaImage> {
   const bytes = toBytes(await api.project.readFile(path));

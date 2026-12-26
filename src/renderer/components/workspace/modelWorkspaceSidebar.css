@@ -363,38 +363,6 @@
   background: var(--mws-sep);
 }
 
-/* ---------- face direction buttons ---------- */
-
-.lh-mws-faces {
-  flex: 0 0 38px;
-  height: 38px;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 0 10px;
-  border-bottom: 1px solid var(--mws-border);
-}
-
-.lh-mws-face-btn {
-  height: 38px;
-  padding: 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--mws-dim);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.lh-mws-face-btn:hover {
-  color: #ffffff;
-}
-
-.lh-mws-face-btn.active {
-  color: #ffffff;
-  border-bottom-color: var(--mws-sage);
-  background: rgba(123, 143, 140, 0.08);
-}
-
 /* ---------- face panel (元素 → 贴图 / 属性 → 面属性) ---------- */
 
 /* The draggable split divider draws the line; no extra border here. */
@@ -409,24 +377,6 @@
   flex: 0 0 auto;
   overflow: visible;
   padding: 0;
-}
-
-.lh-mws-facepanel-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.lh-mws-facepanel-title {
-  font-size: 13px;
-  color: var(--mws-text);
-}
-
-.lh-mws-facepanel-hint {
-  font-size: 10.5px;
-  color: var(--mws-faint);
-  text-align: right;
 }
 
 .lh-mws-face-row {
@@ -697,153 +647,6 @@
   bottom: -4px;
 }
 
-.lh-mws-pick-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 10.5px;
-  line-height: 1.45;
-  color: var(--mws-faint);
-}
-
-.lh-mws-pick-hint {
-  min-width: 0;
-}
-
-.lh-mws-pick-uv {
-  color: var(--mws-dim);
-  word-break: break-all;
-}
-
-/* ---------- big face preview ---------- */
-
-.lh-mws-preview-wrap {
-  /* basis 0 so the texture's intrinsic aspect ratio (e.g. a 16×64 animated
-     strip) can never squeeze the element list. */
-  flex: 1 1 0;
-  min-height: 110px;
-  max-height: 360px;
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lh-mws-preview-wrap.is-compact {
-  flex: 0 0 auto;
-  height: 210px;
-  min-height: 0;
-}
-
-.lh-mws-face-preview {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  overflow: hidden;
-  border: 1px solid var(--mws-border);
-  background: var(--mws-bg-3);
-}
-
-.lh-mws-face-preview.is-ready {
-  background:
-    conic-gradient(#14222b 0 25%, #0d1a23 0 50%, #14222b 0 75%, #0d1a23 0) 0 0 / 16px 16px;
-}
-
-/* Absolute so the bitmap never contributes to the flex item's intrinsic size. */
-.lh-mws-face-preview.is-ready img {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
-
-/* Animated PNG strip (16×64 …): show the first frame like the in-game face. */
-.lh-mws-face-preview.is-ready.is-strip img {
-  object-fit: cover;
-  object-position: center top;
-}
-
-.lh-mws-face-preview.is-loading {
-  color: var(--mws-faint);
-}
-
-/* White square = project image placeholder (missing texture). */
-.lh-mws-face-preview.is-missing {
-  background: #ffffff;
-  border-color: #c7cfce;
-}
-
-.lh-mws-face-preview.is-missing .lh-mws-face-preview-note {
-  color: #5a666a;
-  font-size: 12px;
-}
-
-.lh-mws-face-preview-note {
-  font-size: 12px;
-  color: var(--mws-faint);
-}
-
-.lh-mws-face-preview-note.is-small {
-  font-size: 10.5px;
-}
-
-.lh-mws-face-preview-code {
-  max-width: 90%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  font-size: 11px;
-  color: var(--mws-faint);
-}
-
-.lh-mws-face-preview.is-missing .lh-mws-face-preview-code {
-  color: #5a666a;
-}
-
-.lh-mws-preview-bar {
-  flex: 0 0 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 16px 8px;
-}
-
-.lh-mws-face-tag {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 4px;
-  border: 1px solid var(--mws-border);
-  border-radius: 2px;
-  font-size: 11px;
-  color: var(--mws-dim);
-}
-
-.lh-mws-preview-ref {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  font-size: 11px;
-  color: var(--mws-faint);
-}
-
 .lh-mws-icon-btn {
   flex: 0 0 auto;
   height: 24px;
@@ -875,11 +678,6 @@
   color: #d9a154;
 }
 
-.lh-mws-icon-count {
-  font-size: 10px;
-  font-family: Consolas, 'Cascadia Mono', monospace;
-}
-
 /* ---------- 元素 → 面属性 compact editor ---------- */
 
 .lh-mws-face-panel {
@@ -888,152 +686,6 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 12px 16px 14px;
-}
-
-.lh-mws-fp {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.lh-mws-fp-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 14px;
-  color: var(--mws-text);
-}
-
-.lh-mws-fp-sep {
-  margin: 0 6px;
-  color: var(--mws-sep);
-}
-
-.lh-mws-fp-count {
-  padding: 0 4px;
-  border: 1px solid rgba(108, 192, 125, 0.4);
-  border-radius: 2px;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: #8fd29c;
-}
-
-.lh-mws-fp-deleted {
-  font-size: 10.5px;
-  color: #d98a8d;
-}
-
-.lh-mws-fp-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.lh-mws-mini-btn {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 3px;
-  background: transparent;
-  color: var(--mws-dim);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.lh-mws-mini-btn:hover:not(:disabled) {
-  border-color: var(--mws-sage);
-  color: #ffffff;
-}
-
-.lh-mws-mini-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.lh-mws-fp-hint {
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: var(--mws-faint);
-}
-
-.lh-mws-fp-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.lh-mws-fp-label {
-  flex: 0 0 34px;
-  font-size: 12.5px;
-  color: var(--mws-faint);
-}
-
-.lh-mws-uv {
-  flex: 1 1 auto;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.lh-mws-uv-cell {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.lh-mws-uv-label {
-  flex: 0 0 auto;
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  font-size: 9px;
-  line-height: 1;
-  color: var(--mws-faint);
-}
-
-.lh-mws-uv-input {
-  width: 100%;
-  min-width: 0;
-  text-align: center;
-  padding: 0 2px;
-}
-
-.lh-mws-fp-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.lh-mws-fp-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--mws-faint);
-}
-
-.lh-mws-fp-field .lh-mws-select,
-.lh-mws-fp-field .lh-mws-input {
-  width: 100%;
-  min-width: 0;
-}
-
-.lh-mws-danger-btn {
-  align-self: flex-start;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid rgba(226, 104, 108, 0.45);
-  border-radius: 3px;
-  background: transparent;
-  color: #d98a8d;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.lh-mws-danger-btn:hover {
-  background: rgba(226, 104, 108, 0.14);
-  color: #f0a1a4;
 }
 
 /* ---------- texture slots ---------- */
@@ -1089,65 +741,6 @@
   font-family: Consolas, 'Cascadia Mono', monospace;
   font-size: 10.5px;
   color: var(--mws-faint);
-}
-
-.lh-mws-slot-badge {
-  flex: 0 0 auto;
-  padding: 1px 5px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 3px;
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: var(--mws-dim);
-  white-space: nowrap;
-}
-
-/* ---------- #particle (block-break particle) slot ---------- */
-
-.lh-mws-slot-particle {
-  height: 34px;
-  background: rgba(108, 192, 125, 0.04);
-}
-
-.lh-mws-slot-particle:hover {
-  background: rgba(108, 192, 125, 0.09);
-}
-
-.lh-mws-slot-particle .lh-mws-slot-badge {
-  border-color: rgba(108, 192, 125, 0.45);
-  color: #8fd29c;
-}
-
-.lh-mws-slot-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 24px;
-  padding: 0 5px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 2px;
-  background: var(--mws-bg-2);
-  color: var(--mws-text);
-  font-size: 10.5px;
-  outline: none;
-}
-
-.lh-mws-slot-input:focus {
-  border-color: #6cc07d;
-}
-
-.lh-mws-slot-input::placeholder {
-  color: #8a9398;
-}
-
-.lh-mws-slot-inherit {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 2px;
-  font-size: 9.5px;
-  line-height: 1.5;
-  color: var(--mws-faint);
-  white-space: nowrap;
 }
 
 .lh-mws-thumb {
@@ -1306,9 +899,7 @@
 }
 
 /* 下拉弹层显式指定前景/背景，避免 option 继承半透明背景后文字过暗。 */
-.lh-mws-select option,
-.lh-mws-cell-select option,
-.lh-mws-slot-particle-select option {
+.lh-mws-select option {
   background: var(--mws-bg-2);
   color: var(--mws-text);
 }
@@ -1344,126 +935,6 @@
   line-height: 1.5;
   color: var(--mws-dim);
   word-break: break-all;
-}
-
-.lh-mws-props-preview {
-  padding-bottom: 12px;
-}
-
-.lh-mws-props-preview .lh-mws-note {
-  padding: 0 16px;
-}
-
-/* ---------- face table ---------- */
-
-.lh-mws-facetable {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 12px 10px;
-}
-
-.lh-mws-facetable-head,
-.lh-mws-facetable-row {
-  display: grid;
-  grid-template-columns: 20px 34px minmax(0, 1fr) 24px 56px;
-  align-items: center;
-  column-gap: 4px;
-}
-
-.lh-mws-facetable-head {
-  height: 22px;
-  padding: 0 2px;
-  font-size: 9.5px;
-  line-height: 1;
-  color: var(--mws-faint);
-  text-align: center;
-  white-space: nowrap;
-}
-
-.lh-mws-facetable-head span:nth-child(3) {
-  text-align: left;
-  padding-left: 3px;
-}
-
-.lh-mws-facetable-row {
-  height: 32px;
-  padding: 0 2px;
-  border-top: 1px solid var(--mws-border);
-}
-
-.lh-mws-facetable-row:last-child {
-  border-bottom: 1px solid var(--mws-border);
-}
-
-.lh-mws-facetable-row.is-deleted .lh-mws-facetable-face {
-  color: #8a9398;
-}
-
-.lh-mws-facetable-face {
-  font-size: 12.5px;
-  color: var(--mws-dim);
-  text-align: center;
-}
-
-.lh-mws-cell-check {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lh-mws-cell-check input[type='checkbox'] {
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  accent-color: var(--mws-sage);
-  cursor: pointer;
-}
-
-.lh-mws-cell-check input[type='checkbox']:disabled {
-  cursor: default;
-}
-
-.lh-mws-cell-input {
-  width: 100%;
-  min-width: 0;
-  height: 22px;
-  padding: 0 4px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 2px;
-  background: var(--mws-bg-2);
-  color: var(--mws-dim);
-  font-size: 10.5px;
-  outline: none;
-}
-
-.lh-mws-cell-input:focus {
-  border-color: var(--mws-sage);
-  color: var(--mws-text);
-}
-
-.lh-mws-cell-input:disabled {
-  color: #7f8a8e;
-  background: #081218;
-}
-
-.lh-mws-cell-select {
-  width: 100%;
-  min-width: 0;
-  height: 22px;
-  padding: 0 1px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 2px;
-  background: var(--mws-bg-2);
-  color: var(--mws-dim);
-  font-size: 10.5px;
-  outline: none;
-  cursor: pointer;
-}
-
-.lh-mws-cell-select:disabled {
-  color: #7f8a8e;
-  background: #081218;
-  cursor: default;
 }
 
 /* ---------- issues / status ---------- */
@@ -1881,35 +1352,6 @@
   cursor: default;
 }
 
-.lh-mws-face-emission {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 9px;
-}
-
-.lh-mws-face-emission-label {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--mws-dim);
-}
-
-.lh-mws-face-emission .lh-mws-input {
-  width: 58px;
-  height: 26px;
-  padding: 0 5px;
-  border-color: var(--mws-sep);
-  background: rgba(0, 0, 0, 0.12);
-  color: var(--mws-text);
-  font-size: 11px;
-}
-
-.lh-mws-face-emission-hint {
-  margin-left: auto;
-  font-size: 10.5px;
-  color: var(--mws-faint);
-}
-
 /* Texture area right-click wrapper + import/create dialogs */
 .lh-mws-texture-area {
   display: contents;
@@ -1950,23 +1392,6 @@
   background: rgba(0, 0, 0, 0.12);
   color: var(--mws-text);
   font-size: 11px;
-}
-
-.lh-mws-slot-particle-select {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 25px;
-  padding: 0 4px;
-  border: 1px solid var(--mws-sep);
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.12);
-  color: var(--mws-text);
-  font-size: 11px;
-}
-
-.lh-mws-slot-particle-select:focus {
-  border-color: #6cc07d;
-  outline: none;
 }
 
 /* Per-texture particle selector: hidden until the row is hovered. */

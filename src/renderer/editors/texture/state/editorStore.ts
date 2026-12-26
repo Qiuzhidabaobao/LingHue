@@ -4,13 +4,14 @@ import type {
   BlendMode,
   BrushMask,
   BrushSize,
+  Point,
   RgbaImage,
   SelectionMask,
   SymmetryMode,
 } from '../core/types';
 import {
   blitImageOver,
-  createImage,
+  cloneImage,
   diffBounds,
   extractPaletteFromImage,
   fillWithSymmetry,
@@ -182,7 +183,7 @@ export interface TextureEditorState {
   /** Snapshots the active layer for a gradient drag / click. */
   gradientBegin(): void;
   /** Re-rasterises the gradient from the drag endpoints (live preview). */
-  gradientTo(from: { x: number; y: number }, to: { x: number; y: number }): void;
+  gradientTo(from: Point, to: Point): void;
   /** Fills the selection (or current frame) using the panel angle. */
   gradientToAngle(): void;
   /** Commits the gradient drag as one undo entry. */
@@ -208,10 +209,10 @@ export interface TextureEditorState {
 
   beginStroke(layerIds?: string[]): void;
   paintAt(x: number, y: number, mode: 'paint' | 'erase'): void;
-  paintSegment(from: { x: number; y: number }, to: { x: number; y: number }, mode: 'paint' | 'erase'): void;
-  strokeLineEnd(from: { x: number; y: number }, to: { x: number; y: number }, mode: 'paint' | 'erase'): void;
-  strokeRectEnd(from: { x: number; y: number }, to: { x: number; y: number }, filled: boolean): void;
-  strokeEllipseEnd(from: { x: number; y: number }, to: { x: number; y: number }, filled: boolean): void;
+  paintSegment(from: Point, to: Point, mode: 'paint' | 'erase'): void;
+  strokeLineEnd(from: Point, to: Point, mode: 'paint' | 'erase'): void;
+  strokeRectEnd(from: Point, to: Point, filled: boolean): void;
+  strokeEllipseEnd(from: Point, to: Point, filled: boolean): void;
   fillAt(x: number, y: number): void;
   moveBegin(): void;
   moveTo(dx: number, dy: number): void;
@@ -539,6 +540,110 @@ function applyGradientVector(state: TextureEditorState, vector: GradientVector):
   return rect;
 }
 
+// Paste, duplicate and new layer share a single undoable insertion.
+function insertLayer(doc: TextureDoc, layer: EditorLayer, label: string, source?: EditorLayer) {
+  const previous = doc.activeLayerId;
+  const index = source ? doc.layers.indexOf(source) : doc.layers.findIndex(item => item.id === previous);
+  const position = index < 0 ? doc.layers.length : index + 1;
+  doc.layers.splice(position, 0, layer);
+  doc.activeLayerId = layer.id;
+  useTextureEditorStore.setState({ selectedLayerIds: [layer.id] });
+  invalidateComposite(doc);
+  pushCommand(label, layer.image.data.byteLength, () => {
+    const at = doc.layers.findIndex(item => item.id === layer.id);
+    if (at >= 0) doc.layers.splice(at, 1);
+    doc.activeLayerId = previous;
+    if (!source) ensureActiveLayer(doc);
+    invalidateComposite(doc);
+  }, () => {
+    if (!doc.layers.some(item => item.id === layer.id)) doc.layers.splice(position, 0, layer);
+    doc.activeLayerId = layer.id;
+    invalidateComposite(doc);
+  });
+}
+
+function resetDocument(loadState: 'loading' | 'error' | 'idle', error: string | null = null) {
+  if (loadState !== 'error') flushCompareSettings();
+  history.clear();
+  strokeCapture = null;
+  useTextureEditorStore.setState(prev => ({
+    doc: null,
+    loadState, error,
+    ...(loadState === 'error' ? {} : { reference: null, referenceState: 'idle' as const }),
+    revision: prev.revision + 1,
+    canvasTick: prev.canvasTick + 1,
+    historyInfo: historyInfo(),
+    selectedLayerIds: [],
+    selection: null,
+  }));
+}
+
+function stepHistory(direction: 'undo' | 'redo') {
+  const { doc } = useTextureEditorStore.getState();
+  if (!doc || !history[direction]()) return;
+  doc.dirty = true;
+  useTextureEditorStore.setState(prev => ({
+    revision: prev.revision + 1,
+    canvasTick: prev.canvasTick + 1,
+    historyInfo: historyInfo(),
+    selectedLayerIds: reconcileSelection(doc, prev.selectedLayerIds),
+  }));
+}
+
+function recordLayerChange<K extends 'visible' | 'opacity' | 'blend'>(
+  doc: TextureDoc, id: string, key: K, before: EditorLayer[K], after: EditorLayer[K], label: string,
+) {
+  const apply = (value: EditorLayer[K]) => {
+    // Structural undo can replace the layer instance, so look it up by ID each time.
+    const layer = doc.layers.find(item => item.id === id);
+    if (layer) layer[key] = value;
+    invalidateComposite(doc);
+  };
+  pushCommand(label, 0, () => apply(before), () => apply(after));
+}
+
+function paintStroke(state: TextureEditorState, mode: 'paint' | 'erase',
+  from: Point, to?: Point) {
+  const doc = state.doc;
+  if (!doc) return;
+  const layer = activeLayer(doc);
+  if (!layer) return;
+  const options = {
+    wrap: state.tilePreview ? state.wrap : undefined,
+    area: activeFrameBounds(doc),
+    size: state.brushSize,
+    color: hexRgba(state.color),
+    mode,
+    symmetry: state.symmetry,
+    ...paintOptionsFor(state),
+  };
+  const rect = to ? paintLine(layer.image, from, to, options) : paintPoint(layer.image, from.x, from.y, options);
+  if (!rect) return;
+  applyStrokeRect(doc, layer, rect);
+  bumpCanvas();
+}
+
+function drawShape(state: TextureEditorState, paint: typeof paintRect, label: string,
+  from: Point, to: Point, filled: boolean) {
+  const doc = state.doc;
+  if (!doc) return;
+  const layer = activeLayer(doc);
+  if (!layer) return;
+  state.beginStroke();
+  const rect = paint(layer.image, from, to, {
+    area: activeFrameBounds(doc),
+    size: state.brushSize,
+    color: hexRgba(state.color),
+    mode: 'paint',
+    symmetry: state.symmetry,
+    filled,
+    ...paintOptionsFor(state),
+  });
+  applyStrokeRect(doc, layer, rect);
+  endStrokeInternal(filled ? '填充' + label : label);
+  state.useColor(state.color);
+}
+
 function pushCommand(label: string, bytes: number, undo: () => void, redo: () => void): void {
   history.push({ label, bytes, undo, redo });
   touch();
@@ -726,56 +831,9 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     }));
   },
 
-  beginLoad(_path) {
-    flushCompareSettings();
-    history.clear();
-    strokeCapture = null;
-    set((prev) => ({
-      doc: null,
-      loadState: 'loading',
-      error: null,
-      reference: null,
-      referenceState: 'idle',
-      revision: prev.revision + 1,
-      canvasTick: prev.canvasTick + 1,
-      historyInfo: historyInfo(),
-      selectedLayerIds: [],
-      selection: null,
-    }));
-  },
-
-  failLoad(message) {
-    history.clear();
-    strokeCapture = null;
-    set((prev) => ({
-      doc: null,
-      loadState: 'error',
-      error: message,
-      revision: prev.revision + 1,
-      canvasTick: prev.canvasTick + 1,
-      historyInfo: historyInfo(),
-      selectedLayerIds: [],
-      selection: null,
-    }));
-  },
-
-  clearDocument() {
-    flushCompareSettings();
-    history.clear();
-    strokeCapture = null;
-    set((prev) => ({
-      doc: null,
-      loadState: 'idle',
-      error: null,
-      reference: null,
-      referenceState: 'idle',
-      revision: prev.revision + 1,
-      canvasTick: prev.canvasTick + 1,
-      historyInfo: historyInfo(),
-      selectedLayerIds: [],
-      selection: null,
-    }));
-  },
+  beginLoad() { resetDocument('loading'); },
+  failLoad(message) { resetDocument('error', message); },
+  clearDocument() { resetDocument('idle'); },
 
   markSaved() {
     const doc = get().doc;
@@ -784,35 +842,8 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     set((prev) => ({ revision: prev.revision + 1 }));
   },
 
-  undo() {
-    const doc = get().doc;
-    if (!doc) return;
-    const command = history.undo();
-    if (!command) return;
-    doc.dirty = true;
-    const selectedLayerIds = reconcileSelection(doc, get().selectedLayerIds);
-    set((prev) => ({
-      revision: prev.revision + 1,
-      canvasTick: prev.canvasTick + 1,
-      historyInfo: historyInfo(),
-      selectedLayerIds,
-    }));
-  },
-
-  redo() {
-    const doc = get().doc;
-    if (!doc) return;
-    const command = history.redo();
-    if (!command) return;
-    doc.dirty = true;
-    const selectedLayerIds = reconcileSelection(doc, get().selectedLayerIds);
-    set((prev) => ({
-      revision: prev.revision + 1,
-      canvasTick: prev.canvasTick + 1,
-      historyInfo: historyInfo(),
-      selectedLayerIds,
-    }));
-  },
+  undo() { stepHistory('undo'); },
+  redo() { stepHistory('redo'); },
 
   setBrushSize(size) {
     const next = normalizeBrushSize(size);
@@ -988,43 +1019,11 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   paintAt(x, y, mode) {
-    const state = get();
-    const doc = state.doc;
-    if (!doc) return;
-    const layer = activeLayer(doc);
-    if (!layer) return;
-    const rect = paintPoint(layer.image, x, y, {
-      wrap: state.tilePreview ? state.wrap : undefined,
-      area: activeFrameBounds(doc),
-      size: state.brushSize,
-      color: hexRgba(state.color),
-      mode,
-      symmetry: state.symmetry,
-      ...paintOptionsFor(state),
-    });
-    if (!rect) return;
-    applyStrokeRect(doc, layer, rect);
-    bumpCanvas();
+    paintStroke(get(), mode, { x, y });
   },
 
   paintSegment(from, to, mode) {
-    const state = get();
-    const doc = state.doc;
-    if (!doc) return;
-    const layer = activeLayer(doc);
-    if (!layer) return;
-    const rect = paintLine(layer.image, from, to, {
-      wrap: state.tilePreview ? state.wrap : undefined,
-      area: activeFrameBounds(doc),
-      size: state.brushSize,
-      color: hexRgba(state.color),
-      mode,
-      symmetry: state.symmetry,
-      ...paintOptionsFor(state),
-    });
-    if (!rect) return;
-    applyStrokeRect(doc, layer, rect);
-    bumpCanvas();
+    paintStroke(get(), mode, from, to);
   },
 
   strokeLineEnd(from, to, mode) {
@@ -1037,45 +1036,11 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   },
 
   strokeRectEnd(from, to, filled) {
-    const state = get();
-    const doc = state.doc;
-    if (!doc) return;
-    const layer = activeLayer(doc);
-    if (!layer) return;
-    state.beginStroke();
-    const rect = paintRect(layer.image, from, to, {
-      area: activeFrameBounds(doc),
-      size: state.brushSize,
-      color: hexRgba(state.color),
-      mode: 'paint',
-      symmetry: state.symmetry,
-      filled,
-      ...paintOptionsFor(state),
-    });
-    applyStrokeRect(doc, layer, rect);
-    endStrokeInternal(filled ? '填充矩形' : '矩形');
-    state.useColor(state.color);
+    drawShape(get(), paintRect, '矩形', from, to, filled);
   },
 
   strokeEllipseEnd(from, to, filled) {
-    const state = get();
-    const doc = state.doc;
-    if (!doc) return;
-    const layer = activeLayer(doc);
-    if (!layer) return;
-    state.beginStroke();
-    const rect = paintEllipse(layer.image, from, to, {
-      area: activeFrameBounds(doc),
-      size: state.brushSize,
-      color: hexRgba(state.color),
-      mode: 'paint',
-      symmetry: state.symmetry,
-      filled,
-      ...paintOptionsFor(state),
-    });
-    applyStrokeRect(doc, layer, rect);
-    endStrokeInternal(filled ? '填充圆形' : '圆形');
-    state.useColor(state.color);
+    drawShape(get(), paintEllipse, '圆形', from, to, filled);
   },
 
   fillAt(x, y) {
@@ -1189,33 +1154,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const rect = blitImageOver(layer.image, image, 0, area.y, area);
     if (!rect) return false; // empty / fully transparent: no layer, no history
     markLayerPixels(layer, rect);
-    const index = doc.layers.findIndex((item) => item.id === doc.activeLayerId);
-    const insertAt = index >= 0 ? index + 1 : doc.layers.length;
-    const previousActive = doc.activeLayerId;
-    doc.layers.splice(insertAt, 0, layer);
-    doc.activeLayerId = layer.id;
-    set({ selectedLayerIds: [layer.id] });
-    invalidateComposite(doc);
-    // The new layer and its pixels are a single history entry (same pattern
-    // as duplicateLayer / deleteLayer), so one undo removes both.
-    pushCommand(
-      label?.trim() ? label.trim() : '粘贴贴图',
-      layer.image.data.byteLength,
-      () => {
-        const at = doc.layers.findIndex((item) => item.id === layer.id);
-        if (at >= 0) doc.layers.splice(at, 1);
-        doc.activeLayerId = previousActive;
-        ensureActiveLayer(doc);
-        invalidateComposite(doc);
-      },
-      () => {
-        if (!doc.layers.some((item) => item.id === layer.id)) {
-          doc.layers.splice(Math.min(insertAt, doc.layers.length), 0, layer);
-        }
-        doc.activeLayerId = layer.id;
-        invalidateComposite(doc);
-      },
-    );
+    insertLayer(doc, layer, label?.trim() || '粘贴贴图');
     bumpCanvas();
     return true;
   },
@@ -1223,32 +1162,8 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
   addLayer() {
     const doc = get().doc;
     if (!doc) return;
-    const index = doc.layers.findIndex((layer) => layer.id === doc.activeLayerId);
-    const insertAt = index >= 0 ? index + 1 : doc.layers.length;
-    const layer = createEmptyLayer(doc, `图层 ${doc.layers.length + 1}`);
-    const previousActive = doc.activeLayerId;
-    doc.layers.splice(insertAt, 0, layer);
-    doc.activeLayerId = layer.id;
-    set({ selectedLayerIds: [layer.id] });
-    invalidateComposite(doc);
-    pushCommand(
-      '新建图层',
-      layer.image.data.byteLength,
-      () => {
-        const at = doc.layers.findIndex((item) => item.id === layer.id);
-        if (at >= 0) doc.layers.splice(at, 1);
-        doc.activeLayerId = previousActive;
-        ensureActiveLayer(doc);
-        invalidateComposite(doc);
-      },
-      () => {
-        if (!doc.layers.some((item) => item.id === layer.id)) {
-          doc.layers.splice(Math.min(insertAt, doc.layers.length), 0, layer);
-        }
-        doc.activeLayerId = layer.id;
-        invalidateComposite(doc);
-      },
-    );
+    const layer = createEmptyLayer(doc, '图层 ' + (doc.layers.length + 1));
+    insertLayer(doc, layer, '新建图层');
   },
 
   duplicateLayer() {
@@ -1256,38 +1171,11 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     if (!doc) return;
     const source = activeLayer(doc);
     if (!source) return;
-    const index = doc.layers.indexOf(source);
-    const layer = createLayer(`${source.name} 副本`, {
-      width: source.image.width,
-      height: source.image.height,
-      data: new Uint8ClampedArray(source.image.data),
-    });
+    const layer = createLayer(source.name + ' 副本', cloneImage(source.image));
     layer.opacity = source.opacity;
     layer.blend = source.blend;
     layer.visible = source.visible;
-    const insertAt = index + 1;
-    const previousActive = doc.activeLayerId;
-    doc.layers.splice(insertAt, 0, layer);
-    doc.activeLayerId = layer.id;
-    set({ selectedLayerIds: [layer.id] });
-    invalidateComposite(doc);
-    pushCommand(
-      '复制图层',
-      layer.image.data.byteLength,
-      () => {
-        const at = doc.layers.findIndex((item) => item.id === layer.id);
-        if (at >= 0) doc.layers.splice(at, 1);
-        doc.activeLayerId = previousActive;
-        invalidateComposite(doc);
-      },
-      () => {
-        if (!doc.layers.some((item) => item.id === layer.id)) {
-          doc.layers.splice(Math.min(insertAt, doc.layers.length), 0, layer);
-        }
-        doc.activeLayerId = layer.id;
-        invalidateComposite(doc);
-      },
-    );
+    insertLayer(doc, layer, '复制图层', source);
   },
 
   deleteLayer() {
@@ -1382,20 +1270,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const before = layer.visible;
     layer.visible = visible;
     invalidateComposite(doc);
-    pushCommand(
-      '图层可见性',
-      0,
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.visible = before;
-        invalidateComposite(doc);
-      },
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.visible = visible;
-        invalidateComposite(doc);
-      },
-    );
+    recordLayerChange(doc, id, 'visible', before, visible, '图层可见性');
   },
 
   previewLayerOpacity(id, opacity) {
@@ -1415,20 +1290,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     if (!doc || !layer) return;
     const after = layer.opacity;
     if (Math.abs(before - after) < 0.001) return;
-    pushCommand(
-      '图层不透明度',
-      0,
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.opacity = before;
-        invalidateComposite(doc);
-      },
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.opacity = after;
-        invalidateComposite(doc);
-      },
-    );
+    recordLayerChange(doc, id, 'opacity', before, after, '图层不透明度');
   },
 
   setLayerOpacity(id, opacity) {
@@ -1440,20 +1302,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const before = layer.opacity;
     layer.opacity = next;
     invalidateComposite(doc);
-    pushCommand(
-      '图层不透明度',
-      0,
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.opacity = before;
-        invalidateComposite(doc);
-      },
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.opacity = next;
-        invalidateComposite(doc);
-      },
-    );
+    recordLayerChange(doc, id, 'opacity', before, next, '图层不透明度');
   },
 
   setLayerBlend(id, blend) {
@@ -1463,20 +1312,7 @@ export const useTextureEditorStore = create<TextureEditorState>((set, get) => ({
     const before = layer.blend;
     layer.blend = blend;
     invalidateComposite(doc);
-    pushCommand(
-      '图层混合模式',
-      0,
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.blend = before;
-        invalidateComposite(doc);
-      },
-      () => {
-        const target = doc.layers.find((item) => item.id === id);
-        if (target) target.blend = blend;
-        invalidateComposite(doc);
-      },
-    );
+    recordLayerChange(doc, id, 'blend', before, blend, '图层混合模式');
   },
 
   selectLayer(id, modifiers) {

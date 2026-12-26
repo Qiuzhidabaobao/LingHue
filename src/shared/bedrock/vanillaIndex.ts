@@ -1,3 +1,4 @@
+import { isRecord } from '@shared/jsonText';
 // 基岩版原版资源包索引（纯逻辑层）。
 //
 // 输入是 Mojang `bedrock-samples` 仓库（或本地客户端 `resource_packs/vanilla`）
@@ -94,10 +95,6 @@ export interface BedrockVanillaIndexDiff {
 }
 
 const TEXTURES_PREFIX = 'textures/';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function hasOwn(record: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);

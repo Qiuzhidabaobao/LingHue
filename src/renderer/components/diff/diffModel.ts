@@ -1,3 +1,5 @@
+import { formatBytes } from '@shared/format';
+export { formatBytes } from '@shared/format';
 import type { DiffCounts, DiffEntry, DiffStatus } from '@shared/types';
 
 export type DiffStatusFilter = DiffStatus | 'all';
@@ -220,19 +222,6 @@ export function statusLabel(status: DiffStatus): string {
     default:
       return '未变';
   }
-}
-
-export function formatBytes(size: number | undefined): string {
-  if (size === undefined || Number.isNaN(size)) return '—';
-  if (size < 1024) return `${size} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = size / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
 }
 
 export function sizeDescription(entry: DiffEntry): string {

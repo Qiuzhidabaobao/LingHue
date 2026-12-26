@@ -56,10 +56,6 @@ export function serializePalette(palette: string[]): string {
   return palette.map((hex) => hex.toLowerCase()).join('\n');
 }
 
-export function paletteToJson(palette: string[]): string {
-  return JSON.stringify({ palette }, null, 2);
-}
-
 export function addPaletteColor(palette: string[], hex: string, max = 128): string[] {
   const normalized = normalizeHex(hex);
   if (!normalized) return palette;

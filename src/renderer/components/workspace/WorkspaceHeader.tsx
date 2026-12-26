@@ -1,22 +1,12 @@
 import { flushCurrentDocument, openValidatedExport, saveWorkspace } from '../../utils/workspaceSave';
 import { useExportReturn } from '../dialogs/ExportReturn';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { HeaderMenus, type HeaderMenu } from '../ui/HeaderMenus';
 import type { Edition, ExportTarget } from '@shared/types';
 import { api, errorMessage } from '../../api';
 import { useProjectStore } from '../../store/projectStore';
 import { useUiStore } from '../../store/uiStore';
 import { projectWorkMode } from '../../utils/workMode';
-
-type MenuId = 'file' | 'project';
-
-interface MenuEntry {
-  key: string;
-  label: string;
-  shortcut?: string;
-  run(): void;
-}
-
-type MenuRow = MenuEntry | { divider: true };
 
 interface VersionOption {
   id: string;
@@ -56,24 +46,6 @@ export function WorkspaceHeader(): React.ReactElement {
   const resumeExport = useExportReturn(s=>!!s.pending && s.pending.project === info?.filePath);
   const workMode = projectWorkMode(info);
   const [switchingTo, setSwitchingTo] = useState<Edition | null>(null);
-  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
-  const menuRootRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!openMenu) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!menuRootRef.current?.contains(event.target as Node)) setOpenMenu(null);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpenMenu(null);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenu]);
 
   const javaTarget =
     info?.config.settings.exportTargets.find((target) => target.edition === 'java')?.version ?? '1.21.4';
@@ -131,7 +103,7 @@ export function WorkspaceHeader(): React.ReactElement {
     }
   };
 
-  const menus: Array<{ id: MenuId; label: string; rows: MenuRow[] }> = [
+  const menus: HeaderMenu[] = [
     {
       id: 'file',
       label: '文件',
@@ -180,59 +152,7 @@ export function WorkspaceHeader(): React.ReactElement {
 
   return (
     <header className="lh-workspace-header">
-      <div className="lh-workspace-logo" aria-hidden="true" />
-      <div className="lh-workspace-brand">
-        <span className="lh-workspace-brand-name">灵织绘梦-材质工坊</span>
-        <span className="lh-workspace-brand-sub">LingHue · Texture maker</span>
-      </div>
-
-      <nav className="lh-workspace-menus" ref={menuRootRef} aria-label="主菜单">
-        <span className="lh-workspace-sep" aria-hidden="true" />
-        {menus.map((entry, index) => (
-          <Fragment key={entry.id}>
-            {index > 0 && <span className="lh-workspace-sep" aria-hidden="true" />}
-            <div className="lh-workspace-menu">
-              <button
-                type="button"
-                className="lh-workspace-menu-trigger"
-                aria-haspopup="menu"
-                aria-expanded={openMenu === entry.id}
-                onClick={() => setOpenMenu((current) => (current === entry.id ? null : entry.id))}
-              >
-                {entry.label}
-              </button>
-              {openMenu === entry.id && (
-                <div className="lh-workspace-dropdown" role="menu" aria-label={entry.label}>
-                  {entry.rows.map((row, rowIndex) =>
-                    'divider' in row ? (
-                      <div
-                        key={`divider-${rowIndex}`}
-                        className="lh-workspace-menu-divider"
-                        role="separator"
-                      />
-                    ) : (
-                      <button
-                        key={row.key}
-                        type="button"
-                        role="menuitem"
-                        className="lh-workspace-menu-item"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          row.run();
-                        }}
-                      >
-                        <span>{row.label}</span>
-                        {row.shortcut && <span className="lh-workspace-shortcut">{row.shortcut}</span>}
-                      </button>
-                    ),
-                  )}
-                </div>
-              )}
-            </div>
-          </Fragment>
-        ))}
-        <button className="lh-workspace-menu-trigger" title="按名称、拼音或资源 ID 查找" onClick={() => {setOpenMenu(null);openEditor("atlas")}}>图鉴</button>
-      </nav>
+      <HeaderMenus menus={menus} onAtlas={() => openEditor('atlas')} />
 
       <span className="lh-workspace-sep" aria-hidden="true" />
       <span className="lh-workspace-path" title={info?.filePath ?? ''}>

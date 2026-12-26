@@ -1,8 +1,6 @@
 // 切换工作区编辑器前，自动保存上一个编辑器里尚未写盘的修改。
 //
-// 保存失败只由各编辑器的保存函数 toast 提示，不阻断标签切换；JSON / 文本视图
-// 目前把草稿放在组件本地 state 中（见 JsonFormView.tsx / TextView.tsx），没有
-// 可供外部调用的保存入口，因此不在此处处理。
+// 保存失败只由各编辑器的保存函数 toast 提示，不阻断标签切换；JSON / 文本视图由 useFileDocument 在卸载时保存。
 
 import type { WorkspaceEditor } from '../store/uiStore'
 import { useModelSession } from './model/session'

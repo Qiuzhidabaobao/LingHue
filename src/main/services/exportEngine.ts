@@ -1,7 +1,7 @@
+import { compareVersionIds } from '@shared/export/versionOrder';
 import type {
   BatchExportRequest,
   BatchExportResult,
-  BedrockVersionEntry,
   ChangeReportBaseline,
   Edition,
   ExportMode,
@@ -10,13 +10,12 @@ import type {
   ExportTarget,
   ExportValidation,
   FileEntry,
-  JavaVersionEntry,
   ProjectConfig,
   ValidationIssue,
   VersionData,
   WorkModeConversionFile,
 } from '@shared/types';
-import { parseJsonText } from '@shared/jsonText';
+import { isRecord, parseJsonText } from '@shared/jsonText';
 import { traceJavaAsset, withVibrantVisuals, type FormatVersion } from '@shared/resourceTools';
 import {
   BEDROCK_VANILLA_ITEM_KEYS,
@@ -247,43 +246,13 @@ export function resolveBedrockTexture(
 // Small helpers
 // ---------------------------------------------------------------------------
 
-function numericParts(versionId: string): number[] {
-  return versionId
-    .split(/[^0-9]+/)
-    .filter((part) => part.length > 0)
-    .map(Number);
-}
-
-function compareVersionIds(a: string, b: string): number {
-  const pa = numericParts(a);
-  const pb = numericParts(b);
-  const length = Math.max(pa.length, pb.length);
-  for (let i = 0; i < length; i++) {
-    const va = pa[i] ?? -1;
-    const vb = pb[i] ?? -1;
-    if (va !== vb) return va - vb;
-  }
-  return 0;
-}
-
-function nearestJavaVersion(versions: VersionData, versionId: string): JavaVersionEntry | undefined {
-  const sorted = [...versions.java].sort((a, b) => a.order - b.order);
-  const lower = sorted.filter((entry) => compareVersionIds(entry.id, versionId) <= 0);
-  return lower[lower.length - 1] ?? sorted[0];
-}
-
-function nearestBedrockVersion(versions: VersionData, versionId: string): BedrockVersionEntry | undefined {
-  const sorted = [...versions.bedrock].sort((a, b) => a.order - b.order);
-  const lower = sorted.filter((entry) => compareVersionIds(entry.id, versionId) <= 0);
-  return lower[lower.length - 1] ?? sorted[0];
+function nearestVersion<T extends { id: string; order: number }>(entries: T[], versionId: string): T | undefined {
+  const sorted = [...entries].sort((a, b) => a.order - b.order);
+  return sorted.findLast(entry => compareVersionIds(entry.id, versionId) <= 0) ?? sorted[0];
 }
 
 function packDescription(store: ProjectStore): string {
   return store.config.java.description?.trim() || store.config.name || 'LingHue Pack';
-}
-
-function isLegacyJavaTarget(versions: VersionData, versionId: string): boolean {
-  return isLegacyJavaVersion(versions, versionId);
 }
 
 // ---------------------------------------------------------------------------
@@ -367,10 +336,6 @@ function rewriteLegacyBlockstateJson(data: Uint8Array): Uint8Array {
     }
   }
   return changed ? jsonToBytes(parsed) : data;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function errorMessage(error: unknown): string {
@@ -731,7 +696,7 @@ function buildJavaMcmeta(store: ProjectStore, versions: VersionData, targetVersi
   // project.json may pin an explicit pack_format; otherwise the target version
   // table decides (falling back to the nearest known release).
   const packFormat =
-    store.config.java.packFormat ?? entry?.packFormat ?? nearestJavaVersion(versions, targetVersion)?.packFormat ?? 1;
+    store.config.java.packFormat ?? entry?.packFormat ?? nearestVersion(versions.java, targetVersion)?.packFormat ?? 1;
 
   // Preserve the author's multi-version metadata (supported_formats + overlays)
   // instead of overwriting pack.mcmeta with just pack_format.
@@ -927,7 +892,7 @@ function resolveBedrockVersions(
 ): { version: [number, number, number]; minEngineVersion: [number, number, number] } {
   const entry = versions.bedrock.find((version) => version.id === targetVersion);
   if (entry) return { version: entry.version, minEngineVersion: entry.minEngineVersion };
-  const fallback = nearestBedrockVersion(versions, targetVersion);
+  const fallback = nearestVersion(versions.bedrock, targetVersion);
   const configVersion = config.bedrock.version;
   const configMin = config.bedrock.minEngineVersion;
   return {
@@ -1621,7 +1586,7 @@ async function buildPlan(
   // textures does not flood the validation panel.
   const LEGACY_WARNING_LIMIT = 40;
   let legacyWarningCount = 0;
-  const legacyTarget = edition === 'java' && isLegacyJavaTarget(versions, target.version);
+  const legacyTarget = edition === 'java' && isLegacyJavaVersion(versions, target.version);
   const reportLegacyUnmapped: LegacyUnmappedReporter = (filePath, name, reason) => {
     if (!legacyTarget) return;
     legacyWarningCount += 1;
@@ -1851,7 +1816,7 @@ async function buildPlan(
             message: `语言文件格式转换失败：${errorMessage(error)}`,
           });
         }
-      } else if (edition === 'java' && isLegacyJavaTarget(versions, target.version)) {
+      } else if (edition === 'java' && isLegacyJavaVersion(versions, target.version)) {
         // 1.12.2 needs model/blockstate JSON references converted as well; the
         // file names themselves were already renamed by `mapExportPath`.
         if (/^assets\/[^/]+\/models\/.+\.json$/i.test(entry.file.path)) {
@@ -1898,7 +1863,7 @@ async function buildPlan(
   }
 
   if (edition === 'java') {
-    const version = versions.java.find((entry) => entry.id === target.version) ?? nearestJavaVersion(versions, target.version);
+    const version = versions.java.find((entry) => entry.id === target.version) ?? nearestVersion(versions.java, target.version);
     await validateJavaTargetAssets(store, files, fileSet, referencePaths, [version?.packFormat ?? store.packFormat, version?.packFormatMinor ?? 0], addIssue);
     if (legacyTarget) {
       await collectLegacyUnmappedWarnings(store, files, reportLegacyUnmapped);

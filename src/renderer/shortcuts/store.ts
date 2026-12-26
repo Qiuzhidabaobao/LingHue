@@ -17,7 +17,6 @@ import {
   type ShortcutEventLike,
 } from './bindings';
 import {
-  SHORTCUT_ACTIONS,
   getShortcutAction,
   isShortcutEditable,
   type ShortcutAction,
@@ -113,11 +112,3 @@ export function getBinding(id: string): string {
 export function matchesShortcut(event: ShortcutEventLike, id: string): boolean {
   return bindingMatchesEvent(getBinding(id), event);
 }
-
-/** React hook for components that render the current binding. */
-export function useShortcutBinding(id: string): string {
-  return useShortcutStore((state) => state.bindingOf(id));
-}
-
-/** Every registered action id (useful for diagnostics / automation). */
-export const SHORTCUT_ACTION_IDS: readonly string[] = SHORTCUT_ACTIONS.map((action) => action.id);

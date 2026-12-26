@@ -425,12 +425,6 @@ export function saveTexture(): Promise<boolean> {
   });
 }
 
-export function currentMcmetaText(): string {
-  const doc = useTextureEditorStore.getState().doc;
-  if (!doc?.animation) return '';
-  return JSON.stringify(buildMcmeta(doc.animation, doc.frameHeight, doc.width), null, 2);
-}
-
 export async function importAnimationMetaFromDisk(): Promise<{ ok: boolean; error?: string }> {
   const doc = useTextureEditorStore.getState().doc;
   const info = useProjectStore.getState().info;

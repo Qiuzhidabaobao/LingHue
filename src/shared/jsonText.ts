@@ -1,3 +1,7 @@
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * Mojang 官方 samples / 资源包 JSON 常带 `//` 或块注释（例如
  * `// Do not copy this file directly ...`），标准 `JSON.parse` 会直接失败。

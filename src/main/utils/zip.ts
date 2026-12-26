@@ -24,10 +24,6 @@ export function packZip(entries: Iterable<ZipEntry>): Uint8Array {
   return zipSync(files, { level: 6 });
 }
 
-export function packZipRecord(files: Record<string, Uint8Array>): Uint8Array {
-  return packZip(Object.entries(files).map(([path, data]) => ({ path, data })));
-}
-
 /** Unpacks every regular file in a ZIP archive (skips directories). */
 export function unpackZip(data: Uint8Array): Map<string, Uint8Array> {
   if (data.byteLength > MAX_ARCHIVE_BYTES) throw new Error('压缩包超过 500 MB');

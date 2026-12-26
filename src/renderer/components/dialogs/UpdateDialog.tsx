@@ -1,23 +1,9 @@
+import { formatTime, formatBytes as formatSize } from '@shared/format';
 import { useUpdateStore } from '../../store/updateStore';
 import { Modal } from '../ui/Modal';
 
-function formatTime(value: string): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
-}
-
 function formatBytes(size: number): string {
-  if (!Number.isFinite(size) || size <= 0) return '—';
-  if (size < 1024) return `${size} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = size / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+  return Number.isFinite(size) && size > 0 ? formatSize(size) : '—';
 }
 
 function formatNotes(notes: string): string {

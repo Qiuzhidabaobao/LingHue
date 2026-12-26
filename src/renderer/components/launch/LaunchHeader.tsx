@@ -1,17 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
+import { HeaderMenus, type HeaderMenu } from '../ui/HeaderMenus';
 import type { HomePreferences } from '@shared/types';
 import { useProjectStore } from '../../store/projectStore';
-
-type MenuId = 'file' | 'project';
-
-interface MenuEntry {
-  key: string;
-  label: string;
-  shortcut?: string;
-  run(): void;
-}
-
-type MenuRow = MenuEntry | { divider: true };
 
 export interface LaunchHeaderProps {
   preferences: HomePreferences;
@@ -43,9 +33,6 @@ export function LaunchHeader({
   onClearRecents,
 }: LaunchHeaderProps): React.ReactElement {
   const versions = useProjectStore((s) => s.versions);
-  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
-  const menuRoot = useRef<HTMLElement | null>(null);
-
   const javaVersions = useMemo(
     () => versionIds(versions?.java, preferences.defaultJavaVersion),
     [versions, preferences.defaultJavaVersion],
@@ -55,23 +42,7 @@ export function LaunchHeader({
     [versions, preferences.defaultBedrockVersion],
   );
 
-  useEffect(() => {
-    if (!openMenu) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!menuRoot.current?.contains(event.target as Node)) setOpenMenu(null);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpenMenu(null);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenu]);
-
-  const menus: Array<{ id: MenuId; label: string; rows: MenuRow[] }> = [
+  const menus: HeaderMenu[] = [
     {
       id: 'file',
       label: '文件',
@@ -98,55 +69,7 @@ export function LaunchHeader({
 
   return (
     <header className="lh-launch-header">
-      <div className="lh-launch-logo" aria-hidden="true" />
-      <div className="lh-launch-brand">
-        <span className="lh-launch-brand-name">灵织绘梦-材质工坊</span>
-        <span className="lh-launch-brand-sub">LingHue · Texture maker</span>
-      </div>
-
-      <nav className="lh-launch-menus" ref={menuRoot} aria-label="主菜单">
-        <span className="lh-launch-sep" aria-hidden="true" />
-        {menus.map((entry, index) => (
-          <Fragment key={entry.id}>
-            {index > 0 && <span className="lh-launch-sep" aria-hidden="true" />}
-            <div className="lh-launch-menu">
-              <button
-                type="button"
-                className="lh-launch-menu-trigger"
-                aria-haspopup="menu"
-                aria-expanded={openMenu === entry.id}
-                onClick={() => setOpenMenu((current) => (current === entry.id ? null : entry.id))}
-              >
-                {entry.label}
-              </button>
-              {openMenu === entry.id && (
-                <div className="lh-launch-dropdown" role="menu" aria-label={entry.label}>
-                  {entry.rows.map((row, rowIndex) =>
-                    'divider' in row ? (
-                      <div key={`divider-${rowIndex}`} className="lh-launch-menu-divider" role="separator" />
-                    ) : (
-                      <button
-                        key={row.key}
-                        type="button"
-                        role="menuitem"
-                        className="lh-launch-menu-item"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          row.run();
-                        }}
-                      >
-                        <span>{row.label}</span>
-                        {row.shortcut && <span className="lh-launch-shortcut">{row.shortcut}</span>}
-                      </button>
-                    ),
-                  )}
-                </div>
-              )}
-            </div>
-          </Fragment>
-        ))}
-        <span className="lh-launch-sep" aria-hidden="true" />
-      </nav>
+      <HeaderMenus menus={menus} />
 
       <div className="lh-launch-header-right">
         <div className="lh-launch-version-capsule">
