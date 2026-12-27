@@ -7,6 +7,8 @@ export interface ModalProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   width?: number;
+  /** When false the dialog is mandatory: no close button, Escape or backdrop dismissal. */
+  closable?: boolean;
 }
 
 /**
@@ -15,10 +17,11 @@ export interface ModalProps {
  * backdrop, near-black panel). Existing dialogs keep using this component so a
  * single change re-skins all of them.
  */
-export function Modal({ title, onClose, children, footer, width }: ModalProps): React.ReactElement {
+export function Modal({ title, onClose, children, footer, width, closable = true }: ModalProps): React.ReactElement {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
-  useLayoutEffect(()=>{close.current=onClose;});
+  const canClose = useRef(closable);
+  useLayoutEffect(()=>{close.current=onClose;canClose.current=closable;});
   useLayoutEffect(() => {
     const dialog = panel.current!;
     const previous = document.activeElement;
@@ -29,6 +32,7 @@ export function Modal({ title, onClose, children, footer, width }: ModalProps): 
     const onKey = (event: KeyboardEvent): void => {
       if(event.defaultPrevented||event.isComposing||Array.from(document.querySelectorAll('.lh-modal')).at(-1)!==dialog)return;
       if (event.key === 'Escape') {
+        if (!canClose.current) return;
         event.preventDefault();
         close.current();
       }
@@ -51,6 +55,7 @@ export function Modal({ title, onClose, children, footer, width }: ModalProps): 
     <div
       className="lh-modal-backdrop"
       onMouseDown={(event) => {
+        if (!closable) return;
         if (event.button === 0 && event.target === event.currentTarget) onClose();
       }}
     >
@@ -65,9 +70,11 @@ export function Modal({ title, onClose, children, footer, width }: ModalProps): 
       >
         <div className="lh-modal-header">
           <span>{title}</span>
-          <button type="button" className="lh-modal-close" onClick={onClose} title="关闭" aria-label="关闭">
-            ✕
-          </button>
+          {closable && (
+            <button type="button" className="lh-modal-close" onClick={onClose} title="关闭" aria-label="关闭">
+              ✕
+            </button>
+          )}
         </div>
         <div className="lh-modal-body">{children}</div>
         {footer && <div className="lh-modal-footer">{footer}</div>}

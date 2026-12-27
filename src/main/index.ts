@@ -238,6 +238,36 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
       if (!win.webContents.isLoading()) resolve();
       else win.webContents.once('did-finish-load', () => resolve());
     });
+    // The renderer mounts its software-mode hook after load and only renders
+    // creator content once the mode store and first-run dialog have settled.
+    // On a fresh profile, persist the creator choice so the dialog cannot
+    // blank out the UI the smoke shots capture. Never fail the smoke on timeout.
+    const softwareMode = await win.webContents.executeJavaScript(
+      `(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const store = () => window.__linghue?.softwareMode;
+        let state = store()?.getState?.();
+        const loadDeadline = Date.now() + 6000;
+        while (!state?.loaded && Date.now() < loadDeadline) {
+          await sleep(100);
+          state = store()?.getState?.();
+        }
+        if (!state?.loaded) return null;
+        if (state.onboardingRequired) {
+          await store().getState().setMode('creator');
+          const settleDeadline = Date.now() + 6000;
+          while (Date.now() < settleDeadline) {
+            state = store()?.getState?.();
+            if (!state?.onboardingRequired) break;
+            await sleep(100);
+          }
+          if (state?.onboardingRequired) return null;
+        }
+        return { mode: state.mode, onboardingRequired: state.onboardingRequired };
+      })()`,
+      true,
+    );
+    console.log(`[smoke] software-mode=${JSON.stringify(softwareMode)}`);
     if (demo) {
       const projectPath = path.join(app.getPath('temp'), `linghue-demo-${Date.now()}`, '示例材质包');
       fs.mkdirSync(path.dirname(projectPath), { recursive: true });
@@ -248,19 +278,42 @@ async function captureSmokeShot(win: BrowserWindow, target: string, demo: boolea
     } else {
       // Regression guard: dockview's empty-state overlay used to sit above the
       // welcome screen and swallow clicks (reported by the user).
-      const clickable = openTarget
-        ? true
-        : await win.webContents.executeJavaScript(
-            `(() => {
+      let clickable = true;
+      let playerUi: boolean | null = null;
+      if (!openTarget) {
+        const welcome = await win.webContents.executeJavaScript(
+          `(async () => {
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            const mode = window.__linghue?.softwareMode?.getState?.().mode ?? 'creator';
+            if (mode === 'player') {
+              const deadline = Date.now() + 3000;
+              let visible = false;
+              while (Date.now() < deadline) {
+                visible = Boolean(document.querySelector('.lh-player-welcome-page, .lh-player-workspace-page, .lh-player-state-page'));
+                if (visible) break;
+                await sleep(100);
+              }
+              return { clickable: true, playerUi: visible };
+            }
+            const deadline = Date.now() + 3000;
+            while (Date.now() < deadline) {
               const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === '新建项目');
-              if (!b) return null;
-              const r = b.getBoundingClientRect();
-              const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-              return Boolean(el && (el === b || b.contains(el)));
-            })()`,
-            true,
-          );
+              if (b) {
+                const r = b.getBoundingClientRect();
+                const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                return { clickable: Boolean(el && (el === b || b.contains(el))), playerUi: null };
+              }
+              await sleep(100);
+            }
+            return { clickable: false, playerUi: null };
+          })()`,
+          true,
+        );
+        clickable = welcome.clickable === true;
+        playerUi = welcome.playerUi;
+      }
       console.log(`[smoke] welcome-clickable=${String(clickable)}`);
+      if (playerUi !== null) console.log(`[smoke] player-mode-ui=${String(playerUi)}`);
       if (clickable !== true) process.exitCode = 1;
     }
     const shoot = async (suffix: string): Promise<void> => {

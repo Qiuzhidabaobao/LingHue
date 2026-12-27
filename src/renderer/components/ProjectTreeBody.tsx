@@ -62,7 +62,7 @@ export function ProjectTreeBody({
       }}
     >
       {selected > 1 && <div className="lh-tree-multi-note" role="status">
-        已选 {selected} 项 · Shift 连选 / Ctrl 多选
+        已选 {selected} 项 · Shift 连选 / Ctrl 多选{gallery ? ' / 拖动框选 / Ctrl+A 全选' : ''}
       </div>}
       {children ?? <>
         {slice.before > 0 && <div aria-hidden style={{ height: slice.before }} />}

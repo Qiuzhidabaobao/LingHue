@@ -1,0 +1,8 @@
+.lh-grid-marquee {
+  position: fixed;
+  z-index: 160;
+  pointer-events: none;
+  border: 1px solid var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  box-sizing: border-box;
+}

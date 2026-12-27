@@ -1,0 +1,1442 @@
+/* ---------------------------------------------------------------------------
+   Player-mode independent-pack atlas + export dialog.
+   Layout and colours build on playerShared.css, launch.css and atlas.css;
+   only new classes and narrow overrides are declared here, using the runtime
+   theme tokens so custom accents and light backgrounds stay readable.
+   --------------------------------------------------------------------------- */
+
+/* launch.css resolves its shared launch classes through `.lh-launch`-scoped
+   aliases. Mirror the aliases on the workspace page (like playerWelcome.css
+   does) so `.lh-launch-header-actions`, `.lh-launch-footer` and friends keep
+   their colours instead of falling back to their dark defaults. */
+.lh-player-workspace-page {
+  --lh-launch-bg: var(--lh-app-bg, #07131d);
+  --lh-launch-border: var(--lh-border, #243239);
+  --lh-launch-sep: var(--lh-border, #2c3940);
+  --lh-launch-sage: var(--lh-sage, #7b8f8c);
+  --lh-launch-sage-hover: var(--lh-sage-hover, #8a9c99);
+  --lh-launch-input-border: var(--lh-input-border, #3d494f);
+  --lh-launch-text: var(--lh-text, #e5e9e8);
+  --lh-launch-text-dim: var(--lh-text-dim, #bdc0c3);
+  --lh-launch-text-weak: var(--lh-text-weak, #7b8186);
+}
+
+/* ---------- header: current mix summary ---------- */
+
+.lh-player-mix-pill {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(28vw, 320px);
+  height: 32px;
+  padding: 0 13px;
+  overflow: hidden;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 999px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12px;
+  line-height: 30px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-mix-pill.is-empty {
+  border-style: dashed;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+}
+
+/* ---------- three-column body (resizable via ResizeSplitter) ---------- */
+
+.lh-player-body {
+  position: relative;
+  display: grid;
+  /* Widths are written inline on the body from playerLayoutStore; the
+     fallbacks match its defaults (250 / 320) before hydration. */
+  grid-template-columns: var(--lh-tree-width, 250px) minmax(0, 1fr) var(--lh-sidebar-width, 320px);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The creator splitter starts below its 46px tab strip; the player body has
+   no tab strip, so the left divider spans the full body height. */
+.lh-player-body > .lh-resize-splitter.is-left {
+  top: 0;
+}
+
+/* ---------- left: imported packs ---------- */
+
+.lh-player-packs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--lh-border, #243239);
+  background: var(--lh-panel-bg, #0b1a24);
+  color: var(--lh-text, #e5e9e8);
+}
+
+.lh-player-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--lh-border, #243239);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-panel-head strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-panel-head small {
+  flex: none;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.lh-player-pack-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.lh-player-pack-empty {
+  margin: 8px 4px;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.lh-player-pack {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 4px;
+  flex: none;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  background: var(--lh-panel-2, #08161f);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.lh-player-pack:hover {
+  border-color: var(--lh-frame, #405155);
+  background: var(--lh-panel-3, #12242e);
+}
+
+.lh-player-pack.is-used {
+  border-color: var(--lh-sage, #7b8f8c);
+}
+
+.lh-player-pack.is-active {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  box-shadow: inset 3px 0 0 var(--lh-sage, #7b8f8c);
+}
+
+.lh-player-pack-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 4px 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lh-player-pack-main:hover {
+  background: var(--lh-hover, #1a2a33);
+}
+
+.lh-player-pack-main:focus-visible {
+  outline: 1px solid var(--lh-sage, #7b8f8c);
+  outline-offset: -1px;
+}
+
+.lh-player-pack-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-pack-desc {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 11px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-pack-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: start;
+  width: 22px;
+  height: 22px;
+  margin: 3px 3px 0 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lh-player-pack-remove:hover:not(:disabled) {
+  border-color: var(--lh-danger, var(--danger, #e2686c));
+  background: rgba(226, 104, 108, 0.14);
+  color: var(--lh-danger, var(--danger, #e2686c));
+}
+
+.lh-player-pack-remove:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lh-player-pack-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.lh-player-pack-used {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--lh-sage, #7b8f8c);
+  border-radius: 999px;
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-text, #e5e9e8);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.lh-player-side-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--lh-border, #243239);
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-btn {
+  width: 100%;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--lh-input-border, var(--lh-frame, #405155));
+  border-radius: 6px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-btn:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-hover, #1a2a33);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-player-import-primary {
+  border-color: transparent;
+  background: var(--lh-sage, #7b8f8c);
+  color: var(--lh-on-accent, #ffffff);
+  font-weight: 600;
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-player-import-primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--lh-sage-hover, #8a9c99);
+  color: var(--lh-on-accent, #ffffff);
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-player-clear {
+  border-color: transparent;
+  background: transparent;
+  color: var(--lh-text-weak, #7b8186);
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-player-clear:hover:not(:disabled) {
+  border-color: var(--lh-border, #243239);
+  background: rgba(226, 104, 108, 0.1);
+  color: var(--lh-danger, var(--danger, #e2686c));
+}
+
+.lh-player-workspace-page .lh-player-side-actions .lh-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- centre: active pack atlas (atlas.css supplies the base look) ---------- */
+
+.lh-player-atlas {
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--lh-border, #243239);
+  background: var(--lh-app-bg, #07131d);
+}
+
+.lh-player-workspace-page .lh-player-atlas > header,
+.lh-player-workspace-page .lh-player-atlas > nav {
+  flex: none;
+}
+
+.lh-player-atlas-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-right: 2px;
+}
+
+.lh-player-workspace-page .lh-player-atlas-title h2 {
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-atlas-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-atlas header select {
+  flex: none;
+  max-width: 190px;
+}
+
+.lh-player-workspace-page .lh-player-atlas header .lh-player-select-all {
+  flex: none;
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-text, #e5e9e8);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lh-player-workspace-page .lh-player-atlas .lh-atlas-grid button {
+  position: relative;
+  min-width: 0;
+}
+
+.lh-player-workspace-page .lh-player-atlas .lh-atlas-grid button.is-selected {
+  border-color: var(--lh-sage, #7b8f8c);
+  box-shadow: inset 0 0 0 1px var(--lh-sage, #7b8f8c);
+}
+
+.lh-player-workspace-page .lh-player-atlas .lh-atlas-grid em {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-card-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  padding: 0 5px;
+  border: 1px solid var(--gold, #c28744);
+  border-radius: 999px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--gold, #c28744);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+/* Real block-model icons rendered offscreen as transparent square PNGs. The
+   card keeps them within the 76px glyph row; the detail hero lets them fill
+   the responsive 170/150/136px box with contain. Transparent PNGs sit
+   directly on the card background without a forced square border. */
+.lh-player-mathumb {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* More specific than the shared `.lh-atlas img` 68px pixelated rule. */
+.lh-player-workspace-page .lh-player-atlas .lh-atlas-grid .lh-player-mathumb {
+  width: auto;
+  height: auto;
+  max-width: 76px;
+  max-height: 76px;
+  image-rendering: auto;
+}
+
+.lh-player-detail-hero .lh-player-mathumb {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 10px;
+  image-rendering: auto;
+}
+
+/* Neutral wireframe cube while the block icon renders. It deliberately does
+   not use the CSS-cube face loader, so no atlas texture is fetched for it. */
+.lh-player-mathumb-loading {
+  color: var(--lh-text-weak, #7b8186);
+  opacity: 0.55;
+  animation: lh-player-mathumb-pulse 1.2s ease-in-out infinite;
+}
+
+.lh-player-workspace-page .lh-player-atlas .lh-atlas-grid .lh-player-mathumb-loading {
+  width: 36px;
+  height: 36px;
+}
+
+.lh-player-detail-hero .lh-player-mathumb-loading {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+}
+
+@keyframes lh-player-mathumb-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lh-player-mathumb-loading {
+    opacity: 0.55;
+    animation: none;
+  }
+}
+
+/* Shared empty state for the atlas list and the detail placeholder. */
+.lh-player-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 28px 24px;
+  overflow: auto;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.lh-player-empty strong {
+  color: var(--lh-text, #e5e9e8);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.lh-player-empty > span {
+  max-width: 46ch;
+}
+
+.lh-player-workspace-page .lh-player-empty-action {
+  margin-top: 2px;
+  padding: 6px 14px;
+  border: 1px solid var(--lh-frame, #405155);
+  border-radius: 6px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.lh-player-workspace-page .lh-player-empty-action:hover {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-hover, #1a2a33);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+/* ---------- right: duplicate reminders + current content + mix summary ---------- */
+
+.lh-player-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--lh-border, #243239);
+  background: var(--lh-panel-bg, #0b1a24);
+  color: var(--lh-text, #e5e9e8);
+  overflow-wrap: anywhere;
+}
+
+.lh-player-detail .lh-player-empty {
+  padding: 24px 8px;
+}
+
+.lh-player-detail-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  flex: none;
+  min-width: 0;
+}
+
+.lh-player-detail-eyebrow {
+  padding: 2px 9px;
+  border: 1px solid var(--lh-sage, #7b8f8c);
+  border-radius: 999px;
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-text, #e5e9e8);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.lh-player-detail-head h2 {
+  margin: 2px 0 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.lh-player-detail-head code {
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 4px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text-dim, #bdc0c3);
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.lh-player-detail-category {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.lh-player-detail-hero {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 170px;
+  overflow: hidden;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 10px;
+  background-color: var(--lh-panel-2, #08161f);
+  background-image: repeating-conic-gradient(rgba(127, 127, 127, 0.12) 0 25%, transparent 0 50%);
+  background-size: 20px 20px;
+}
+
+/* Player-selected duplicates from any imported pack, shown above the current content. */
+
+.lh-player-duplicates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--gold, #c28744);
+  border-radius: 10px;
+  background: var(--lh-panel-2, #08161f);
+  box-shadow: inset 3px 0 0 var(--gold, #c28744);
+}
+
+.lh-player-duplicate-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-player-duplicate-group + .lh-player-duplicate-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--lh-border, #243239);
+}
+
+.lh-player-duplicate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-player-duplicate-head h3 {
+  margin: 0;
+  min-width: 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.3px;
+}
+
+.lh-player-duplicate-count {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--gold, #c28744);
+  border-radius: 999px;
+  color: var(--lh-text, #e5e9e8);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.lh-player-duplicate-hint {
+  margin: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.lh-player-duplicate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.lh-player-duplicate-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 7px;
+  background: var(--lh-panel-bg, #0b1a24);
+}
+
+.lh-player-duplicate-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.lh-player-duplicate-item-head strong {
+  min-width: 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.lh-player-duplicate-item-head code {
+  min-width: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.lh-player-duplicate-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+}
+
+.lh-player-duplicate-source > span {
+  flex: none;
+}
+
+.lh-player-duplicate-source select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.14);
+  color: var(--lh-text, #e5e9e8);
+  font: inherit;
+  font-size: 11px;
+}
+
+.lh-player-duplicate-source select:focus-visible {
+  outline: 2px solid var(--lh-sage, #7b8f8c);
+  outline-offset: 1px;
+}
+
+.lh-player-duplicate-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lh-player-duplicate-choice {
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--lh-input-border, var(--lh-frame, #405155));
+  border-radius: 999px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 11px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lh-player-duplicate-choice:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+}
+
+/* Source currently used by the export; the other pack versions stay listed. */
+.lh-player-duplicate-choice.is-current {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--lh-sage, #7b8f8c);
+}
+
+.lh-player-duplicate-choice.is-current:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-duplicate-choice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Current content from the active pack + where the export takes it from. */
+
+.lh-player-source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 10px;
+  background: var(--lh-panel-2, #08161f);
+}
+
+.lh-player-source h3,
+.lh-player-mix-summary h3 {
+  margin: 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.3px;
+}
+
+.lh-player-source-status {
+  margin: 0;
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.lh-player-source-status.is-active {
+  color: var(--lh-strong-text, #ffffff);
+  font-weight: 600;
+}
+
+.lh-player-source-meta {
+  margin: 0;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.lh-player-source-hint {
+  margin: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.lh-player-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-player-source-button {
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--lh-input-border, var(--lh-frame, #405155));
+  border-radius: 6px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lh-player-source-button:hover:not(:disabled) {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-hover, #1a2a33);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-source-button.is-primary {
+  border-color: transparent;
+  background: var(--lh-sage, #7b8f8c);
+  color: var(--lh-on-accent, #ffffff);
+  font-weight: 600;
+}
+
+.lh-player-source-button.is-primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--lh-sage-hover, #8a9c99);
+  color: var(--lh-on-accent, #ffffff);
+}
+
+.lh-player-source-button.is-remove {
+  border-color: transparent;
+  background: transparent;
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-player-source-button.is-remove:hover:not(:disabled) {
+  border-color: var(--lh-border, #243239);
+  background: rgba(226, 104, 108, 0.1);
+  color: var(--lh-danger, var(--danger, #e2686c));
+}
+
+.lh-player-source-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lh-player-mix-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 10px;
+  background: var(--lh-panel-2, #08161f);
+}
+
+.lh-player-mix-count {
+  margin: 0;
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.lh-player-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-player-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 8px;
+  overflow: hidden;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 999px;
+  background: var(--lh-panel-3, #12242e);
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 11px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-mix-empty {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.lh-player-mix-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--lh-border, #243239);
+}
+
+.lh-player-mix-name > span {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.lh-player-mix-name strong {
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lh-player-mix-name small {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.lh-player-mix-note {
+  margin: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ---------- footer: app version + import progress ---------- */
+
+.lh-player-footer {
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lh-player-footer-version {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.lh-player-import-progress {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+.lh-player-import-progress-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-import-progress-track {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  width: 100px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--lh-border, #243239);
+}
+
+.lh-player-import-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lh-sage, #7b8f8c);
+  transition: width 0.18s ease;
+}
+
+/* ---------- export dialog ---------- */
+
+.lh-player-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-player-export-summary {
+  margin: 0;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- export progress (shared spinner + progress bar) ---------- */
+
+.lh-player-export-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  background: var(--lh-panel-2, #08161f);
+}
+
+.lh-player-export-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lh-player-export-progress-head .lh-spinner {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.lh-player-export-progress-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lh-player-export-progress-text strong {
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 13px;
+}
+
+.lh-player-export-progress-text span {
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.lh-player-export-progress-percent {
+  flex: none;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-player-export-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.lh-player-export-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.lh-player-export-current > span {
+  flex: none;
+}
+
+.lh-player-export-current code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-family: Consolas, 'Cascadia Mono', monospace;
+}
+
+.lh-player-export-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.lh-player-export-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11.5px;
+}
+
+.lh-player-export-items-head strong {
+  color: var(--lh-text, #e5e9e8);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.lh-player-export-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 230px;
+  margin: 0;
+  padding: 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 6px;
+  background: var(--lh-dialog-bg, #04121d);
+}
+
+.lh-player-export-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 190px) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.lh-player-export-item.is-current {
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-export-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-export-item-pack {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+}
+
+.lh-player-export-item-count {
+  color: var(--lh-text-weak, #7b8186);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lh-player-export-item.is-current .lh-player-export-item-pack,
+.lh-player-export-item.is-current .lh-player-export-item-count {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.lh-player-export-progress-note {
+  margin: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.lh-player-export-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  background: var(--lh-panel-2, #08161f);
+}
+
+.lh-player-export-versions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lh-player-export-versions-head .lh-launch-dialog-label {
+  margin-bottom: 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-weight: 600;
+}
+
+.lh-player-export-count {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--lh-sage, #7b8f8c);
+  border-radius: 999px;
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-text, #e5e9e8);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.lh-player-export-note {
+  margin: 0;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.lh-player-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-player-version-actions .lh-btn {
+  height: 26px;
+  min-width: 0;
+}
+
+.lh-player-version-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 6px;
+  max-height: 210px;
+  padding: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 6px;
+  background: var(--lh-dialog-bg, #04121d);
+}
+
+.lh-player-version {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.lh-player-version:hover {
+  background: var(--lh-hover, #1a2a33);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-version.is-selected {
+  border-color: var(--lh-border, #243239);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-player-version input[type='checkbox'] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--lh-sage, #7b8f8c);
+}
+
+.lh-player-version span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-player-version input:disabled {
+  cursor: default;
+}
+
+.lh-player-version-empty {
+  grid-column: 1 / -1;
+  padding: 4px;
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.lh-player-export-error {
+  padding: 9px 11px;
+  border: 1px solid var(--lh-danger, var(--danger, #e2686c));
+  border-radius: 6px;
+  background: rgba(226, 104, 108, 0.09);
+  color: var(--lh-danger, var(--danger, #e2686c));
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 1280px) {
+  .lh-player-mix-pill {
+    max-width: min(22vw, 220px);
+  }
+
+  .lh-player-detail {
+    padding: 12px;
+  }
+
+  .lh-player-detail-hero {
+    height: 150px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .lh-player-mix-pill {
+    max-width: 150px;
+  }
+
+  .lh-player-side-actions {
+    padding: 10px;
+  }
+
+  .lh-player-detail {
+    gap: 12px;
+    padding: 10px;
+  }
+
+  .lh-player-detail-hero {
+    height: 136px;
+  }
+}
+
+@media (max-width: 640px) {
+  .lh-player-version-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lh-player-export-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lh-player-export-item-pack {
+    display: none;
+  }
+}
+
+/* Import progress bar width follows the footer room at each breakpoint. */
+@media (max-width: 1180px) {
+  .lh-player-import-progress-track {
+    width: 84px;
+  }
+}
+
+@media (min-width: 1800px) {
+  .lh-player-import-progress-track {
+    width: 200px;
+  }
+}

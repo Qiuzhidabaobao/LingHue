@@ -17,6 +17,12 @@ import { resolveChangeReportNames } from './services/changeReportNames';
 import { readVanillaUi } from './services/vanillaUi';
 import { APP_VERSION } from '@shared/appVersion';
 import type {
+  PlayerExportProgress,
+  PlayerExportRequest,
+  PlayerExportResult,
+  PlayerImportRequest,
+} from '@shared/player';
+import type {
   AppEvent,
   BatchExportRequest,
   BrushExportRequest,
@@ -35,6 +41,7 @@ import type {
   QqGroupResult,
   ReferenceSourceKind,
   SaveFileOptions,
+  SoftwareWorkMode,
   UpdateDownloadResult,
   UpdateInfo,
   UpdatePreferences,
@@ -54,6 +61,11 @@ import {
   switchProjectWorkMode,
 } from './services/workMode';
 import { loadBedrockVanillaIndex, compareBedrockVersions } from './services/bedrockVanillaService';
+import {
+  getVanillaEntityModelProvider,
+  vanillaEntityModelsCacheDir,
+} from './services/vanillaEntityModels';
+import { getPlayerVanillaReferenceStore } from './services/playerVanillaReference';
 import { isTrustedRenderer } from './window';
 import { assertPackFile } from './services/packSecurity';
 import { findResourceReferences, planResourceRename } from './services/resourceRename';
@@ -62,6 +74,8 @@ import { importPack } from './services/packImporter';
 import { installPackToResourcePacks } from './services/hotInstall';
 import { VersionService } from './services/versionService';
 import { HomeService } from './services/homeService';
+import { PlayerWorkspaceService } from './services/playerWorkspace';
+import { exportPlayerPack } from './services/playerExport';
 import { LogService } from './services/logService';
 import { UpdateService } from './services/updateService';
 import { ensureOfficialClientJar } from './services/minecraftService';
@@ -146,6 +160,7 @@ async function joinQqGroup(): Promise<QqGroupResult> {
 let store: ProjectStore | null = null;
 let versionService: VersionService | null = null;
 let homeService: HomeService | null = null;
+let playerWorkspaceService: PlayerWorkspaceService | null = null;
 let logService: LogService | null = null;
 let updateService: UpdateService | null = null;
 let autoReferenceToken = 0;
@@ -160,6 +175,11 @@ export function getVersionService(): VersionService {
 export function getHomeService(): HomeService {
   if (!homeService) throw new Error('启动页服务尚未初始化');
   return homeService;
+}
+
+export function getPlayerWorkspaceService(): PlayerWorkspaceService {
+  if (!playerWorkspaceService) throw new Error('玩家工作区服务尚未初始化');
+  return playerWorkspaceService;
 }
 
 export function getLogService(): LogService {
@@ -220,6 +240,8 @@ export async function initServices(): Promise<void> {
   await versionService.load();
   homeService = new HomeService(userDataDir, hasExplicitUserDataDir() ? [] : [DEFAULT_USER_DATA_DIR]);
   await homeService.load();
+  playerWorkspaceService = new PlayerWorkspaceService(path.join(userDataDir, 'player-workspace'));
+  await playerWorkspaceService.load();
   updateService = new UpdateService(userDataDir, APP_VERSION, (input, init) => net.fetch(input, init));
   await updateService.load();
 }
@@ -809,6 +831,24 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
       filters: [{ name: kind === 'jar' ? 'Minecraft jar / 资源包' : '资源包', extensions }],
     });
     return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+
+  handle(IPC.dialogOpenPlayerPacks, async (kind: 'archive' | 'folder') => {
+    if (kind !== 'archive' && kind !== 'folder') throw new Error(`无效的材质包选择类型：${String(kind)}`);
+    const win = getWindow();
+    if (kind === 'folder') {
+      const result = await dialog.showOpenDialog(win!, {
+        title: '选择材质包文件夹（可多选）',
+        properties: ['openDirectory', 'multiSelections'],
+      });
+      return result.canceled ? [] : result.filePaths;
+    }
+    const result = await dialog.showOpenDialog(win!, {
+      title: '选择 Java 材质包 ZIP（可多选）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '材质包', extensions: ['zip'] }],
+    });
+    return result.canceled ? [] : result.filePaths;
   });
 
   handle(IPC.dialogSaveFile, async (options: SaveFileOptions) => {
@@ -1493,6 +1533,132 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
   handle(IPC.homeRemoveRecent, async (target: string) => getHomeService().removeRecent(target));
 
   handle(IPC.homeClearRecents, async () => getHomeService().clearRecents());
+
+  handle(IPC.homeGetSoftwareMode, async () => getHomeService().getSoftwareMode());
+
+  handle(IPC.homeSetSoftwareMode, async (mode: SoftwareWorkMode) => {
+    const state = await getHomeService().setSoftwareMode(mode);
+    const label = state.mode === 'player' ? '玩家模式' : '创作者模式';
+    getLogService().info('app', `软件模式已切换为${label}`);
+    return state;
+  });
+
+  handle(IPC.playerState, async () => {
+    const service = getPlayerWorkspaceService();
+    await service.load();
+    return service.state();
+  });
+
+  handle(IPC.playerImportPacks, async (request: PlayerImportRequest) => {
+    const service = getPlayerWorkspaceService();
+    const result = await service.importPacks(request, reportPackWarning, (progress) => {
+      emit({ type: 'player:import-progress', progress });
+    });
+    const log = getLogService();
+    log.info(
+      'player',
+      `玩家材质包导入：成功 ${result.imported.length} 个，失败 ${result.failures.length} 个`,
+    );
+    for (const failure of result.failures) {
+      log.warn('player', `玩家材质包导入失败：${failure.sourcePath}`, failure.message);
+    }
+    return result;
+  }, true);
+
+  handle(IPC.playerCatalog, async () => getPlayerWorkspaceService().catalog());
+
+  handle(
+    IPC.playerSetSelections,
+    async (patch: Record<string, string | string[] | null>) =>
+      getPlayerWorkspaceService().setSelections(patch),
+    true,
+  );
+
+  handle(
+    IPC.playerRemovePack,
+    async (packId: string) => getPlayerWorkspaceService().removePack(packId),
+    true,
+  );
+
+  handle(IPC.playerClear, async () => getPlayerWorkspaceService().clear(), true);
+
+  handle(IPC.playerReadFile, async (packId: string, relPath: string) =>
+    getPlayerWorkspaceService().readFile(packId, relPath),
+  );
+
+  // 原版实体模型回退只依赖官方源与磁盘缓存，无需加载玩家工作区，创作者模式同样可用。
+  handle(IPC.playerVanillaEntityModel, async (name: string) =>
+    getVanillaEntityModelProvider({
+      cacheDir: vanillaEntityModelsCacheDir(app.getPath('userData')),
+      fetchImpl: (input, init) => net.fetch(input, init),
+    }).get(name),
+  );
+
+  // 玩家方块图标没有项目「原版参考」，复用同一份官方 Java 客户端缓存补齐父模型与贴图。
+  handle(IPC.playerVanillaReferenceInfo, async () => {
+    const preferences = getHomeService().state().preferences;
+    return getPlayerVanillaReferenceStore().info({
+      preferredVersion: preferences.defaultJavaVersion,
+      source: preferences.vanillaSource,
+      cacheDir: path.join(app.getPath('userData'), 'minecraft'),
+      fetchImpl: (input, init) => net.fetch(input, init),
+      allowNetwork: process.env.LINGHUE_SMOKE !== '1',
+      env: process.env,
+    });
+  });
+
+  handle(IPC.playerVanillaReferenceFile, async (version: string, filePath: string) =>
+    getPlayerVanillaReferenceStore().read(version, filePath),
+  );
+
+  handle(IPC.playerExportDefaults, async () =>
+    getPlayerWorkspaceService().exportDefaults(getVersionService().data),
+  );
+
+  handle(IPC.playerExport, async (request: PlayerExportRequest): Promise<PlayerExportResult | null> => {
+    const service = getPlayerWorkspaceService();
+    const report = (progress: PlayerExportProgress): void => {
+      emit({ type: 'player:export-progress', progress });
+    };
+    let outputDir = typeof request?.outputDir === 'string' ? request.outputDir.trim() : '';
+    if (!outputDir) {
+      const win = getWindow();
+      report({
+        phase: 'preparing',
+        message: '请选择导出文件夹…',
+        completed: 0,
+        total: 0,
+        percent: 0,
+      });
+      const picked = await dialog.showOpenDialog(win!, {
+        title: '选择玩家材质包导出文件夹',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths[0]) {
+        report({
+          phase: 'canceled',
+          message: '已取消导出',
+          completed: 0,
+          total: 0,
+          percent: 0,
+        });
+        return null;
+      }
+      outputDir = picked.filePaths[0];
+    }
+    const result = await exportPlayerPack(
+      service,
+      { ...request, outputDir },
+      getVersionService().data,
+      report,
+    );
+    getLogService().info(
+      'player',
+      `玩家材质包已导出：${result.zipFileName}`,
+      result.outputPath,
+    );
+    return result;
+  }, true);
 
   handle(IPC.shellOpenPath, async (target: string) => {
     const stat = await fs.promises.lstat(target);

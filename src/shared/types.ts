@@ -3,6 +3,7 @@
 
 import type { PackMeta } from './packmeta';
 import type { PbrMaterial } from './resourceTools';
+import type { PlayerExportProgress, PlayerImportProgress } from './player';
 
 export const PROJECT_EXTENSION = '.mcproj';
 export const PROJECT_FORMAT_VERSION = 1;
@@ -632,6 +633,15 @@ export interface HomeState {
   preferences: HomePreferences;
 }
 
+/** Software work mode chosen for this installation (player pack manager / creator). */
+export type SoftwareWorkMode = 'player' | 'creator';
+
+export interface SoftwareModeState {
+  mode: SoftwareWorkMode;
+  /** True only until this installation has chosen a software work mode once. */
+  onboardingRequired: boolean;
+}
+
 export interface ProjectOverlayInfo {
   directory: string;
   minFormat: number | null;
@@ -785,7 +795,9 @@ export type AppEvent =
   | { type: 'update:available'; info: UpdateInfo }
   | { type: 'update:progress'; progress: UpdateDownloadProgress }
   | { type: 'update:downloaded'; result: UpdateDownloadResult }
-  | { type: 'update:error'; message: string };
+  | { type: 'update:error'; message: string }
+  | { type: 'player:import-progress'; progress: PlayerImportProgress }
+  | { type: 'player:export-progress'; progress: PlayerExportProgress };
 
 export interface DialogFileFilter {
   name: string;

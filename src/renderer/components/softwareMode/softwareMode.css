@@ -1,0 +1,202 @@
+/* ---------------------------------------------------------------------------
+   Software work mode (player / creator): header switch + first-run chooser.
+   Colours follow the launch/workspace theme tokens so both controls stay
+   readable on dark and light custom backgrounds.
+   --------------------------------------------------------------------------- */
+
+/* ---------- header switch ---------- */
+
+.lh-software-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 6px;
+  background: var(--lh-panel-2, #08161f);
+}
+
+.lh-software-mode-btn {
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.lh-software-mode-btn:hover:not(:disabled):not(.is-active) {
+  background: var(--lh-hover, rgba(255, 255, 255, 0.08));
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-software-mode-btn.is-active {
+  background: var(--lh-sage, #7b8f8c);
+  color: var(--lh-on-accent, #ffffff);
+}
+
+.lh-software-mode-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lh-software-mode-btn:focus-visible {
+  outline: 2px solid var(--lh-sage, #7b8f8c);
+  outline-offset: 1px;
+}
+
+/* ---------- first-run chooser ---------- */
+
+.lh-software-mode-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.lh-software-mode-eyebrow {
+  padding: 2px 9px;
+  border: 1px solid var(--lh-sage, #7b8f8c);
+  border-radius: 999px;
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.6px;
+}
+
+.lh-software-mode-heading {
+  margin: 4px 0 0;
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.3px;
+}
+
+.lh-software-mode-sub {
+  margin: 0;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.lh-software-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lh-software-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 16px 14px;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-text, #e5e9e8);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.lh-software-mode-card:hover:not(:disabled):not(.is-active) {
+  border-color: var(--lh-frame, #405155);
+  background: var(--lh-panel-3, #12242e);
+}
+
+.lh-software-mode-card.is-active {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+}
+
+.lh-software-mode-card:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.lh-software-mode-card:focus-visible {
+  outline: 2px solid var(--lh-sage, #7b8f8c);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--lh-accent-soft, rgba(123, 143, 140, 0.16));
+}
+
+.lh-software-mode-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--lh-border, #243239);
+  border-radius: 8px;
+  background: var(--lh-panel-3, #12242e);
+  color: var(--lh-text-dim, #bdc0c3);
+}
+
+.lh-software-mode-card.is-active .lh-software-mode-card-icon {
+  border-color: var(--lh-sage, #7b8f8c);
+  background: var(--lh-panel-2, #08161f);
+  color: var(--lh-strong-text, #ffffff);
+}
+
+.lh-software-mode-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lh-software-mode-card-title {
+  color: var(--lh-strong-text, #ffffff);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lh-software-mode-card-desc {
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.lh-software-mode-card-feature {
+  margin-top: 2px;
+  color: var(--lh-text-weak, #8b949c);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.lh-software-mode-note {
+  margin: 0;
+  color: var(--lh-text-weak, #8b949c);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.lh-software-mode-error {
+  padding: 8px 10px;
+  border: 1px solid var(--danger, #e2686c);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--danger, #e2686c);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+@media (max-width: 640px) {
+  .lh-software-mode-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

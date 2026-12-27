@@ -1,0 +1,108 @@
+/* Isometric CSS-only block preview shared by the creator and player atlases. */
+
+.lh-block-preview {
+  --lh-block-face: 42px;
+  --lh-block-neutral: var(--lh-panel-3, #12242e);
+  --lh-block-neutral-line: rgba(255, 255, 255, 0.1);
+  --lh-block-neutral-line-dark: rgba(0, 0, 0, 0.14);
+
+  position: relative;
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: calc(var(--lh-block-face) * 1.8);
+  height: calc(var(--lh-block-face) * 1.8);
+  vertical-align: middle;
+  line-height: 0;
+  perspective: calc(var(--lh-block-face) * 7);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Soft contact shadow peeking out below the cube; purely decorative. */
+.lh-block-preview__shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  display: block;
+  width: 62%;
+  height: 18%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 70%);
+  filter: blur(calc(var(--lh-block-face) * 0.03));
+}
+
+/* Cube origin is the root center; the rotation exposes the top, front and right faces. */
+.lh-block-preview__cube {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: block;
+  width: var(--lh-block-face);
+  height: var(--lh-block-face);
+  transform-style: preserve-3d;
+  transform: translate(-50%, -50%) rotateX(-30deg) rotateY(-45deg);
+}
+
+.lh-block-preview__face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  /* Neutral textured silhouette used until a face URL is available. */
+  background-color: var(--lh-block-neutral);
+  background-image:
+    linear-gradient(135deg, var(--lh-block-neutral-line) 25%, transparent 25%),
+    linear-gradient(225deg, var(--lh-block-neutral-line) 25%, transparent 25%),
+    linear-gradient(45deg, var(--lh-block-neutral-line-dark) 25%, transparent 25%),
+    linear-gradient(315deg, var(--lh-block-neutral-line-dark) 25%, transparent 25%);
+  background-position: 0 0;
+  background-size: calc(var(--lh-block-face) / 4) calc(var(--lh-block-face) / 4);
+  background-repeat: repeat;
+  image-rendering: pixelated;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Per-face placement: top normal points up, front normal points at the viewer, right normal points right. */
+.lh-block-preview__face--top {
+  transform: rotateX(90deg) translateZ(calc(var(--lh-block-face) / 2));
+}
+
+.lh-block-preview__face--front {
+  transform: translateZ(calc(var(--lh-block-face) / 2));
+}
+
+.lh-block-preview__face--right {
+  transform: rotateY(90deg) translateZ(calc(var(--lh-block-face) / 2));
+}
+
+/* Subtle per-face shading keeps the cube readable on both light and dark themes. */
+.lh-block-preview__face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: var(--lh-block-face-shade, transparent);
+  pointer-events: none;
+}
+
+.lh-block-preview__face--top {
+  --lh-block-face-shade: rgba(255, 255, 255, 0.1);
+}
+
+.lh-block-preview__face--front {
+  --lh-block-face-shade: rgba(255, 255, 255, 0.02);
+}
+
+.lh-block-preview__face--right {
+  --lh-block-face-shade: rgba(0, 0, 0, 0.18);
+}
+
+/* Hero slots use a larger cube; the grid cards keep the compact default. */
+.lh-atlas-hero .lh-block-preview,
+.lh-player-detail-hero .lh-block-preview {
+  --lh-block-face: 76px;
+}

@@ -26,6 +26,12 @@ import {
   overlayTooltip,
 } from './projectTreeUtils';
 import { applyRangeSelection, pruneRangeSelection, type RangeSelectionState } from '../utils/rangeSelection';
+import {
+  applyGridClickSelection,
+  selectAllGridSelection,
+} from '../utils/gridSelection';
+import { useGridMarquee } from './selection/useGridMarquee';
+import { GridMarqueeOverlay } from './selection/GridMarqueeOverlay';
 import { openEditorForPath } from '../utils/openFile';
 import { projectWorkMode } from '../utils/workMode';
 import { ProjectTreeBody } from './ProjectTreeBody';
@@ -137,9 +143,6 @@ const VIEW_STORAGE_KEY = 'lh.projectTree.view';
 
 /** Shared empty multi-selection; reusing it lets React bail out of no-op clears. */
 const EMPTY_SELECTION: RangeSelectionState = { selected: [], anchor: null };
-
-/** Modifiers for keyboard activation, which behaves like a plain click. */
-const NO_MODIFIERS = { shiftKey: false, ctrlKey: false, metaKey: false } as const;
 
 function readStoredView(): TreeView {
   try {
@@ -343,6 +346,40 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
     setSelection(EMPTY_SELECTION);
   }, [fileView, view, info?.filePath]);
 
+  /**
+   * Gallery-only selection: blank-space marquee and Ctrl/Cmd+A. List mode keeps
+   * its own click/range behavior (`selectPath`) and disables this hook.
+   */
+  const clearSelection = (): void => setSelection(EMPTY_SELECTION);
+  const selectAllGallery = (): void => setSelection(selectAllGridSelection(galleryVisiblePaths));
+  const { rect: galleryMarqueeRect } = useGridMarquee({
+    surfaceSelector: '.lh-gallery',
+    itemSelector: '.lh-gallery-tile',
+    orderIds: galleryVisiblePaths,
+    getSelectedIds: () => selection.selected,
+    onChange: (nextSelected, info) => {
+      setSelection(previous => {
+        const first = nextSelected[0] ?? null;
+        // Additive marquees keep a still-selected anchor; other gestures anchor
+        // at the first selected tile (or null when nothing is selected).
+        const keepAnchor =
+          info.additive && previous.anchor !== null && nextSelected.includes(previous.anchor);
+        const anchor = keepAnchor ? previous.anchor : first;
+        if (
+          previous.anchor === anchor &&
+          previous.selected.length === nextSelected.length &&
+          previous.selected.every((id, index) => id === nextSelected[index])
+        ) {
+          return previous;
+        }
+        return { selected: nextSelected, anchor };
+      });
+    },
+    onBlankClick: clearSelection,
+    onSelectAll: selectAllGallery,
+    disabled: view !== 'gallery',
+  });
+
   // The "Bedrock export path" preview maps Java pack paths; it is meaningless
   // (and would hide every file) inside a native Bedrock project.
   useEffect(() => {
@@ -438,8 +475,6 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
   const changeBedrockView = (next: boolean): void => {
     setBedrockView(next);
   };
-
-  const clearSelection = (): void => setSelection(EMPTY_SELECTION);
 
   /** Clicking empty space (not a row / tile / group heading) clears multi-select. */
   const handleBodyClick = (event: React.MouseEvent<HTMLDivElement>): void => {
@@ -684,18 +719,27 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
                   {group.items.map((item) => {
                     const state = progress[item.path]?.state ?? 'todo';
                     const isActive = activePath === item.path;
-                    const isSelected = isActive || selectedPathSet.has(item.path);
+                    // Gallery tiles show the multi-selection, not the active editor
+                    // path: clicking the sole selected tile again must un-highlight it.
+                    const isSelected = selectedPathSet.has(item.path);
                     const showProgress = isProject && state !== 'todo';
                     const dragPayload = isProject ? assetDragPayload(item.path) : null;
-                    const activate = (modifiers: typeof NO_MODIFIERS | React.MouseEvent = NO_MODIFIERS): void => {
-                      if (!canOpenTreePath(item.path, fileView)) return;
-                      selectPath(item.path, modifiers);
+                    const openItem = (): void => {
                       if (isProject) openPath(item.path);
                       else openReferencePath(item.path);
+                    };
+                    /** Open via double-click / keyboard: keep a multi-selection, otherwise select only this tile. */
+                    const ensureSelected = (): void => {
+                      setSelection(previous =>
+                        previous.selected.includes(item.path)
+                          ? previous
+                          : { selected: [item.path], anchor: item.path },
+                      );
                     };
                     return (
                       <div
                         key={item.path}
+                        data-select-id={item.path}
                         className={`lh-gallery-tile${isSelected ? ' selected' : ''}${
                           isActive ? ' is-primary' : ''
                         }${isSelected && selectedPaths.length > 1 ? ' is-multi' : ''}${
@@ -704,18 +748,38 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
                         aria-selected={isSelected}
                         role="button"
                         tabIndex={0}
-                        title={`${item.displayPath}\n${isProject ? PROGRESS_LABEL[state] : '原版参考'}`}
+                        title={`${item.displayPath}\n单击选择 · 双击打开 · Ctrl/Shift 多选\n${
+                          isProject ? PROGRESS_LABEL[state] : '原版参考'
+                        }`}
                         draggable={dragPayload !== null}
                         onDragStart={(event) => beginAssetDrag(event, dragPayload)}
                         onDragEnd={endAssetDrag}
                         onClick={(event) => {
                           if (consumeDragClick()) return;
-                          activate(event);
+                          // The second click of a double-click must not toggle what
+                          // the first click just set (or cleared).
+                          if (event.detail > 1) return;
+                          const keys = {
+                            shiftKey: event.shiftKey,
+                            ctrlKey: event.ctrlKey,
+                            metaKey: event.metaKey,
+                          };
+                          setSelection(previous =>
+                            applyGridClickSelection(galleryVisiblePaths, previous, item.path, keys),
+                          );
+                        }}
+                        onDoubleClick={() => {
+                          if (consumeDragClick()) return;
+                          if (!canOpenTreePath(item.path, fileView)) return;
+                          ensureSelected();
+                          openItem();
                         }}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
-                            activate();
+                            if (!canOpenTreePath(item.path, fileView)) return;
+                            ensureSelected();
+                            openItem();
                           }
                         }}
                         onContextMenu={(event) => {
@@ -951,6 +1015,26 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
 
       {isProject && <QueueProgressRow />}
 
+      {view === 'gallery' && (
+        <div className="lh-gallery-top">
+          <span
+            className="lh-gallery-top-hint"
+            title="单击选择 · 双击打开 · Ctrl/Shift 多选 · 空白处拖动框选 · Ctrl+A 全选"
+          >
+            已选 {selectedPaths.length} 项
+          </span>
+          <button
+            type="button"
+            className="lh-gallery-top-btn"
+            title="全选当前缩略图（Ctrl+A）"
+            disabled={galleryVisiblePaths.length === 0}
+            onClick={selectAllGallery}
+          >
+            全选
+          </button>
+        </div>
+      )}
+
       <ProjectTreeBody
         project={info?.filePath}
         scope={['@tree', fileView, view, embedded, Boolean(bedrockPaths)].join('/')}
@@ -997,6 +1081,7 @@ function ProjectTreeContents({ embedded = false }: ProjectTreeProps): React.Reac
         </div>
       )}
 
+      <GridMarqueeOverlay rect={galleryMarqueeRect} />
       {fileMenu.layer}
       {refMenu && (
         <ContextMenu

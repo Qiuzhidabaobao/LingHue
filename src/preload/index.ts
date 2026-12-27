@@ -17,10 +17,12 @@ import type {
   ProjectConfig,
   ReferenceSourceKind,
   SaveFileOptions,
+  SoftwareWorkMode,
   UpdateInfo,
   UpdatePreferences,
   WorkModeSwitchResult,
 } from '@shared/types';
+import type { PlayerExportRequest, PlayerImportRequest } from '@shared/player';
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> =>
   ipcRenderer.invoke(channel, ...args) as Promise<T>;
@@ -41,6 +43,7 @@ const api: LingHueApi = {
     openPack: (kind: 'zip' | 'jar') => invoke(IPC.dialogOpenPack, kind),
     openLegacy: () => invoke(IPC.dialogOpenLegacy),
     openAsset: (kind) => invoke(IPC.dialogOpenAsset, kind),
+    openPlayerPacks: (kind: 'archive' | 'folder') => invoke(IPC.dialogOpenPlayerPacks, kind),
     saveFile: (options: SaveFileOptions) => invoke(IPC.dialogSaveFile, options),
   },
   brushes: {
@@ -130,9 +133,27 @@ const api: LingHueApi = {
   },
   home: {
     get: () => invoke(IPC.homeGet),
+    getSoftwareMode: () => invoke(IPC.homeGetSoftwareMode),
+    setSoftwareMode: (mode: SoftwareWorkMode) => invoke(IPC.homeSetSoftwareMode, mode),
     setPreferences: (patch: Partial<HomePreferences>) => invoke(IPC.homeSetPreferences, patch),
     removeRecent: (path: string) => invoke(IPC.homeRemoveRecent, path),
     clearRecents: () => invoke(IPC.homeClearRecents),
+  },
+  player: {
+    state: () => invoke(IPC.playerState),
+    importPacks: (request: PlayerImportRequest) => invoke(IPC.playerImportPacks, request),
+    catalog: () => invoke(IPC.playerCatalog),
+    setSelections: (patch: Record<string, string | string[] | null>) =>
+      invoke(IPC.playerSetSelections, patch),
+    removePack: (packId: string) => invoke(IPC.playerRemovePack, packId),
+    clear: () => invoke(IPC.playerClear),
+    readFile: (packId, path) => invoke(IPC.playerReadFile, packId, path),
+    exportDefaults: () => invoke(IPC.playerExportDefaults),
+    exportPack: (request: PlayerExportRequest) => invoke(IPC.playerExport, request),
+    vanillaEntityModel: (name: string) => invoke(IPC.playerVanillaEntityModel, name),
+    vanillaReferenceInfo: () => invoke(IPC.playerVanillaReferenceInfo),
+    vanillaReferenceFile: (version: string, path: string) =>
+      invoke(IPC.playerVanillaReferenceFile, version, path),
   },
   shell: {
     openPath: (path) => invoke(IPC.shellOpenPath, path),

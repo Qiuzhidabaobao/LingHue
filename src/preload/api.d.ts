@@ -33,6 +33,8 @@ import type {
   ReportResult,
   SaveFileOptions,
   SnapshotMeta,
+  SoftwareModeState,
+  SoftwareWorkMode,
   UpdateDownloadResult,
   UpdateInfo,
   UpdatePreferences,
@@ -42,6 +44,15 @@ import type {
   WorkModeSwitchResult,
 } from '@shared/types';
 import type { PackMeta } from '@shared/packmeta';
+import type {
+  PlayerCatalog,
+  PlayerExportDefaults,
+  PlayerExportRequest,
+  PlayerExportResult,
+  PlayerImportRequest,
+  PlayerImportResult,
+  PlayerWorkspaceState,
+} from '@shared/player';
 
 /** The typed surface exposed to the renderer as `window.api`. */
 export interface LingHueApi {
@@ -66,6 +77,8 @@ export interface LingHueApi {
     /** Pick a legacy `.mcproj` container (migrated to a folder on open). */
     openLegacy(): Promise<string | null>;
     openAsset(kind: ReferenceSourceKind): Promise<string | null>;
+    /** Pick one or more player-mode pack folders or zip/mcpack archives. */
+    openPlayerPacks(kind: 'archive' | 'folder'): Promise<string[]>;
     saveFile(options: SaveFileOptions): Promise<string | null>;
   };
   brushes: {
@@ -167,9 +180,31 @@ export interface LingHueApi {
   /** Launch page: recent projects and persisted preferences. */
   home: {
     get(): Promise<HomeState>;
+    getSoftwareMode(): Promise<SoftwareModeState>;
+    setSoftwareMode(mode: SoftwareWorkMode): Promise<SoftwareModeState>;
     setPreferences(patch: Partial<HomePreferences>): Promise<HomeState>;
     removeRecent(path: string): Promise<HomeState>;
     clearRecents(): Promise<HomeState>;
+  };
+  /** Player-mode pack workspace: imported packs, catalog mix and export. */
+  player: {
+    state(): Promise<PlayerWorkspaceState>;
+    importPacks(request: PlayerImportRequest): Promise<PlayerImportResult>;
+    catalog(): Promise<PlayerCatalog>;
+    /** A string sets the primary source; an array selects multiple versions (multi-select conflict). */
+    setSelections(patch: Record<string, string | string[] | null>): Promise<PlayerWorkspaceState>;
+    removePack(packId: string): Promise<PlayerWorkspaceState>;
+    clear(): Promise<PlayerWorkspaceState>;
+    readFile(packId: string, path: string): Promise<Uint8Array>;
+    exportDefaults(): Promise<PlayerExportDefaults>;
+    /** Writes the selected mix into a zip; `null` when the folder picker was canceled. */
+    exportPack(request: PlayerExportRequest): Promise<PlayerExportResult | null>;
+    /** Official Mojang Bedrock sample entity geometry by model stem; `null` when unavailable. */
+    vanillaEntityModel(name: string): Promise<{ version: string; text: string } | null>;
+    /** Ensures/loads the vanilla Java reference used by player-mode block icons. */
+    vanillaReferenceInfo(): Promise<{ version: string } | null>;
+    /** Reads one canonical asset from that reference; `null` when unavailable. */
+    vanillaReferenceFile(version: string, path: string): Promise<Uint8Array | null>;
   };
   shell: {
     openPath(path: string): Promise<void>;

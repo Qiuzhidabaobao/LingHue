@@ -8,38 +8,62 @@ import { Thumb } from './Thumb';
 import { copyReferenceFiles } from '../../utils/referenceCopy';
 import { openEditorForPath } from '../../utils/openFile';
 import { useAtlas } from './useAtlas';
+import { AtlasGroupThumb } from './AtlasBlockThumb';
+import { useLazyAtlas } from '../../components/atlas/useLazyAtlas';
+import { EMPTY_GRID_SELECTION, applyGridClickSelection, selectAllGridSelection } from '../../utils/gridSelection';
+import { pruneRangeSelection } from '../../utils/rangeSelection';
+import { useGridMarquee } from '../../components/selection/useGridMarquee';
+import { GridMarqueeOverlay } from '../../components/selection/GridMarqueeOverlay';
+import { buildCreatorAtlasGroups } from './creatorAtlasGroups';
+import { useCreatorBlockAnalysis } from './useCreatorBlockGroups';
 import './atlas.css';
 
-const pageSize=60;
 export default function Atlas(){
   const atlas=useAtlas(true);
   const [category,choose]=useState('全部');
   const [query,search]=useState('');
   const [source,setSource]=useState('全部');
   const [current,select]=useState('');
-  const [page,setPage]=useState(0);
   const [links,link]=useState<string[]>([]);
   const [warning,warn]=useState('');
+  const [gridSelection,setGridSelection]=useState(EMPTY_GRID_SELECTION);
   const project=useProjectStore(s=>s.info?.filePath);
+  const projectFiles=useProjectStore(s=>s.info?.files);
+  const referenceId=useProjectStore(s=>{const ref=s.info?.reference;return ref?`${ref.sourcePath??''}@${ref.importedAt??''}`:'';});
   const [busy,setBusy]=useState(false);
   const notify=useUiStore(s=>s.notify);
-  const groups=useMemo(()=>{
-    const all=new Map<string,AtlasEntry[]>();
-    for(const file of atlas.values()){
-      if(!/\.png$|\/(?:models|blockstates|items)\/.+\.json$/i.test(file.path))continue;
-      const group=all.get(file.group)??[];
-      group.push(file);all.set(file.group,group);
-    }
-    return [...all.values()].map(group=>group.sort((a,b)=>Number(b.path.endsWith('.png'))-Number(a.path.endsWith('.png'))||Number(b.project)-Number(a.project)));
-  },[atlas]);
+  // Project blocks/entities group by blockstate identity; reference content stays flat.
+  const projectAnalysis=useCreatorBlockAnalysis(project,projectFiles);
+  const groups=useMemo(()=>buildCreatorAtlasGroups(atlas,projectAnalysis),[atlas,projectAnalysis]);
   const result=useMemo(()=>groups.filter(group=>group.some(f=>
     (category==='全部'||category===f.category) && (source==='全部'||(source==='项目'?f.project:f.reference)) &&
     query.trim().toLowerCase().split(/\s+/).every(q=>f.search.includes(q))
   )),[groups,category,query,source]);
-  const count=Math.ceil(result.length/pageSize);
-  const activePage=Math.max(0,Math.min(page,count-1));
-  const visible=result.slice(activePage*pageSize,(activePage+1)*pageSize);
-  const selected=visible.find(g=>g[0].group===current)??visible[0];
+  const resultIds=useMemo(()=>result.map(group=>group[0].group),[result]);
+  const itemsKey=useMemo(()=>resultIds.join('\n'),[resultIds]);
+  const {gridRef,nearIds}=useLazyAtlas(itemsKey);
+  const gridSelected=useMemo(()=>new Set(gridSelection.selected),[gridSelection.selected]);
+  // Filters / source / search can hide groups: never keep hidden ones selected.
+  useEffect(()=>{setGridSelection(previous=>pruneRangeSelection(resultIds,previous))},[resultIds]);
+  const {rect:marqueeRect}=useGridMarquee({
+    surfaceSelector:'.lh-atlas-grid',
+    itemSelector:'[data-select-id]',
+    orderIds:resultIds,
+    getSelectedIds:()=>gridSelection.selected,
+    onChange:(nextSelected,info)=>{
+      setGridSelection(previous=>{
+        const first=nextSelected[0]??null;
+        const keepAnchor=info.additive&&previous.anchor!==null&&nextSelected.includes(previous.anchor);
+        const anchor=keepAnchor?previous.anchor:first;
+        if(previous.anchor===anchor&&previous.selected.length===nextSelected.length&&previous.selected.every((id,index)=>id===nextSelected[index]))return previous;
+        return {selected:nextSelected,anchor};
+      });
+    },
+    onBlankClick:()=>setGridSelection(EMPTY_GRID_SELECTION),
+    onSelectAll:()=>setGridSelection(selectAllGridSelection(resultIds)),
+    disabled:resultIds.length===0,
+  });
+  const selected=result.find(g=>g[0].group===current)??result[0];
   const cover=selected?.[0];
   useEffect(()=>{
     let alive=true;
@@ -86,31 +110,35 @@ export default function Atlas(){
     useQueueStore.setState({queue:items,createdAt:new Date().toISOString(),source:{kind:textures.some(f=>!f.project)?'reference':'project',folder:'textures',scope:'custom'},scope:'custom',visibleInTree:true,customSelected:items});
     if(await flushDrawQueue())notify('success','已追加 '+(items.length-q.queue.length)+' 张贴图，队列共 '+items.length+' 项');
   }
-  function reset(){setPage(0);select('')}
+  function reset(){select('')}
   return <section className="lh-atlas" aria-label="游戏资源图鉴">
     <header>
-      <div><h2>游戏资源图鉴</h2><small>{result.length} 组资源</small></div>
+      <div><h2>游戏资源图鉴</h2><small>{result.length} 组资源 · 已选 {gridSelection.selected.length}</small></div>
       <input type="search" value={query} placeholder="搜索名称、拼音或资源 ID" aria-label="搜索图鉴" onChange={e=>{search(e.target.value);reset()}}/>
       <select value={source} aria-label="资源来源" onChange={e=>{setSource(e.target.value);reset()}}>
         <option value="全部">项目与原版</option><option>项目</option><option>原版</option>
       </select>
+      <button onClick={()=>setGridSelection(selectAllGridSelection(resultIds))} disabled={resultIds.length===0} title="全选当前筛选结果（Ctrl+A）">全选</button>
       <button onClick={()=>useUiStore.getState().openEditor('queue')}>绘制队列 ↗</button>
     </header>
     <nav>{['全部',...atlasCategories].map(c=><button key={c} aria-pressed={category===c} onClick={()=>{choose(c);reset()}}>{c}</button>)}</nav>
     {!cover?<div className="lh-doc-empty">无匹配资源。可在「绘制队列」导入参考包。</div>:
     <div className="lh-atlas-main">
-      <section><div className="lh-atlas-grid lh-scroll" key={activePage+query+category+source}>
-        {visible.map(([file,...others])=><button key={file.group} aria-pressed={file.group===cover.group} title={file.path} onClick={()=>select(file.group)}>
-          {file.path.endsWith('.png')?<Thumb file={file}/>:<b>JSON</b>}
-          <strong>{file.label}</strong><small>{file.id.split(':').at(-1)}</small>
-          <em>{file.project?'项目':'原版'}{others.length?' · '+(others.length+1):''}</em>
-        </button>)}
-      </div>
-      <footer><button disabled={!activePage} onClick={()=>setPage(activePage-1)}>上一页</button>
-        <small>{activePage+1} / {count}</small><button disabled={activePage+1>=count} onClick={()=>setPage(activePage+1)}>下一页</button></footer></section>
+      <section><div className="lh-atlas-grid lh-scroll" ref={gridRef} key={query+category+source}>
+        {result.map(group=>{const [file,...others]=group;const near=nearIds.has(file.group);
+          return <button key={file.group} data-select-id={file.group} className={file.group===cover.group?'is-current':undefined} aria-pressed={gridSelected.has(file.group)} aria-label={near?undefined:file.label} title={file.path} onClick={event=>{
+            const keys={shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey};
+            select(file.group);
+            setGridSelection(previous=>applyGridClickSelection(resultIds,previous,file.group,keys));
+          }}>
+            {near&&<><AtlasGroupThumb group={group} atlas={atlas} root={project} reference={referenceId}/>
+              <strong>{file.label}</strong><small>{file.id.split(':').at(-1)}</small>
+              <em>{file.project?'项目':'原版'}{others.length?' · '+(others.length+1):''}</em></>}
+          </button>;})}
+      </div></section>
       <aside className="lh-scroll">
         <h2>{cover.label}</h2><small>{cover.id}</small>
-        {textures[0]&&<div className="lh-atlas-hero"><Thumb file={textures[0]}/></div>}
+        {selected&&<div className="lh-atlas-hero"><AtlasGroupThumb group={selected} atlas={atlas} root={project} reference={referenceId}/></div>}
         <div className="lh-resource-actions">
           <button className="lh-btn primary sm" disabled={busy||!textures.length} onClick={()=>void action(()=>open(textures[0],true))}>3D 预览</button>
           <button disabled={busy||!textures.length} onClick={()=>void action(enqueue)}>＋ 整组加入队列</button>
@@ -127,5 +155,6 @@ export default function Atlas(){
         </div>)}
       </aside>
     </div>}
+    <GridMarqueeOverlay rect={marqueeRect}/>
   </section>
 }

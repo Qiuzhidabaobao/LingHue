@@ -171,6 +171,14 @@ async function readArchiveEntries(sourcePath: string, kind: 'zip' | 'jar', warn?
   return contents;
 }
 
+/**
+ * Reads a Java client jar's indexable assets (excluding sounds) for read-only
+ * consumers, such as the player-mode block icon reference fallback.
+ */
+export async function readJarReferenceEntries(sourcePath: string): Promise<Map<string, Uint8Array>> {
+  return readArchiveEntries(sourcePath, 'jar');
+}
+
 async function readFolderEntries(sourcePath: string, warn?: PackSecurityWarning): Promise<Map<string, Uint8Array>> {
   const stat = await fs.stat(sourcePath);
   if (!stat.isDirectory()) throw new Error('所选原版包路径不是文件夹');

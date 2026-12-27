@@ -22,6 +22,20 @@ const KEY_STEP_LARGE = 32;
 const RESIZING_BODY_CLASS = 'is-resizing-columns';
 
 /**
+ * Optional source of widths for a splitter that drives a store other than the
+ * creator layout store (for example the player workspace).
+ */
+export interface ResizeSplitterController {
+  width: number;
+  otherWidth: number;
+  setWidth(value: number): void;
+  minWidth: number;
+  maxWidth: number;
+  defaultWidth: number;
+  clampWidth(value: number): number;
+}
+
+/**
  * Vertical divider between the workspace columns.
  *
  * - `side="left"`  sits between the project tree and the editor (below the tab strip).
@@ -34,19 +48,28 @@ const RESIZING_BODY_CLASS = 'is-resizing-columns';
 export function ResizeSplitter({
   side,
   label,
+  controller,
 }: {
   side: 'left' | 'right';
   label: string;
+  controller?: ResizeSplitterController;
 }): React.ReactElement {
   const isLeft = side === 'left';
-  const width = useLayoutStore((s) => (isLeft ? s.treeWidth : s.sidebarWidth));
-  const otherWidth = useLayoutStore((s) => (isLeft ? s.sidebarWidth : s.treeWidth));
-  const setWidth = useLayoutStore((s) => (isLeft ? s.setTreeWidth : s.setSidebarWidth));
+  // The creator workspace reads the shared layout store. The hooks stay
+  // unconditional; a controller-driven splitter (player workspace) overrides
+  // those store values below so this component can serve both stores.
+  const storeWidth = useLayoutStore((s) => (isLeft ? s.treeWidth : s.sidebarWidth));
+  const storeOtherWidth = useLayoutStore((s) => (isLeft ? s.sidebarWidth : s.treeWidth));
+  const storeSetWidth = useLayoutStore((s) => (isLeft ? s.setTreeWidth : s.setSidebarWidth));
 
-  const minWidth = isLeft ? TREE_WIDTH_MIN : SIDEBAR_WIDTH_MIN;
-  const maxWidth = isLeft ? TREE_WIDTH_MAX : SIDEBAR_WIDTH_MAX;
-  const defaultWidth = isLeft ? DEFAULT_TREE_WIDTH : DEFAULT_SIDEBAR_WIDTH;
-  const clampWidth = isLeft ? clampTreeWidth : clampSidebarWidth;
+  const width = controller ? controller.width : storeWidth;
+  const otherWidth = controller ? controller.otherWidth : storeOtherWidth;
+  const setWidth = controller ? controller.setWidth : storeSetWidth;
+
+  const minWidth = controller ? controller.minWidth : (isLeft ? TREE_WIDTH_MIN : SIDEBAR_WIDTH_MIN);
+  const maxWidth = controller ? controller.maxWidth : (isLeft ? TREE_WIDTH_MAX : SIDEBAR_WIDTH_MAX);
+  const defaultWidth = controller ? controller.defaultWidth : (isLeft ? DEFAULT_TREE_WIDTH : DEFAULT_SIDEBAR_WIDTH);
+  const clampWidth = controller ? controller.clampWidth : (isLeft ? clampTreeWidth : clampSidebarWidth);
 
   /** Leaves at least 240px for the editor when both side panels are wide. */
   const clampForLayout = (value: number): number => {

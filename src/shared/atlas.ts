@@ -38,6 +38,10 @@ const categories:[RegExp,string][]=[
 export const atlasCategories = [...categories.map(c=>c[1]),'其他'];
 export type AtlasEntry = FileEntry & {label:string; search:string; group:string; id:string; category:string; project:boolean; reference:boolean};
 export const atlasName = (file:string)=>file.split('/').at(-1)!.replace(/(\.png)?\.(png|json|mcmeta)$/i,'');
+/** Fallback/common name used by the atlas when no game translation exists. */
+export function atlasFallbackLabel(id:string){ return fallback(id); }
+/** Category of an asset path, using the same ordered rules as atlasIndex. */
+export function atlasCategoryForPath(path:string){ return categories.find(([test])=>test.test(path))?.[1] ?? '其他'; }
 export function atlasIndex(project: FileEntry[],reference: FileEntry[], names:Record<string,string>) {
   const ref = new Set(reference.map(f=>f.path));
   const map = new Map<string,AtlasEntry>();
@@ -48,7 +52,7 @@ export function atlasIndex(project: FileEntry[],reference: FileEntry[], names:Re
       const namespace=path.match(/(?:^|\/)assets\/([^/]+)\//)?.[1] ?? 'minecraft';
       const base = atlasName(path);
       const id = base.replace(/_(?:top|bottom|side|front|back|end|inner|outer|inventory|open|closed|left|right|upper|lower|on|off|lit|powered|stage_?\d+|overlay|snow|[0-9]+)(?:_(?:overlay|snow|top|bottom))?$/,'');
-      const category=categories.find(([test])=>test.test(path))?.[1] ?? '其他';
+      const category=atlasCategoryForPath(path);
       const title=names[path];
       const label=title && !title.includes('未找到') && /[\u3400-\u9fff]/.test(title) ? title : fallback(id);
       const search=searchable(label)+' '+(title??'').toLowerCase()+' '+namespace+':'+id+' '+path.toLowerCase()+' '+namespace+':'+path.replace(/^.*?assets\/[^/]+\/(?:textures|models)\//,'').replace(/\.(?:json|png)$/, '');

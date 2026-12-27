@@ -24,6 +24,8 @@ import { useUpdateStore } from '../../store/updateStore';
 import { UI_PREF_KEYS, readUiPref, writeUiPref } from '../../utils/uiPrefs';
 import { useLayoutStore } from '../../store/layoutStore';
 import { ShortcutsSettings } from '../../shortcuts/ShortcutsSettings';
+import { SoftwareModeSwitch } from '../softwareMode/SoftwareModeSwitch';
+import { useSoftwareModeStore } from '../../store/softwareModeStore';
 
 type Tab = 'general' | 'appearance' | 'shortcuts' | 'updates' | 'logs' | 'about';
 
@@ -56,6 +58,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
   const background = useUiStore((s) => s.background);
   const setBackground = useUiStore((s) => s.setBackground);
   const notify = useUiStore((s) => s.notify);
+  const softwareMode = useSoftwareModeStore((s) => s.mode);
   const [tab, setTab] = useState<Tab>(() => readUiPref(UI_PREF_KEYS.settingsTab, TAB_IDS, 'general'));
   const [busy, setBusy] = useState(false);
   const [movingData, setMovingData] = useState(false);
@@ -168,6 +171,16 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
       {tab === 'general' && (
         <>
           <div className="lh-section-title" style={{ padding: 0 }}>
+            软件工作模式
+          </div>
+          <div className="lh-row">
+            <div className="lh-hint" style={{ flex: 1 }}>
+              创作者模式：完整项目编辑；玩家模式：导入材质包、图鉴混搭与导出。切换后会记住选择。
+            </div>
+            <SoftwareModeSwitch />
+          </div>
+
+          <div className="lh-section-title" style={{ padding: 0 }}>
             版本数据
           </div>
           <div className="lh-hint">
@@ -240,22 +253,26 @@ export function SettingsDialog({ onClose }: { onClose(): void }): React.ReactEle
             )}
           </div>
 
-          <div className="lh-section-title" style={{ padding: 0 }}>
-            当前项目
-          </div>
-          <div className="lh-row">
-            <button
-              className="lh-btn ghost sm"
-              disabled={!info}
-              title={info ? undefined : '请先打开项目'}
-              onClick={() => {
-                onClose();
-                useUiStore.getState().setDialog('projectSettings', true);
-              }}
-            >
-              打开项目设置…
-            </button>
-          </div>
+          {softwareMode !== 'player' && (
+            <>
+              <div className="lh-section-title" style={{ padding: 0 }}>
+                当前项目
+              </div>
+              <div className="lh-row">
+                <button
+                  className="lh-btn ghost sm"
+                  disabled={!info}
+                  title={info ? undefined : '请先打开项目'}
+                  onClick={() => {
+                    onClose();
+                    useUiStore.getState().setDialog('projectSettings', true);
+                  }}
+                >
+                  打开项目设置…
+                </button>
+              </div>
+            </>
+          )}
         </>
       )}
 

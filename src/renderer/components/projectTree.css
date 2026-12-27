@@ -155,6 +155,59 @@
   padding: 6px 8px 14px;
 }
 
+/* Persistent selection row above the scrolling gallery body. */
+.lh-gallery-top {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+}
+
+.lh-gallery-top-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.lh-gallery-top-btn {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.lh-gallery-top-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.lh-gallery-top-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.lh-gallery-top-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
 .lh-gallery-group {
   margin-bottom: 12px;
 }
@@ -591,6 +644,35 @@
 
 .lh-tree-embedded .lh-sidebar-body.lh-gallery {
   padding: 4px 6px 14px;
+}
+
+.lh-tree-embedded .lh-gallery-top {
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-bottom-color: var(--lh-border, #243239);
+  background: var(--lh-app-bg, #07131d);
+}
+
+.lh-tree-embedded .lh-gallery-top-hint {
+  color: var(--lh-text-weak, #7b8186);
+  font-size: 11px;
+}
+
+.lh-tree-embedded .lh-gallery-top-btn {
+  height: 19px;
+  padding: 0 7px;
+  border-color: var(--lh-border, #243239);
+  border-radius: 3px;
+  background: #0d1c26;
+  color: var(--lh-text-dim, #bdc0c3);
+  font-size: 10.5px;
+}
+
+.lh-tree-embedded .lh-gallery-top-btn:hover:not(:disabled) {
+  background: #182b33;
+  border-color: var(--lh-sage, #7b8f8c);
+  color: var(--lh-text, #e5e9e8);
 }
 
 .lh-tree-embedded .lh-gallery-group {

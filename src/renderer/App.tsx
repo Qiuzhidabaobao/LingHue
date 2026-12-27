@@ -14,6 +14,10 @@ import { useUpdateStore } from './store/updateStore';
 import { useTextureEditorStore } from './editors/texture/state/editorStore';
 import { useModelSession } from './editors/model/session';
 import { useAssetClipboardStore } from './store/clipboardStore';
+import { useSoftwareModeStore } from './store/softwareModeStore';
+import { usePlayerStore } from './store/playerStore';
+import { SoftwareModeDialog } from './components/softwareMode/SoftwareModeDialog';
+import { PlayerModeApp } from './components/player/PlayerModeApp';
 import { getShortcutAction, matchesShortcut, useShortcutStore } from './shortcuts';
 
 /** Text fields keep their native typing / undo / copy-paste behaviour. */
@@ -24,9 +28,18 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return element.isContentEditable;
 }
 
+/** Creator-only commands stay off until the software mode is known and onboarding is done. */
+function creatorCommandsEnabled(): boolean {
+  const state = useSoftwareModeStore.getState();
+  return state.loaded && !state.onboardingRequired && state.mode === 'creator';
+}
+
 export default function App(): React.ReactElement {
   const info = useProjectStore((s) => s.info);
   const bootstrap = useProjectStore((s) => s.bootstrap);
+  const modeLoaded = useSoftwareModeStore((s) => s.loaded);
+  const softwareMode = useSoftwareModeStore((s) => s.mode);
+  const onboardingRequired = useSoftwareModeStore((s) => s.onboardingRequired);
   const panelRequest = useUiStore((s) => s.panelRequest);
   const consumePanelRequest = useUiStore((s) => s.consumePanelRequest);
   const accent = useUiStore((s) => s.accent);
@@ -38,6 +51,7 @@ export default function App(): React.ReactElement {
 
   useEffect(() => {
     void bootstrap();
+    void useSoftwareModeStore.getState().bootstrap();
     void useUpdateStore.getState().bootstrap();
   }, [bootstrap]);
 
@@ -65,7 +79,7 @@ export default function App(): React.ReactElement {
     const unsubscribe = api.events.subscribe((event) => {
       useProjectStore.getState().handleEvent(event);
       useUpdateStore.getState().handleEvent(event);
-      if (event.type === 'menu') {
+      if (event.type === 'menu' && creatorCommandsEnabled()) {
         void handleMenu(event.command, event.filePath);
       }
     });
@@ -78,6 +92,7 @@ export default function App(): React.ReactElement {
     // immediately and the old key stops working. Menu items stay clickable.
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
+      if (!creatorCommandsEnabled()) return;
       const typing = isTypingTarget(event.target);
       const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
       const run = (id: string, command: string): boolean => {
@@ -119,21 +134,35 @@ export default function App(): React.ReactElement {
       model: useModelSession,
       clipboard: useAssetClipboardStore,
       shortcuts: useShortcutStore,
+      softwareMode: useSoftwareModeStore,
+      player: usePlayerStore,
     };
   }, []);
 
+  const creatorActive = modeLoaded && softwareMode === 'creator' && !onboardingRequired;
+  const showPrimary = modeLoaded && !onboardingRequired;
+
   return (
     <div className="lh-app">
-      {info ? <WorkspaceShell key={info.filePath} /> : <LaunchPage />}
-      <ProjectScanOverlay />
+      {showPrimary &&
+        (softwareMode === 'player' ? (
+          <PlayerModeApp />
+        ) : info ? (
+          <WorkspaceShell key={info.filePath} />
+        ) : (
+          <LaunchPage />
+        ))}
+      {creatorActive && <ProjectScanOverlay />}
       <PackDrop />
       <Toasts />
-      <DialogHost />
+      {showPrimary && <DialogHost />}
+      {modeLoaded && onboardingRequired && <SoftwareModeDialog />}
     </div>
   );
 }
 
 async function handleMenu(command: string, filePath?: string): Promise<void> {
+  if (useSoftwareModeStore.getState().mode !== 'creator') return;
   const store = useProjectStore.getState();
   const ui = useUiStore.getState();
   try {
