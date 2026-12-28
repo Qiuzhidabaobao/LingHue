@@ -276,6 +276,61 @@ describe('player block analysis', () => {
     expect(analysis.groups.some((group) => group.group === 'minecraft:block:lamp')).toBe(false);
   });
 
+  it('keeps differently named model dependencies and unreferenced textures local to each pack', async () => {
+    const state = 'assets/minecraft/blockstates/stone.json';
+    const model = 'assets/minecraft/models/block/stone.json';
+    const parent = 'assets/minecraft/models/block/template.json';
+    const stone = 'assets/minecraft/textures/block/stone.png';
+    const dirt = 'assets/minecraft/textures/block/dirt.png';
+    const packA = pack('a', 'A', [state, model, parent, stone, dirt, dirt + '.mcmeta']);
+    const packB = pack('b', 'B', [state, model, parent, dirt, dirt + '.mcmeta']);
+    const shared = {
+      [state]: json({ variants: { '': { model: 'block/stone' } } }),
+      [model]: json({ parent: 'block/template' }),
+    };
+    const read = reader({
+      a: { ...shared, [parent]: json({ textures: { all: 'block/stone' } }) },
+      b: { ...shared, [parent]: json({ textures: { all: 'block/dirt' } }) },
+    });
+    for (const packs of [[packA, packB], [packB, packA]]) {
+      const analysis = await analyzePlayerBlocks(packs, read);
+      const block = groupOf(analysis, 'minecraft:block:stone');
+      expect(filesOf(block, 'a')).toEqual([state, model, parent, stone].sort());
+      expect(filesOf(block, 'b')).toEqual([state, model, parent, dirt, dirt + '.mcmeta'].sort());
+      const catalog = buildPlayerCatalog(packs, {}, analysis);
+      const flat = catalog.groups.find((group) => group.group === 'minecraft:block:dirt');
+      expect(flat?.candidates.map((entry) => entry.packId)).toEqual(['a']);
+    }
+  });
+
+  it('does not let another pack claim independent models or supply missing parent references', async () => {
+    const state = 'assets/minecraft/blockstates/lamp.json';
+    const lamp = 'assets/minecraft/models/block/lamp.json';
+    const ruby = 'assets/minecraft/models/block/ruby.json';
+    const missing = 'assets/minecraft/models/block/missing.json';
+    const unrelated = 'assets/minecraft/textures/block/other.png';
+    const packA = pack('a', 'A', [state, lamp, ruby, unrelated]);
+    const packB = pack('b', 'B', [state, ruby, missing, unrelated]);
+    const analysis = await analyzePlayerBlocks([packA, packB], reader({
+      a: {
+        [state]: json({ variants: { '': { model: 'block/lamp' } } }),
+        [lamp]: json({ parent: 'block/missing' }),
+        [ruby]: json({ textures: { all: 'block/other' } }),
+      },
+      b: {
+        [state]: json({ variants: { '': { model: 'block/ruby' } } }),
+        [ruby]: json({ parent: 'block/missing' }),
+        [missing]: json({ textures: { all: 'block/other' } }),
+      },
+    }));
+    const lamps = groupOf(analysis, 'minecraft:block:lamp');
+    expect(filesOf(lamps, 'a')).toEqual([state, lamp]);
+    expect(filesOf(lamps, 'b')).toEqual([state, ruby, missing, unrelated].sort());
+    expect(groupOf(analysis, 'minecraft:block:ruby').packs).toEqual([
+      { packId: 'a', files: [ruby, unrelated] },
+    ]);
+  });
+
   it('does not make a pack with only a shared dependency texture a block candidate', async () => {
     const packA = pack('a', 'Pack A', [
       'assets/minecraft/blockstates/stone.json',

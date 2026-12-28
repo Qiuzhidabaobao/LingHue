@@ -53,7 +53,7 @@ export interface PlayerBlockAnalysis {
 
 export interface PlayerSelectionGroup {
   group: string;
-  candidates: ReadonlyArray<{ packId: string }>;
+  candidates: ReadonlyArray<{ packId: string; files?: readonly { path: string }[] }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -356,7 +356,7 @@ function isBlockVariantPart(token: string, blockId: string): boolean {
 }
 
 /** True when `baseId` names `blockId` itself or one of its state/part variants. */
-function isBlockAssetBase(baseId: string, blockId: string): boolean {
+export function isBlockAssetBase(baseId: string, blockId: string): boolean {
   if (baseId === blockId) return true;
   if (!baseId.startsWith(blockId)) return false;
   const remainder = baseId.slice(blockId.length);
@@ -370,6 +370,17 @@ function isBlockAssetBase(baseId: string, blockId: string): boolean {
     .slice(1)
     .split('_')
     .every((part) => part.length > 0 && isBlockVariantPart(part, blockId));
+}
+
+/** A candidate may also contain files referenced from other blocks or items. */
+export function isDirectPlayerBlockFile(group: string, filePath: string): boolean {
+  const identity = parseBlockGroupKey(group);
+  if (!identity) return false;
+  const state = blockstateInfo(filePath);
+  if (state) return state.key === group;
+  const asset = modelInfo(filePath) ?? textureInfo(filePath.replace(/\.mcmeta$/i, ''));
+  return !!asset && asset.isBlockDir && asset.namespace === identity.namespace &&
+    isBlockAssetBase(asset.baseId, identity.blockId);
 }
 
 /** Normalises a texture/model basename to a block id by dropping state suffixes. */
@@ -505,40 +516,19 @@ function parseModelData(text: string | null): ParsedModelData | null {
 // Analysis
 // ---------------------------------------------------------------------------
 
-interface ModelFileRef {
-  packId: string;
-  path: string;
-}
-
 interface PackSummary {
   info: { id: string; name: string };
   entries: Map<string, AtlasEntry>;
-  blockstates: Array<{ key: string; path: string }>;
+  blocks: Map<string, Set<string>>;
+  blockTextures: BlockDirAsset[];
   langFiles: Array<{ locale: 'zh_cn' | 'en_us'; path: string }>;
 }
 
-interface BlockstateAsset {
-  namespace: string;
-  blockId: string;
-  filesByPack: Map<string, string>;
-}
-
 interface BlockDirAsset {
-  kind: 'model' | 'texture';
   namespace: string;
   baseId: string;
   /** Model id (`ns:name`) or texture path. */
   assetId: string;
-}
-
-interface BlockOwnerSeeds {
-  modelIds: Set<string>;
-  texturePaths: Set<string>;
-}
-
-interface ModelClosure {
-  modelIds: Set<string>;
-  texturePaths: Set<string>;
 }
 
 interface EntityModelFile {
@@ -559,8 +549,90 @@ interface EntityTextureGroupInfo {
   models: Array<{ namespace: string; name: string }>;
 }
 
-function addItem<T>(set: Set<T>, value: T): void {
-  set.add(value);
+function addPackTexture(summary: PackSummary, files: Set<string>, texturePath: string): void {
+  if (!summary.entries.has(texturePath)) return;
+  files.add(texturePath);
+  const metadata = texturePath + '.mcmeta';
+  if (summary.entries.has(metadata)) files.add(metadata);
+}
+
+/** Resolve references before merging packs. A missing parent is never borrowed from another pack. */
+async function collectPackBlocks(
+  summary: PackSummary,
+  readText: (packId: string, path: string) => Promise<string | null>,
+): Promise<void> {
+  const { info, blocks } = summary;
+  const states = new Map<string, string>();
+  const modelPaths = new Map<string, string>();
+  const blockModels: BlockDirAsset[] = [];
+  for (const filePath of summary.entries.keys()) {
+    const state = blockstateInfo(filePath);
+    if (state) {
+      states.set(state.key, filePath);
+      continue;
+    }
+    const model = modelInfo(filePath);
+    if (model) {
+      modelPaths.set(model.id, filePath);
+      if (model.isBlockDir) {
+        blockModels.push({ namespace: model.namespace, baseId: model.baseId, assetId: model.id });
+      }
+      continue;
+    }
+    const texture = textureInfo(filePath);
+    if (texture?.isBlockDir) {
+      summary.blockTextures.push({ namespace: texture.namespace, baseId: texture.baseId, assetId: filePath });
+    }
+  }
+
+  const models = new Map<string, ParsedModelData | null>();
+  const addModel = async (files: Set<string>, id: string): Promise<void> => {
+    let current: string | null = id;
+    while (current) {
+      const filePath = modelPaths.get(current);
+      // The per-block set also stops parent cycles and repeated variants.
+      if (!filePath || files.has(filePath)) return;
+      files.add(filePath);
+      let data = models.get(current);
+      if (data === undefined) {
+        data = parseModelData(await readText(info.id, filePath));
+        models.set(current, data);
+      }
+      if (!data) return;
+      for (const texture of data.texturePaths) addPackTexture(summary, files, texture);
+      current = data.parent;
+    }
+  };
+
+  for (const [key, filePath] of states) {
+    const files = new Set([filePath]);
+    blocks.set(key, files);
+    for (const id of blockstateModelRefs(await readText(info.id, filePath))) await addModel(files, id);
+  }
+
+  // Named variants also belong to their own block, even when another block uses
+  // them as a parent. Claim these before inferring standalone model groups.
+  const keys = new Set(blocks.keys());
+  const addNamedModels = async (): Promise<void> => {
+    for (const asset of blockModels) {
+      const key = matchBlockKey(asset.namespace, asset.baseId, keys);
+      if (key) await addModel(blocks.get(key)!, asset.assetId);
+    }
+  };
+  await addNamedModels();
+  blockModels.sort((a, b) => a.baseId < b.baseId ? -1 : a.baseId > b.baseId ? 1 : 0);
+  for (const asset of blockModels) {
+    // The cache contains exactly the models visited through this pack's groups.
+    if (models.has(asset.assetId)) continue;
+    const key = matchBlockKey(asset.namespace, asset.baseId, keys)
+      ?? playerBlockGroupKey(asset.namespace, inferBlockId(asset.baseId));
+    if (!blocks.has(key)) {
+      blocks.set(key, new Set());
+      keys.add(key);
+    }
+    await addModel(blocks.get(key)!, asset.assetId);
+  }
+  if (keys.size > states.size) await addNamedModels();
 }
 
 /**
@@ -573,79 +645,18 @@ export async function analyzePlayerBlocks(
   reader: PlayerBlockTextReader,
 ): Promise<PlayerBlockAnalysis> {
   const summaries: PackSummary[] = [];
-  const blockstatesByKey = new Map<string, BlockstateAsset>();
-  const modelFilesById = new Map<string, ModelFileRef[]>();
-  const textureFilesByPath = new Map<string, Map<string, string>>();
-  const mcmetaFilesByPath = new Map<string, Map<string, string>>();
-  const blockDirAssets = new Map<string, BlockDirAsset>();
   const entityTextureGroups = new Map<string, EntityTextureGroupInfo>();
   const cemModels: EntityModelFile[] = [];
   const geoModels: EntityModelFile[] = [];
   const jpmPathsByPack = new Map<string, Set<string>>();
 
-  const addModelFile = (modelId: string, packId: string, filePath: string): void => {
-    const list = modelFilesById.get(modelId);
-    if (list) list.push({ packId, path: filePath });
-    else modelFilesById.set(modelId, [{ packId, path: filePath }]);
-  };
-  const addPackFile = (map: Map<string, Map<string, string>>, key: string, packId: string, filePath: string): void => {
-    let byPack = map.get(key);
-    if (!byPack) {
-      byPack = new Map<string, string>();
-      map.set(key, byPack);
-    }
-    byPack.set(packId, filePath);
-  };
-  const addBlockDirAsset = (asset: BlockDirAsset): void => {
-    const key = `${asset.kind}:${asset.assetId}`;
-    if (!blockDirAssets.has(key)) blockDirAssets.set(key, asset);
-  };
-
   for (const pack of packs) {
     const packId = pack.info.id;
     const entries = atlasIndex([...pack.files], [], {});
-    const summary: PackSummary = { info: pack.info, entries, blockstates: [], langFiles: [] };
+    const summary: PackSummary = {
+      info: pack.info, entries, blocks: new Map(), blockTextures: [], langFiles: [],
+    };
     summaries.push(summary);
-    for (const file of pack.files) {
-      const filePath = file.path;
-      const state = blockstateInfo(filePath);
-      if (state) {
-        summary.blockstates.push({ key: state.key, path: filePath });
-        let asset = blockstatesByKey.get(state.key);
-        if (!asset) {
-          asset = { namespace: state.namespace, blockId: state.baseId, filesByPack: new Map() };
-          blockstatesByKey.set(state.key, asset);
-        }
-        asset.filesByPack.set(packId, filePath);
-        continue;
-      }
-      const model = modelInfo(filePath);
-      if (model) {
-        addModelFile(model.id, packId, filePath);
-        if (model.isBlockDir) {
-          addBlockDirAsset({ kind: 'model', namespace: model.namespace, baseId: model.baseId, assetId: model.id });
-        }
-        continue;
-      }
-      const texture = textureInfo(filePath);
-      if (texture) {
-        addPackFile(textureFilesByPath, filePath, packId, filePath);
-        if (texture.isBlockDir) {
-          addBlockDirAsset({ kind: 'texture', namespace: texture.namespace, baseId: texture.baseId, assetId: filePath });
-        }
-        continue;
-      }
-      if (/\.png\.mcmeta$/i.test(filePath)) {
-        addPackFile(mcmetaFilesByPath, filePath.slice(0, -'.mcmeta'.length), packId, filePath);
-      }
-      const lang = LANG_PATTERN.exec(filePath);
-      if (lang) {
-        const locale = lang[2]!.toLowerCase();
-        if (locale === 'zh_cn' || locale === 'en_us') {
-          summary.langFiles.push({ locale, path: filePath });
-        }
-      }
-    }
 
     // Entity models and the entity-texture atlas groups in this pack. The
     // atlas group keys are reused verbatim so old texture selections survive.
@@ -656,6 +667,14 @@ export async function analyzePlayerBlocks(
       if (existing) existing.push(entry.path);
       else entriesByGroup.set(entry.group, [entry.path]);
       const filePath = entry.path;
+      const lang = LANG_PATTERN.exec(filePath);
+      if (lang) {
+        const locale = lang[2]!.toLowerCase();
+        if (locale === 'zh_cn' || locale === 'en_us') {
+          summary.langFiles.push({ locale, path: filePath });
+        }
+        continue;
+      }
       if (CEM_MODEL_PATTERN.test(filePath)) {
         const match = CEM_MODEL_PATTERN.exec(filePath)!;
         cemModels.push({ packId, namespace: match[1]!, name: basename(match[2]!), path: filePath });
@@ -712,135 +731,30 @@ export async function analyzePlayerBlocks(
     return pending;
   };
 
-  const modelDataCache = new Map<string, ParsedModelData | null>();
-  const readModelData = async (packId: string, filePath: string): Promise<ParsedModelData | null> => {
-    const cacheKey = `${packId}\u0000${filePath}`;
-    if (modelDataCache.has(cacheKey)) return modelDataCache.get(cacheKey) ?? null;
-    const data = parseModelData(await readText(packId, filePath));
-    modelDataCache.set(cacheKey, data);
-    return data;
-  };
-
-  const modelClosureCache = new Map<string, ModelClosure>();
-  const modelClosureStack = new Set<string>();
-  const modelClosure = async (modelId: string): Promise<ModelClosure> => {
-    const cached = modelClosureCache.get(modelId);
-    if (cached) return cached;
-    if (modelClosureStack.has(modelId)) {
-      return { modelIds: new Set([modelId]), texturePaths: new Set() };
-    }
-    modelClosureStack.add(modelId);
-    try {
-      const result: ModelClosure = { modelIds: new Set([modelId]), texturePaths: new Set() };
-      for (const file of modelFilesById.get(modelId) ?? []) {
-        const data = await readModelData(file.packId, file.path);
-        if (!data) continue;
-        for (const texturePath of data.texturePaths) result.texturePaths.add(texturePath);
-        if (data.parent && data.parent !== modelId) {
-          const parent = await modelClosure(data.parent);
-          for (const id of parent.modelIds) result.modelIds.add(id);
-          for (const texturePath of parent.texturePaths) result.texturePaths.add(texturePath);
-        }
-      }
-      modelClosureCache.set(modelId, result);
-      return result;
-    } finally {
-      modelClosureStack.delete(modelId);
-    }
-  };
-
-  const owners = new Map<string, BlockOwnerSeeds>();
-  const ensureOwner = (key: string): BlockOwnerSeeds => {
-    let owner = owners.get(key);
-    if (!owner) {
-      owner = { modelIds: new Set(), texturePaths: new Set() };
-      owners.set(key, owner);
-    }
-    return owner;
-  };
-  const addAssetSeed = (owner: BlockOwnerSeeds, asset: BlockDirAsset): void => {
-    if (asset.kind === 'model') owner.modelIds.add(asset.assetId);
-    else owner.texturePaths.add(asset.assetId);
-  };
-  const ownerClosure = async (owner: BlockOwnerSeeds): Promise<ModelClosure> => {
-    const closure: ModelClosure = { modelIds: new Set(), texturePaths: new Set(owner.texturePaths) };
-    for (const modelId of owner.modelIds) {
-      const result = await modelClosure(modelId);
-      for (const id of result.modelIds) closure.modelIds.add(id);
-      for (const texturePath of result.texturePaths) closure.texturePaths.add(texturePath);
-    }
-    return closure;
-  };
-
-  // 1. Blockstate-defined blocks and the models they directly reference.
+  // Only names are shared: an otherwise flat texture can override a block
+  // defined elsewhere, but cannot inherit its model or referenced textures.
   const universe = new Set<string>();
   for (const summary of summaries) {
-    for (const state of summary.blockstates) {
-      universe.add(state.key);
-      const owner = ensureOwner(state.key);
-      const refs = blockstateModelRefs(await readText(summary.info.id, state.path));
-      for (const ref of refs) addItem(owner.modelIds, ref);
+    await collectPackBlocks(summary, readText);
+    for (const key of summary.blocks.keys()) universe.add(key);
+  }
+  const candidates = new Map<string, PlayerBlockPackDraft[]>();
+  for (const summary of summaries) {
+    const localKeys = new Set(summary.blocks.keys());
+    for (const asset of summary.blockTextures) {
+      const key = matchBlockKey(asset.namespace, asset.baseId, localKeys)
+        ?? matchBlockKey(asset.namespace, asset.baseId, universe);
+      if (!key) continue;
+      if (!summary.blocks.has(key)) summary.blocks.set(key, new Set());
+      addPackTexture(summary, summary.blocks.get(key)!, asset.assetId);
+    }
+    for (const [key, files] of summary.blocks) {
+      if (!candidates.has(key)) candidates.set(key, []);
+      candidates.get(key)!.push({ packId: summary.info.id, files: [...files].sort() });
     }
   }
 
-  // 2. Block-dir models/textures whose base id already names a blockstate block.
-  const orderedAssets = [...blockDirAssets.values()].sort((a, b) => {
-    if (a.namespace !== b.namespace) return a.namespace < b.namespace ? -1 : 1;
-    if (a.baseId !== b.baseId) return a.baseId < b.baseId ? -1 : 1;
-    if (a.kind !== b.kind) return a.kind === 'model' ? -1 : 1;
-    return a.assetId < b.assetId ? -1 : a.assetId > b.assetId ? 1 : 0;
-  });
-  for (const asset of orderedAssets) {
-    const key = matchBlockKey(asset.namespace, asset.baseId, universe);
-    if (key) addAssetSeed(ensureOwner(key), asset);
-  }
-
-  const claimedModels = new Set<string>();
-  const claimedTextures = new Set<string>();
-  const markClosureClaimed = (closure: ModelClosure): void => {
-    for (const modelId of closure.modelIds) claimedModels.add(modelId);
-    for (const texturePath of closure.texturePaths) claimedTextures.add(texturePath);
-  };
-  const isAssetClaimed = (asset: BlockDirAsset): boolean =>
-    asset.kind === 'model' ? claimedModels.has(asset.assetId) : claimedTextures.has(asset.assetId);
-
-  for (const owner of owners.values()) markClosureClaimed(await ownerClosure(owner));
-
-  // 3. Unreferenced block MODEL files may still establish a block group (for packs
-  //    that ship models without blockstates). Bare textures never create a block:
-  //    legacy textures/blocks often contain mob/item art, and the user asked only
-  //    real blocks to be shown as blocks. Once a group exists, its parent chain and
-  //    textures are claimed too, so templates never spawn their own duplicate groups.
-  const unclaimedSeeds = orderedAssets.filter((candidate) => candidate.kind === 'model');
-  for (;;) {
-    const asset = unclaimedSeeds.find((candidate) => !isAssetClaimed(candidate));
-    if (!asset) break;
-    const blockId = inferBlockId(asset.baseId);
-    const key = playerBlockGroupKey(asset.namespace, blockId);
-    universe.add(key);
-    const owner = ensureOwner(key);
-    for (const candidate of orderedAssets) {
-      if (candidate.namespace !== asset.namespace) continue;
-      if (!candidate.baseId.startsWith(blockId)) continue;
-      if (matchBlockKey(candidate.namespace, candidate.baseId, universe) !== key) continue;
-      addAssetSeed(owner, candidate);
-    }
-    if (!isAssetClaimed(asset) && matchBlockKey(asset.namespace, asset.baseId, universe) !== key) {
-      addAssetSeed(owner, asset);
-    }
-    markClosureClaimed(await ownerClosure(owner));
-  }
-
-  // 4. Final settle: share every base-id match with its block group, including
-  //    assets already claimed by another group's reference closure.
-  for (const asset of orderedAssets) {
-    const key = matchBlockKey(asset.namespace, asset.baseId, universe);
-    if (key) addAssetSeed(ensureOwner(key), asset);
-  }
-  const finalOwners = new Map<string, ModelClosure>();
-  for (const [key, owner] of owners) finalOwners.set(key, await ownerClosure(owner));
-
-  // 5. Language files, zh_cn then en_us, later packs overriding earlier ones.
+  // Language files, zh_cn then en_us, later packs overriding earlier ones.
   const zhLang: Record<string, string> = {};
   const enLang: Record<string, string> = {};
   for (const summary of summaries) {
@@ -860,7 +774,7 @@ export async function analyzePlayerBlocks(
   }
   const langMaps = [zhLang, enLang];
 
-  // 5b. Attach CEM/GeckoLib models to matching entity-texture atlas groups in
+  // Attach CEM/GeckoLib models to matching entity-texture atlas groups in
   //     the same pack. Groups without a model stay on the flat grouping.
   const compareEntityModels = (a: EntityModelFile, b: EntityModelFile): number => {
     if (a.namespace !== b.namespace) return a.namespace < b.namespace ? -1 : 1;
@@ -945,77 +859,16 @@ export async function analyzePlayerBlocks(
     addEntityModel(model, groupKeys, [model.path]);
   }
 
-  // 6. Materialise one draft per block key with per-pack file lists.
+  // Materialise one draft per block key with per-pack file lists.
   const groups: PlayerBlockGroupDraft[] = [];
   for (const key of [...universe].sort()) {
     const identity = parseBlockGroupKey(key);
     if (!identity) continue;
-    const filesByPack = new Map<string, Set<string>>();
-    const addFile = (packId: string, filePath: string): void => {
-      let files = filesByPack.get(packId);
-      if (!files) {
-        files = new Set<string>();
-        filesByPack.set(packId, files);
-      }
-      files.add(filePath);
-    };
-    const blockstatePaths: string[] = [];
-    const modelPaths: string[] = [];
-    const texturePaths: string[] = [];
-    const stateAsset = blockstatesByKey.get(key);
-    if (stateAsset) {
-      for (const [packId, filePath] of stateAsset.filesByPack) {
-        addFile(packId, filePath);
-        blockstatePaths.push(filePath);
-      }
-    }
-    const closure = finalOwners.get(key);
-    if (closure) {
-      for (const modelId of closure.modelIds) {
-        for (const file of modelFilesById.get(modelId) ?? []) {
-          addFile(file.packId, file.path);
-          modelPaths.push(file.path);
-        }
-      }
-      for (const texturePath of closure.texturePaths) {
-        const pngFiles = textureFilesByPath.get(texturePath);
-        if (pngFiles) {
-          for (const [packId, filePath] of pngFiles) {
-            addFile(packId, filePath);
-            texturePaths.push(filePath);
-          }
-        }
-        const metaFiles = mcmetaFilesByPath.get(texturePath);
-        if (metaFiles) {
-          for (const [packId, filePath] of metaFiles) addFile(packId, filePath);
-        }
-      }
-    }
-    const hasBlockStructure = (paths: readonly string[]): boolean =>
-      paths.some((filePath) => /\/blockstates\/.+\.json$/i.test(filePath) || /\/models\/block\/.+\.json$/i.test(filePath));
-    const isDirectBlockTexture = (filePath: string): boolean => {
-      const texturePath = /\.png\.mcmeta$/i.test(filePath) ? filePath.slice(0, -'.mcmeta'.length) : filePath;
-      const info = textureInfo(texturePath);
-      return !!info && info.isBlockDir && isBlockAssetBase(info.baseId, identity.blockId);
-    };
-    const packDrafts: PlayerBlockPackDraft[] = [];
-    for (const summary of summaries) {
-      const files = filesByPack.get(summary.info.id);
-      if (!files || files.size === 0) continue;
-      let paths = [...files].sort();
-      // A pack that only carries shared dependency textures (oak_planks for
-      // oak_stairs, for example) is not an oak_stairs override. Only packs with
-      // an actual blockstate/block model, or a texture named after this block,
-      // become candidates; this keeps duplicate reminders and source picks honest.
-      if (!hasBlockStructure(paths)) paths = paths.filter(isDirectBlockTexture);
-      if (paths.length === 0) continue;
-      packDrafts.push({ packId: summary.info.id, files: paths });
-    }
-    if (packDrafts.length === 0) continue;
-    blockstatePaths.sort();
-    modelPaths.sort();
-    texturePaths.sort();
-    const representative = blockstatePaths[0] ?? modelPaths[0] ?? texturePaths[0] ?? '';
+    const packDrafts = candidates.get(key)!;
+    const paths = packDrafts.flatMap((draft) => draft.files).sort();
+    const representative = paths.find((path) => BLOCKSTATE_PATTERN.test(path))
+      ?? paths.find((path) => MODEL_PATTERN.test(path))
+      ?? paths[0] ?? '';
     groups.push({
       group: key,
       namespace: identity.namespace,
@@ -1026,9 +879,9 @@ export async function analyzePlayerBlocks(
     });
   }
 
-  // 6b. Materialise one draft per entity-texture group that received a model.
-  //     The draft keeps the atlas group key, anchor id and anchor category so
-  //     existing texture selections and labels remain stable.
+  // Materialise one draft per entity-texture group that received a model.
+  // The draft keeps the atlas group key, anchor id and anchor category so
+  // existing texture selections and labels remain stable.
   const entityGroupKeys = [...entityTextureGroups.keys()]
     .filter((key) => (entityTextureGroups.get(key)?.models.length ?? 0) > 0)
     .sort();
@@ -1079,7 +932,7 @@ export async function analyzePlayerBlocks(
     });
   }
 
-  // 7. Old flat group → new block/entity groups, used to remap/drop stale selections.
+  // Old flat group → new block/entity groups, used to remap/drop stale selections.
   const summaryById = new Map(summaries.map((summary) => [summary.info.id, summary] as const));
   const aliasSets = new Map<string, Set<string>>();
   for (const draft of groups) {
@@ -1115,24 +968,72 @@ export function reconcilePlayerBlockSelections(
   aliases: Readonly<Record<string, readonly string[]>>,
   selections: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  const groups = new Map<string, Set<string>>();
-  for (const group of catalog.groups) {
-    groups.set(group.group, new Set(group.candidates.map((candidate) => candidate.packId)));
-  }
+  return reconcilePlayerSelections(catalog, aliases, selections, {}).selections;
+}
+
+/** Move all versions together when a flat texture becomes part of a block or
+ * a block splits back into flat textures. Only follow files in the same pack. */
+export function reconcilePlayerSelections(
+  catalog: { groups: readonly PlayerSelectionGroup[] },
+  aliases: Readonly<Record<string, readonly string[]>>,
+  selections: Readonly<Record<string, string>>,
+  duplicates: Readonly<Record<string, readonly string[]>>,
+  previous?: { groups: readonly PlayerSelectionGroup[] },
+): { selections: Record<string, string>; duplicateSelections: Record<string, string[]> } {
   const next: Record<string, string> = {};
+  const extras: Record<string, string[]> = {};
+  const groups = new Map(catalog.groups.map(group => [group.group, group.candidates]));
+  const old = new Map(previous?.groups.map(group => [group.group, group.candidates]));
+  const source = (key: string, id: string) => groups.get(key)?.find(c => c.packId === id);
+  const remember = (key: string, id: string): void => {
+    if (!next[key]) next[key] = id;
+    else if (next[key] !== id && !extras[key]?.includes(id)) (extras[key] ??= []).push(id);
+  };
+
+  // Retain the existing primary when two formerly separate groups merge.
+  const moved: { key: string; id: string; paths: string[] }[] = [];
   for (const [groupKey, packId] of Object.entries(selections)) {
-    if (typeof packId !== 'string' || packId.length === 0) continue;
-    if (groups.has(groupKey)) {
-      next[groupKey] = packId;
-      continue;
+    for (const id of [packId, ...(duplicates[groupKey] ?? [])]) {
+      const retained = source(groupKey, id);
+      if (retained) remember(groupKey, id);
+      if (!previous) {
+        if (!retained) moved.push({ key: groupKey, id, paths: [] });
+        continue;
+      }
+      // A split may retain the old name for only one of the resulting groups.
+      const files = old.get(groupKey)?.find(c => c.packId === id)?.files;
+      if (!files?.length) continue;
+      const kept = new Set(retained?.files?.map(file => file.path));
+      const paths = files.map(file => file.path).filter(path => !kept.has(path));
+      if (paths.length) moved.push({ key: groupKey, id, paths });
     }
-    const targets = (aliases[groupKey] ?? []).filter((target) => groups.has(target));
-    const candidateTargets = targets.filter((target) => groups.get(target)?.has(packId));
-    if (candidateTargets.length !== 1) continue;
-    const target = candidateTargets[0]!;
-    // A newer explicit selection for the target wins; never overwrite it.
-    if (Object.prototype.hasOwnProperty.call(next, target)) continue;
-    next[target] = packId;
   }
-  return next;
+  if (moved.length && previous) {
+    // A path shared by several new groups is insufficient evidence on its own.
+    const owners = new Map<string, string | null>();
+    const affected = new Set(moved.map(source => source.id));
+    for (const group of catalog.groups) {
+      for (const candidate of group.candidates) {
+        if (!affected.has(candidate.packId)) continue;
+        for (const file of candidate.files ?? []) {
+          const identity = candidate.packId + '\u0000' + file.path;
+          const owner = owners.get(identity);
+          owners.set(identity, owner === undefined || owner === group.group ? group.group : null);
+        }
+      }
+    }
+    for (const { paths, id } of moved) {
+      for (const path of paths) {
+        const target = owners.get(id + '\u0000' + path);
+        if (target) remember(target, id);
+      }
+    }
+  } else {
+    // On startup only the persisted group keys and the new aliases are known.
+    for (const { key, id } of moved) {
+      const targets = (aliases[key] ?? []).filter(target => source(target, id));
+      if (targets.length === 1) remember(targets[0]!, id);
+    }
+  }
+  return { selections: next, duplicateSelections: extras };
 }

@@ -506,6 +506,60 @@ describe('PlayerWorkspaceService block groups', () => {
 });
 
 describe('PlayerWorkspaceService selections', () => {
+  it('keeps the separated post when a flat fence texture still uses the original group key', async () => {
+    const { service } = createService();
+    const textures = path.join(tempRoot, 'Textures');
+    const models = path.join(tempRoot, 'Models');
+    await writePackFiles(textures, [
+      { path: 'assets/minecraft/textures/block/oak_fence.png', data: STONE_A },
+      { path: 'assets/minecraft/textures/block/oak_fence_post.png', data: STONE_B },
+    ]);
+    await writePackFiles(models, [jsonEntry('assets/minecraft/blockstates/oak_fence.json', {})]);
+    const imported = await service.importPacks({ sourcePaths: [textures, models] });
+    const [a, b] = imported.imported;
+    await service.setSelections({ 'minecraft:block:oak_fence': a!.id });
+    const before = await service.exportSelectionPlan();
+    expect(before.files).toHaveLength(2);
+    await service.removePack(b!.id);
+    const after = await service.exportSelectionPlan();
+    expect(after.files.map(file => file.path)).toEqual(before.files.map(file => file.path));
+  });
+
+  it('retains all selected versions across regrouping, reload, and removal of the defining pack', async () => {
+    const { dir, service } = createService();
+    const post = 'assets/minecraft/textures/block/oak_fence_post.png';
+    const oldKey = 'minecraft:block:oak_fence_post';
+    const fence = 'minecraft:block:oak_fence';
+    const paths = ['A', 'B', 'C'].map(name => path.join(tempRoot, 'sources', name));
+    await writePackFiles(paths[0]!, [{ path: post, data: STONE_A }]);
+    await writePackFiles(paths[1]!, [{ path: post, data: STONE_B }]);
+    await writePackFiles(paths[2]!, [
+      jsonEntry('assets/minecraft/blockstates/oak_fence.json', {
+        variants: { '': { model: 'block/oak_fence_post' } },
+      }),
+      jsonEntry('assets/minecraft/models/block/oak_fence_post.json', {}),
+    ]);
+    const first = await service.importPacks({ sourcePaths: paths.slice(0, 2) });
+    const [a, b] = first.imported.map(pack => pack.id);
+    await service.setSelections({ [oldKey]: [b!, a!] });
+    const added = await service.importPacks({ sourcePaths: paths.slice(2) });
+    expect(added.state.selections).toEqual({ [fence]: b });
+    expect(added.state.duplicateSelections).toEqual({ [fence]: [a] });
+    await expect(service.exportSelectionPlan()).rejects.toThrow('重复');
+
+    const reloaded = new PlayerWorkspaceService(dir);
+    await reloaded.load();
+    expect(reloaded.state()).toEqual(added.state);
+    const restored = await reloaded.removePack(added.imported[0]!.id);
+    expect(restored.selections).toEqual({ [oldKey]: b });
+    expect(restored.duplicateSelections).toEqual({ [oldKey]: [a] });
+    expect((await reloaded.catalog()).duplicateGroupCount).toBe(1);
+    const promoted = await reloaded.removePack(b!);
+    expect(promoted.selections).toEqual({ [oldKey]: a });
+    expect(promoted.duplicateSelections).toEqual({});
+    expect((await reloaded.exportSelectionPlan()).files).toMatchObject([{ packId: a, path: post }]);
+  });
+
   it('stores selections, derives the fallback mix name, and rejects invalid updates atomically', async () => {
     const { dir, service, packA, packB } = await setup();
     const first = await service.setSelections({ 'minecraft:block:stone': packA.id });

@@ -19,6 +19,69 @@ function expectedPaths(paths: readonly string[]): Set<string> {
 }
 
 describe('PlayerRelatedFileResolver block family', () => {
+  it('excludes independent item and texture prefixes even without another blockstate', async () => {
+    const expected = [
+      'assets/minecraft/blockstates/stone.json',
+      'assets/minecraft/models/block/stone.json',
+      'assets/minecraft/textures/block/stone.png',
+      'assets/minecraft/textures/block/stone_top.png',
+      'assets/minecraft/textures/block/stone_a.png',
+      'assets/minecraft/textures/block/stone_b.png',
+      'assets/minecraft/textures/block/stone_double1.png',
+      'assets/minecraft/items/stone.json',
+      'assets/minecraft/models/item/stone.json',
+      'assets/minecraft/textures/item/stone.png',
+    ];
+    const unrelated = [
+      'assets/minecraft/textures/block/stone_bricks.png',
+      'assets/minecraft/textures/block/stone_bricks.png.mcmeta',
+      'assets/minecraft/textures/block/stone_bricks_double.png',
+      'assets/minecraft/textures/block/stone_wall.png',
+      'assets/minecraft/textures/item/stone_axe.png',
+      'assets/minecraft/textures/item/stone_sword.png',
+      'assets/minecraft/models/item/stone_sword.json',
+      'assets/minecraft/items/stone_sword.json',
+      'assets/minecraft/models/item/stone_a.json',
+      'assets/minecraft/items/stone2.json',
+    ];
+    const files = Object.fromEntries([...expected, ...unrelated].map(file => [file, '{}']));
+    const resolver = createResolver(files, { minecraft: ['stone'] });
+    const result = await resolver.expand({
+      group: 'minecraft:block:stone',
+      id: 'minecraft:stone',
+      kind: 'block',
+      files: ['assets/minecraft/blockstates/stone.json'],
+    });
+    expect(result).toEqual([...expected].sort());
+  });
+
+  it('follows explicit references to files outside the inferred block family', async () => {
+    const files = {
+      'assets/minecraft/blockstates/stone.json': JSON.stringify({
+        variants: { '': { model: 'minecraft:block/stone_special_shape' } },
+      }),
+      'assets/minecraft/models/block/stone_special_shape.json': JSON.stringify({
+        textures: { all: 'minecraft:block/stone_bricks' },
+      }),
+      'assets/minecraft/textures/block/stone_bricks.png': 'png',
+      'assets/minecraft/items/stone.json': JSON.stringify({
+        model: { type: 'minecraft:model', model: 'minecraft:item/stone_inventory_model' },
+      }),
+      'assets/minecraft/models/item/stone_inventory_model.json': JSON.stringify({
+        textures: { layer0: 'minecraft:item/stone_inventory_art' },
+      }),
+      'assets/minecraft/textures/item/stone_inventory_art.png': 'png',
+    };
+    const resolver = createResolver(files, { minecraft: ['stone', 'stone_bricks'] });
+    const result = await resolver.expand({
+      group: 'minecraft:block:stone',
+      id: 'minecraft:stone',
+      kind: 'block',
+      files: ['assets/minecraft/blockstates/stone.json'],
+    });
+    expect(result).toEqual(Object.keys(files).sort());
+  });
+
   it('adds same-identity models, item forms, random variants and metadata without other blocks', async () => {
     const files: Record<string, string> = {
       'assets/minecraft/blockstates/stone.json': '{}',
@@ -196,6 +259,9 @@ describe('PlayerRelatedFileResolver OptiFine metadata', () => {
       'assets/minecraft/optifine/ctm/cobblestone/0.png': 'png',
       'assets/minecraft/optifine/ctm/cobblestone/1.png': 'png',
       'assets/minecraft/optifine/ctm/cobblestone/unused.png': 'png',
+      'assets/minecraft/optifine/ctm/cobblestone/cobblestone2.png': 'png',
+      'assets/minecraft/optifine/ctm/cobblestone/cobblestone_wall.properties': 'matchBlocks=cobblestone_wall',
+      'assets/minecraft/optifine/ctm/cobblestone/cobblestone_wall.png': 'png',
       'assets/minecraft/optifine/ctm/numeric.properties': [
         'matchTiles=textures/blocks/cobblestone',
         'tiles=cobble_fix',
@@ -225,6 +291,7 @@ describe('PlayerRelatedFileResolver OptiFine metadata', () => {
       'assets/minecraft/optifine/ctm/cobblestone/cobblestone.properties',
       'assets/minecraft/optifine/ctm/cobblestone/0.png',
       'assets/minecraft/optifine/ctm/cobblestone/1.png',
+      'assets/minecraft/optifine/ctm/cobblestone/cobblestone2.png',
       'assets/minecraft/optifine/ctm/numeric.properties',
       'assets/minecraft/optifine/ctm/cobble_fix.png',
     ]));

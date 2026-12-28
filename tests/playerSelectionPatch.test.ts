@@ -123,12 +123,13 @@ type PlayerStoreSnapshot = {
   state: PlayerWorkspaceState | null;
   catalog: PlayerCatalog | null;
   busy: boolean;
+  importing: boolean;
   error: string | null;
 };
 
 interface PlayerStoreHandle {
   getState(): PlayerStoreSnapshot & {
-    applySelectionPatch(patch: Record<string, string | null>): Promise<void>;
+    applySelectionPatch(patch: Record<string, string | string[] | null>): Promise<void>;
   };
   setState(patch: Partial<PlayerStoreSnapshot>): void;
 }
@@ -428,46 +429,122 @@ describe('player store applySelectionPatch', () => {
     });
   });
 
-  it('ignores a second patch while the first patch is still in flight', async () => {
+  it('saves rapid choices in order and combines queued updates by group', async () => {
     const { store, ui } = await loadStores();
-    const initial = workspace({ selections: { g1: PACK_A }, selectedFileCount: 2 });
+    const initial = workspace({ selections: { g1: PACK_A, g2: PACK_B, g4: PACK_B }, selectedFileCount: 5 });
     const cached = catalogWith(fourGroups());
     store.setState({ state: initial, catalog: cached });
     const pending = deferred<PlayerWorkspaceState>();
-    mockApi.player.setSelections.mockReturnValue(pending.promise);
+    const queued = deferred<PlayerWorkspaceState>();
+    mockApi.player.setSelections.mockReturnValueOnce(pending.promise).mockReturnValueOnce(queued.promise);
     const firstState = workspace({
       selections: { g1: PACK_B, g3: PACK_A, g4: PACK_B },
       selectedFileCount: 6,
     });
+    const lastState = workspace({
+      selections: { g1: PACK_B, g3: PACK_B },
+      selectedFileCount: 5,
+    });
 
     const first = store.getState().applySelectionPatch({ g1: PACK_B, g2: null, g3: PACK_A });
     expect(store.getState().busy).toBe(true);
-
-    await expect(store.getState().applySelectionPatch({ g3: PACK_B })).resolves.toBeUndefined();
+    expect(store.getState().catalog?.groups[2]?.selectedPackIds).toEqual([PACK_A]);
+    const second = store.getState().applySelectionPatch({ g3: [PACK_A, PACK_B] });
+    expect(store.getState().catalog?.duplicateGroupCount).toBe(1);
+    const third = store.getState().applySelectionPatch({ g4: null, g3: PACK_B });
     expect(mockApi.player.setSelections).toHaveBeenCalledTimes(1);
     expect(mockApi.player.setSelections).toHaveBeenCalledWith({ g1: PACK_B, g2: null, g3: PACK_A });
     expect(store.getState().busy).toBe(true);
     expect(store.getState().state).toBe(initial);
-    expect(store.getState().catalog).toBe(cached);
+    expect(store.getState().catalog?.duplicateGroupCount).toBe(0);
+    expect(store.getState().catalog?.groups[2]?.selectedPackId).toBe(PACK_B);
 
     pending.resolve(firstState);
-    await first;
+    await pending.promise;
+    expect(store.getState().busy).toBe(true);
+    expect(store.getState().catalog?.groups[2]?.selectedPackId).toBe(PACK_B);
+    expect(mockApi.player.setSelections).toHaveBeenLastCalledWith({ g4: null, g3: PACK_B });
+    queued.resolve(lastState);
+    await Promise.all([first, second, third]);
 
-    expect(mockApi.player.setSelections).toHaveBeenCalledTimes(1);
+    expect(mockApi.player.setSelections).toHaveBeenCalledTimes(2);
     expect(mockApi.player.catalog).not.toHaveBeenCalled();
-    expect(store.getState().state).toBe(firstState);
+    expect(store.getState().state).toBe(lastState);
     expect(selectionsOf(store.getState().catalog)).toEqual([
       ['g1', PACK_B],
       ['g2', null],
-      ['g3', PACK_A],
-      ['g4', PACK_B],
+      ['g3', PACK_B],
+      ['g4', null],
     ]);
     expect(store.getState().catalog).toMatchObject({
-      selectedGroupCount: 3,
-      selectedFileCount: firstState.selectedFileCount,
+      selectedGroupCount: 2,
+      selectedFileCount: lastState.selectedFileCount,
     });
     expect(store.getState().busy).toBe(false);
     expect(store.getState().error).toBeNull();
     expect(ui.getState().notifications).toHaveLength(0);
+  });
+
+  it('retains an immediate second click deselecting the same item', async () => {
+    const { store } = await loadStores();
+    store.setState({ state: workspace(), catalog: catalogWith([group('g', null, [candidate('g', PACK_A, 1)])]) });
+    mockApi.player.setSelections
+      .mockResolvedValueOnce(workspace({ selections: { g: PACK_A }, selectedFileCount: 1 }))
+      .mockResolvedValueOnce(workspace());
+    const submit = store.getState().applySelectionPatch;
+    const first = submit({ g: PACK_A });
+    expect(store.getState().catalog?.selectedGroupCount).toBe(1);
+    const second = submit({ g: null });
+    expect(store.getState().catalog?.selectedGroupCount).toBe(0);
+    await Promise.all([first, second]);
+    expect(mockApi.player.setSelections.mock.calls).toEqual([[{ g: PACK_A }], [{ g: null }]]);
+    expect(store.getState().catalog?.groups[0]?.selectedPackId).toBeNull();
+  });
+
+  it.each([PACK_A, PACK_B])('resolves a duplicate through the dropdown using %s', async (packId) => {
+    const { store } = await loadStores();
+    const { PlayerDuplicateSelect } = await import('../src/renderer/components/player/PlayerDuplicateSelect' as string);
+    const conflict = { ...fourGroups()[0]!, selectedPackIds: [PACK_A, PACK_B] };
+    store.setState({
+      state: workspace({ selections: { g1: PACK_A }, duplicateSelections: { g1: [PACK_B] } }),
+      catalog: catalogWith([conflict], { duplicateGroupCount: 1 }),
+    });
+    mockApi.player.setSelections.mockResolvedValueOnce(workspace({ selections: { g1: packId } }));
+    const choose = vi.fn((key: string, id: string) => store.getState().applySelectionPatch({ [key]: id }));
+    const select = PlayerDuplicateSelect({
+      group: conflict,
+      disabled: false,
+      onChoose: choose,
+    });
+    expect(select.props.value).toBe('');
+    select.props.onChange({ target: { value: packId } });
+    expect(choose).toHaveBeenCalledWith('g1', packId);
+    await choose.mock.results[0]!.value;
+    expect(mockApi.player.setSelections).toHaveBeenCalledWith({ g1: packId });
+    expect(store.getState().catalog?.groups[0]?.selectedPackIds).toEqual([packId]);
+    expect(store.getState().catalog?.duplicateGroupCount).toBe(0);
+  });
+
+  it('rolls back a failed preview without losing a later queued click', async () => {
+    const { store, ui } = await loadStores();
+    store.setState({ state: workspace(), catalog: catalogWith(fourGroups()) });
+    mockApi.player.setSelections
+      .mockRejectedValueOnce(new Error('save failed'))
+      .mockResolvedValueOnce(workspace({ selections: { g1: PACK_A, g2: PACK_B, g3: PACK_A, g4: PACK_B } }));
+    const submit = store.getState().applySelectionPatch;
+    await Promise.all([submit({ g1: null }), submit({ g3: PACK_A })]);
+    expect(store.getState().catalog?.groups[0]?.selectedPackId).toBe(PACK_A);
+    expect(store.getState().catalog?.groups[2]?.selectedPackId).toBe(PACK_A);
+    expect(mockApi.player.setSelections).toHaveBeenLastCalledWith({ g3: PACK_A });
+    expect(ui.getState().notifications).toHaveLength(1);
+    expect(store.getState().busy).toBe(false);
+  });
+
+  it('does not submit clicks while new packs are being imported', async () => {
+    const { store } = await loadStores();
+    store.setState({ importing: true, catalog: catalogWith(fourGroups()) });
+    await store.getState().applySelectionPatch({ g1: null });
+    expect(mockApi.player.setSelections).not.toHaveBeenCalled();
+    expect(store.getState().catalog?.groups[0]?.selectedPackId).toBe(PACK_A);
   });
 });

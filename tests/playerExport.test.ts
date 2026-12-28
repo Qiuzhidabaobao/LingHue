@@ -464,6 +464,73 @@ describe('exportPlayerPack full flow', () => {
   });
 });
 
+describe('cross-pack export ownership', () => {
+  const png = 'assets/minecraft/textures/block/oak_planks.png';
+  const metadata = jsonEntry(png + '.mcmeta', { animation: { frametime: 3 } });
+
+  async function add(service: PlayerWorkspaceService, name: string, data: Uint8Array, animated = false) {
+    const folder = path.join(tempRoot, 'sources', name);
+    await writePackFiles(folder, [
+      metaEntry(46, name),
+      jsonEntry('assets/minecraft/blockstates/' + name + '.json', {
+        variants: { '': { model: 'block/' + name } },
+      }),
+      jsonEntry('assets/minecraft/models/block/' + name + '.json', {
+        textures: { all: 'minecraft:block/oak_planks' },
+      }),
+      { path: png, data },
+      ...(animated ? [metadata] : []),
+    ]);
+    const result = await service.importPacks({ sourcePaths: [folder] });
+    expect(result.failures).toEqual([]);
+    return result.imported[0]!.id;
+  }
+
+  it.each([true, false])('uses the explicitly chosen PNG and its own metadata (animated = %s)', async animated => {
+    const service = new PlayerWorkspaceService(path.join(tempRoot, 'mix'));
+    const stairs = await add(service, 'oak_stairs', STONE_B, !animated);
+    const planks = await add(service, 'oak_planks', STONE_A, animated);
+    await service.setSelections({'minecraft:block:oak_stairs': stairs, 'minecraft:block:oak_planks': planks});
+    const plan = await service.exportSelectionPlan();
+    expect(plan.files.filter(file => file.path.startsWith(png)).map(file => file.packId))
+      .toEqual(animated ? [planks, planks] : [planks]);
+    expect(plan.items.map(item => item.fileCount)).toEqual([animated ? 4 : 3, 2]);
+    const result = await exportPlayerPack(service, {outputDir: tempRoot, versions: ['1.21.4']}, BUILTIN_VERSION_DATA);
+    const files = unpackZip(await fs.readFile(result.outputPath));
+    expect(Array.from(files.get(png)!)).toEqual(Array.from(STONE_A));
+    expect(files.has(metadata.path)).toBe(animated);
+    if (animated) expect(Array.from(files.get(metadata.path)!)).toEqual(Array.from(metadata.data));
+  });
+
+  it('detects unresolved shared dependencies and accepts a later explicit choice', async () => {
+    const service = new PlayerWorkspaceService(path.join(tempRoot, 'mix'));
+    const a = await add(service, 'bench', STONE_A);
+    const b = await add(service, 'chair', STONE_B);
+    await service.setSelections({'minecraft:block:bench': a, 'minecraft:block:chair': b});
+    const outputDir = await createOutputDir('conflict');
+    await expect(exportPlayerPack(service, {outputDir, versions: ['1.21.4']}, BUILTIN_VERSION_DATA))
+      .rejects.toThrow(/文件冲突.*oak_planks\.png.*bench.*chair/);
+    expect(await fs.readdir(outputDir)).toEqual([]);
+    const c = await add(service, 'oak_planks', SHARED_A);
+    await service.setSelections({'minecraft:block:oak_planks': c});
+    const plan = await service.exportSelectionPlan();
+    expect(plan.files.filter(file => file.path === png)).toMatchObject([{packId: c}]);
+  });
+
+  it('deduplicates identical dependencies but checks animation metadata too', async () => {
+    const service = new PlayerWorkspaceService(path.join(tempRoot, 'mix'));
+    const a = await add(service, 'bench', STONE_A);
+    const b = await add(service, 'chair', STONE_A);
+    const c = await add(service, 'table', STONE_A, true);
+    await service.setSelections({'minecraft:block:bench': a, 'minecraft:block:chair': b});
+    const plan = await service.exportSelectionPlan();
+    expect(plan.files.filter(file => file.path === png)).toMatchObject([{packId: a}]);
+    expect(plan.items.map(item => item.fileCount)).toEqual([3, 2]);
+    await service.setSelections({'minecraft:block:table': c});
+    await expect(service.exportSelectionPlan()).rejects.toThrow(/文件冲突.*oak_planks\.png/);
+  });
+});
+
 describe('exportPlayerPack progress', () => {
   it('reports item counts, file progress and completion for the selected mix', async () => {
     const { service } = await setup(true);

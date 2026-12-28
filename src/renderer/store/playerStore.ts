@@ -3,6 +3,8 @@ import type { PlayerCatalog, PlayerWorkspaceState } from '@shared/player';
 import { api, errorMessage } from '../api';
 import { notify } from './uiStore';
 
+type SelectionPatch = Record<string, string | string[] | null>;
+
 export interface PlayerStoreState {
   state: PlayerWorkspaceState | null;
   catalog: PlayerCatalog | null;
@@ -10,6 +12,8 @@ export interface PlayerStoreState {
   loading: boolean;
   importing: boolean;
   busy: boolean;
+  /** During selection saves only, allow additional card clicks to join the batch. */
+  selectionQueue: { pending: SelectionPatch | null; finished: Promise<void> } | null;
   error: string | null;
 
   /** Initial load; does nothing once the workspace has been loaded or began loading. */
@@ -22,11 +26,8 @@ export interface PlayerStoreState {
   importDialog(kind: 'archive' | 'folder'): Promise<void>;
   /** Mixes one catalog group from a pack, or clears it with null. */
   selectCandidate(groupKey: string, packId: string | null): Promise<void>;
-  /**
-   * Applies several group selections at once. The cached catalog is patched
-   * locally from the returned state so multi-selection stays responsive.
-   */
-  applySelectionPatch(patch: Record<string, string | string[] | null>): Promise<void>;
+  /** Shows the new selection immediately and resolves when pending writes finish. */
+  applySelectionPatch(patch: SelectionPatch): Promise<void>;
   removePack(packId: string): Promise<void>;
   clearWorkspace(): Promise<void>;
 }
@@ -59,15 +60,12 @@ function failureText(pack: { message: string; sourcePath: string }): string {
 }
 
 /**
- * Mirrors a successful selection patch onto a cached catalog without another
- * catalog fetch. A patched group keeps only requested pack versions that are
- * real candidates; one id sets the source, several ids make a duplicate conflict.
- * Counts match the backend state returned by setSelections.
-*/
+ * Project pending choices onto the cached catalog so subsequent clicks see them
+ * before the main process finishes persisting the previous batch.
+ */
 function patchCatalogSelections(
   catalog: PlayerCatalog,
-  state: PlayerWorkspaceState,
-  patch: Record<string, string | string[] | null>,
+  patch: SelectionPatch,
 ): PlayerCatalog {
   let changed = false;
   const groups = catalog.groups.map((group) => {
@@ -97,9 +95,13 @@ function patchCatalogSelections(
     return { ...group, selectedPackId, selectedPackIds };
   });
   let selectedGroupCount = 0;
+  let selectedFileCount = 0;
   let duplicateGroupCount = 0;
   for (const group of groups) {
-    if (group.selectedPackId !== null) selectedGroupCount += 1;
+    if (group.selectedPackId !== null) {
+      selectedGroupCount += 1;
+      selectedFileCount += group.candidates.find((item) => item.packId === group.selectedPackId)?.files.length ?? 0;
+    }
     const ids = Array.isArray(group.selectedPackIds)
       ? group.selectedPackIds
       : group.selectedPackId !== null
@@ -111,7 +113,7 @@ function patchCatalogSelections(
     ...catalog,
     groups: changed ? groups : catalog.groups,
     selectedGroupCount,
-    selectedFileCount: state.selectedFileCount,
+    selectedFileCount,
     duplicateGroupCount,
   };
 }
@@ -123,6 +125,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
   loading: false,
   importing: false,
   busy: false,
+  selectionQueue: null,
   error: null,
 
   async bootstrap() {
@@ -156,6 +159,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
 
   async importPaths(paths) {
     if (get().importing || paths.length === 0) return;
+    if (get().busy) {
+      notify('info', '正在保存玩家工作区，请稍后再导入');
+      return;
+    }
     set({ importing: true, error: null });
     try {
       const result = await api.player.importPacks({ sourcePaths: paths });
@@ -203,7 +210,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
   },
 
   async selectCandidate(groupKey, packId) {
-    if (get().busy) return;
+    if (get().busy || get().importing) return;
     set({ busy: true });
     try {
       const state = await api.player.setSelections({ [groupKey]: packId });
@@ -219,28 +226,58 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
   },
 
   async applySelectionPatch(patch) {
-    if (get().busy) return;
+    const { importing, busy, selectionQueue, catalog } = get();
+    if (importing || (busy && !selectionQueue)) return;
     if (Object.keys(patch).length === 0) return;
-    set({ busy: true });
+    const preview = catalog && patchCatalogSelections(catalog, patch);
+    if (selectionQueue) {
+      // Patches hold absolute per-group choices. Keep the most recent choice for
+      // each group while the preceding write is in flight.
+      set({
+        catalog: preview,
+        selectionQueue: { ...selectionQueue, pending: { ...selectionQueue.pending, ...patch } },
+      });
+      return selectionQueue.finished;
+    }
+
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    let confirmed = catalog;
+    let batch: SelectionPatch | null = patch;
+    set({ busy: true, catalog: preview, selectionQueue: { pending: null, finished } });
     try {
-      const state = await api.player.setSelections(patch);
-      const cached = get().catalog;
-      const catalog =
-        cached === null
-          ? await api.player.catalog()
-          : patchCatalogSelections(cached, state, patch);
-      set({ state, catalog, error: null });
-    } catch (err) {
-      const detail = stripError(err);
-      set({ error: detail });
-      notify('error', '更新混搭选择失败', compactDetail(detail));
+      while (batch) {
+        const snapshot = get().catalog;
+        let saved = false;
+        try {
+          const state = await api.player.setSelections(batch);
+          confirmed = snapshot
+            ? { ...snapshot, selectedFileCount: state.selectedFileCount }
+            : await api.player.catalog();
+          saved = true;
+          set({ state, error: null });
+        } catch (err) {
+          const detail = stripError(err);
+          set({ error: detail });
+          notify('error', '更新混搭选择失败', compactDetail(detail));
+        }
+        batch = get().selectionQueue!.pending;
+        if (batch) {
+          // On failure discard the rejected preview, keeping later choices.
+          set({
+            catalog: saved && snapshot ? get().catalog : confirmed && patchCatalogSelections(confirmed, batch),
+            selectionQueue: { pending: null, finished },
+          });
+        }
+      }
     } finally {
-      set({ busy: false });
+      set({ busy: false, selectionQueue: null, catalog: confirmed });
+      finish();
     }
   },
 
   async removePack(packId) {
-    if (get().busy) return;
+    if (get().busy || get().importing) return;
     set({ busy: true });
     try {
       const state = await api.player.removePack(packId);
@@ -256,7 +293,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => ({
   },
 
   async clearWorkspace() {
-    if (get().busy) return;
+    if (get().busy || get().importing) return;
     set({ busy: true });
     try {
       const state = await api.player.clear();

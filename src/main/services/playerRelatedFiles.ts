@@ -8,6 +8,7 @@
 
 import path from 'node:path';
 import { isRecord, parseJsonText } from '@shared/jsonText';
+import { isBlockAssetBase } from '@shared/playerBlocks';
 
 export type PlayerRelatedFileDomain = 'block' | 'entity' | 'item' | 'other';
 
@@ -101,6 +102,13 @@ function hasStemBoundary(candidate: string, root: string): boolean {
   if (!candidate.startsWith(root)) return false;
   const ch = candidate.charAt(root.length);
   return ch === '_' || ch === '-' || (ch >= '0' && ch <= '9');
+}
+
+// Use the catalog's part names plus common alternate/random model suffixes.
+// An arbitrary prefix (stone_bricks for stone) does not establish ownership.
+function isBlockFamilyStem(stem: string, blockId: string): boolean {
+  return isBlockAssetBase(stem, blockId) ||
+    (stem.startsWith(blockId) && /^[_-](?:\d+|(?:double|random|variant|[a-z])\d*)$/.test(stem.slice(blockId.length)));
 }
 
 function refBaseId(value: string): string {
@@ -280,7 +288,7 @@ export class PlayerRelatedFileResolver {
       const blockId = this.blockIdentityFor(request, rootId);
       for (const info of this.assets) {
         if (info.namespace !== namespace || info.owner !== blockId) continue;
-        if (!this.isBlockFamilyAsset(info)) continue;
+        if (!this.isBlockFamilyAsset(info, blockId)) continue;
         result.add(info.path);
       }
     }
@@ -335,17 +343,13 @@ export class PlayerRelatedFileResolver {
     return (match ? match[1]! : rootId).toLowerCase();
   }
 
-  private isBlockFamilyAsset(info: PackAsset): boolean {
-    switch (info.category) {
-      case 'blockstate':
-        return true;
-      case 'model':
-      case 'texture':
-      case 'meta':
-        return /^(?:blocks?|item)\//i.test(info.relative);
-      case 'itemdef':
-        return true;
-    }
+  private isBlockFamilyAsset(info: PackAsset, blockId: string): boolean {
+    const relative = info.relative.toLowerCase();
+    // State and item IDs are independent. Only the matching block item is
+    // implicit; closeReferences still collects arbitrarily named dependencies.
+    if (info.category === 'blockstate' || info.category === 'itemdef') return relative === blockId;
+    if (/^items?\//.test(relative)) return relative.slice(relative.indexOf('/') + 1) === blockId;
+    return /^blocks?\//.test(relative) && isBlockFamilyStem(info.stem, blockId);
   }
 
   private ownerFor(namespace: string, stem: string): string | null {
@@ -616,7 +620,7 @@ export class PlayerRelatedFileResolver {
         if (!this.optifineMatches(info, domain, ids, stems, blockStems)) continue;
         matched.add(info.path);
         const before = result.size;
-        this.addOptifineFiles(result, info, stems, ids.has(info.stem) || stems.has(info.stem));
+        this.addOptifineFiles(result, info, domain, ids.has(info.stem) || stems.has(info.stem));
         if (result.size !== before) added = true;
       }
       if (!added) break;
@@ -682,7 +686,7 @@ export class PlayerRelatedFileResolver {
   private addOptifineFiles(
     result: Set<string>,
     info: OptifineInfo,
-    _stems: ReadonlySet<string>,
+    domain: PlayerRelatedFileDomain,
     siblingVariants: boolean,
   ): void {
     result.add(info.path);
@@ -698,7 +702,7 @@ export class PlayerRelatedFileResolver {
         if (this.files.has(candidate)) result.add(candidate);
       }
     }
-    if (siblingVariants) this.addSiblingVariants(result, info);
+    if (siblingVariants) this.addSiblingVariants(result, info, domain);
   }
 
   private tileCandidates(info: OptifineInfo, token: string): string[] {
@@ -766,13 +770,14 @@ export class PlayerRelatedFileResolver {
     return [...out];
   }
 
-  private addSiblingVariants(result: Set<string>, info: OptifineInfo): void {
+  private addSiblingVariants(result: Set<string>, info: OptifineInfo, domain: PlayerRelatedFileDomain): void {
     const prefix = info.dir + '/';
+    const isSibling = domain === 'block' ? isBlockFamilyStem : hasStemBoundary;
     for (const file of this.fileList) {
       if (!file.startsWith(prefix)) continue;
       const rest = file.slice(prefix.length);
       if (rest.includes('/')) continue;
-      if (hasStemBoundary(fileStem(file), info.stem)) result.add(file);
+      if (isSibling(fileStem(file), info.stem)) result.add(file);
     }
   }
 }

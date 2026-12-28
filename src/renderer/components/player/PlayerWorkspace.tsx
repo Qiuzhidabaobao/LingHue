@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { atlasCategories } from '@shared/atlas';
 import type {
   PlayerCatalogCandidate,
@@ -28,6 +28,7 @@ import { useGridMarquee } from '../selection/useGridMarquee';
 import { ResizeSplitter, type ResizeSplitterController } from '../workspace/ResizeSplitter';
 import { useLazyAtlas } from '../atlas/useLazyAtlas';
 import { PlayerExportDialog } from './PlayerExportDialog';
+import { PlayerDuplicateSelect } from './PlayerDuplicateSelect';
 import { PlayerHeader } from './PlayerHeader';
 import { PlayerAtlasThumb } from './PlayerAtlasThumb';
 import '../launch/launch.css';
@@ -47,6 +48,12 @@ type ContentFilter =
 interface ActiveEntry {
   group: PlayerCatalogGroup;
   candidate: PlayerCatalogCandidate;
+}
+
+function ownedGroupIds(entries: readonly ActiveEntry[], packId: string): string[] {
+  return entries
+    .filter(({ group }) => selectedPackIdsOf(group).includes(packId))
+    .map(({ group }) => group.group);
 }
 
 const EMPTY_GROUPS: PlayerCatalogGroup[] = [];
@@ -146,38 +153,18 @@ function DuplicateGroup({
       </div>
       <p className="lh-player-duplicate-hint">{hint}</p>
       <ul className="lh-player-duplicate-list">
-        {groups.map((group) => {
-          const selectedIds = selectedPackIdsOf(group);
-          const choices = selectedIds
-            .map((packId) => group.candidates.find((candidate) => candidate.packId === packId))
-            .filter((candidate): candidate is PlayerCatalogCandidate => candidate !== undefined);
-          return (
-            <li key={group.group} className="lh-player-duplicate-item">
-              <div className="lh-player-duplicate-item-head">
-                <strong title={group.label}>{group.label}</strong>
-                <code title={group.id}>{group.id}</code>
-              </div>
-              <label className="lh-player-duplicate-source">
-                <span>使用版本</span>
-                <select
-                  value={group.selectedPackId ?? ''}
-                  disabled={disabled}
-                  aria-label={`为 ${group.label} 选择要保留的版本`}
-                  onChange={(event) => {
-                    const packId = event.target.value;
-                    if (packId && packId !== group.selectedPackId) onChoose(group.group, packId);
-                  }}
-                >
-                  {choices.map((candidate) => (
-                    <option key={candidate.packId} value={candidate.packId}>
-                      {candidate.packName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </li>
-          );
-        })}
+        {groups.map((group) => (
+          <li key={group.group} className="lh-player-duplicate-item">
+            <div className="lh-player-duplicate-item-head">
+              <strong title={group.label}>{group.label}</strong>
+              <code title={group.id}>{group.id}</code>
+            </div>
+            <label className="lh-player-duplicate-source">
+              <span>使用版本</span>
+              <PlayerDuplicateSelect group={group} disabled={disabled} onChoose={onChoose} />
+            </label>
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -196,6 +183,7 @@ export function PlayerWorkspace(): React.ReactElement {
   const loading = usePlayerStore((s) => s.loading);
   const importing = usePlayerStore((s) => s.importing);
   const busy = usePlayerStore((s) => s.busy);
+  const savingSelection = usePlayerStore((s) => s.selectionQueue !== null);
   const error = usePlayerStore((s) => s.error);
   const refresh = usePlayerStore((s) => s.refresh);
   const importDialog = usePlayerStore((s) => s.importDialog);
@@ -215,7 +203,7 @@ export function PlayerWorkspace(): React.ReactElement {
   const [contentFilter, setContentFilter] = useState<ContentFilter>(CONTENT_FILTER_ALL);
   const [currentGroup, setCurrentGroup] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
-  const [anchor, setAnchor] = useState<string | null>(null);
+  const anchor = useRef<string | null>(null);
   const [dragSelected, setDragSelected] = useState<string[] | null>(null);
   const [importProgress, setImportProgress] = useState<PlayerImportProgress | null>(null);
   const [vanillaReferenceVersion, setVanillaReferenceVersion] = useState('');
@@ -305,10 +293,7 @@ export function PlayerWorkspace(): React.ReactElement {
 
   const viewIds = useMemo(() => result.map((entry) => entry.group.group), [result]);
   const ownedInViewIds = useMemo(
-    () =>
-      result
-        .filter((entry) => selectedPackIdsOf(entry.group).includes(activePackKey))
-        .map((entry) => entry.group.group),
+    () => ownedGroupIds(result, activePackKey),
     [result, activePackKey],
   );
   const itemsKey = useMemo(() => viewIds.join('\n'), [viewIds]);
@@ -328,6 +313,7 @@ export function PlayerWorkspace(): React.ReactElement {
   const duplicateGroupCount = blockDuplicates.length + otherDuplicates.length;
 
   const selectionDisabled = busy || importing;
+  const cardDisabled = importing || (busy && !savingSelection);
   const hasSelection = selectedGroupCount > 0;
   const mixSummary = hasSelection
     ? defaultPackName.trim() || mixedPackNames.join('+') || '已选内容'
@@ -341,7 +327,7 @@ export function PlayerWorkspace(): React.ReactElement {
 
   function resetAtlasView(): void {
     setCurrentGroup('');
-    setAnchor(null);
+    anchor.current = null;
     setDragSelected(null);
     setQuery('');
     setCategory(ALL_CATEGORIES);
@@ -414,15 +400,15 @@ export function PlayerWorkspace(): React.ReactElement {
     if (selectionDisabled) setDragSelected(null);
   }, [selectionDisabled]);
 
-  function commitSelection(nextSelected: readonly string[]): void {
-    const patch = buildActivePackPatch(result, nextSelected, activePackKey);
+  function commitSelection(nextSelected: readonly string[], entries = result): void {
+    const patch = buildActivePackPatch(entries, nextSelected, activePackKey);
     if (Object.keys(patch).length > 0) void applySelectionPatch(patch);
   }
 
   function handleSelectAll(): void {
     if (selectionDisabled || viewIds.length === 0) return;
     const next = selectAllGridSelection(viewIds);
-    setAnchor(next.anchor);
+    anchor.current = next.anchor;
     setDragSelected(null);
     commitSelection(next.selected);
   }
@@ -439,14 +425,15 @@ export function PlayerWorkspace(): React.ReactElement {
       }
       // Right-drag deselection is not a click, so it must keep the last-click
       // Shift anchor instead of falling back to the first selected item.
+      const previousAnchor = anchor.current;
       const nextAnchor =
         info.operation === 'deselect'
-          ? anchor
-          : info.additive && anchor !== null && nextSelected.includes(anchor)
-            ? anchor
+          ? previousAnchor
+          : info.additive && previousAnchor !== null && nextSelected.includes(previousAnchor)
+            ? previousAnchor
             : (nextSelected[0] ?? null);
       setDragSelected(null);
-      setAnchor(nextAnchor);
+      anchor.current = nextAnchor;
       commitSelection(nextSelected);
     },
     // Plain selection adds to the mix and blank clicks never clear it. Only
@@ -480,17 +467,28 @@ export function PlayerWorkspace(): React.ReactElement {
   }
 
   function handleCardClick(event: React.MouseEvent<HTMLButtonElement>, groupKey: string): void {
+    if (cardDisabled) return;
+    // React can batch several clicks into one render. Read the latest choices
+    // synchronously so a second click toggles the first, even across packs.
+    const latest = usePlayerStore.getState().catalog;
+    let entries = result;
+    let selected = ownedInViewIds;
+    if (latest && latest !== catalog) {
+      const byKey = new Map(latest.groups.map((group) => [group.group, group]));
+      entries = result.map((entry) => ({ ...entry, group: byKey.get(entry.group.group) ?? entry.group }));
+      selected = ownedGroupIds(entries, activePackKey);
+    }
     const next = applyGridClickSelection(
       viewIds,
-      { selected: ownedInViewIds, anchor },
+      { selected, anchor: anchor.current },
       groupKey,
       { shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey },
       true,
     );
-    setAnchor(next.anchor);
+    anchor.current = next.anchor;
     setCurrentGroup(groupKey);
     setDragSelected(null);
-    commitSelection(next.selected);
+    commitSelection(next.selected, entries);
   }
 
   function handleDuplicateChoice(groupKey: string, packId: string): void {
@@ -564,7 +562,7 @@ export function PlayerWorkspace(): React.ReactElement {
           <button
             type="button"
             className="lh-launch-export"
-            disabled={selectedGroupCount === 0 || duplicateGroupCount > 0 || importing}
+            disabled={selectedGroupCount === 0 || duplicateGroupCount > 0 || selectionDisabled}
             title={
               duplicateGroupCount > 0
                 ? '请先在右侧选择重复内容要使用的版本'
@@ -767,6 +765,7 @@ export function PlayerWorkspace(): React.ReactElement {
                     className={cardClass}
                     data-select-id={group.group}
                     aria-pressed={isSelected}
+                    disabled={cardDisabled}
                     aria-label={contentMounted ? undefined : group.label}
                     title={group.id}
                     onClick={(event) => handleCardClick(event, group.group)}

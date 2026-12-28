@@ -17,7 +17,7 @@ import type {
   PlayerCatalog,
   PlayerExportDefaults,
   PlayerExportPlan,
-  PlayerExportPlanFile,
+  PlayerExportPlanItem,
   PlayerImportFailure,
   PlayerImportProgress,
   PlayerImportRequest,
@@ -33,7 +33,8 @@ import { parsePackMeta, type PackMeta } from '@shared/packmeta';
 import type { VersionData } from '@shared/types';
 import {
   analyzePlayerBlocks,
-  reconcilePlayerBlockSelections,
+  isDirectPlayerBlockFile,
+  reconcilePlayerSelections,
 } from '@shared/playerBlocks';
 import type { PlayerBlockAnalysis } from '@shared/playerBlocks';
 import { hashBytes } from '../utils/hash';
@@ -48,6 +49,7 @@ import { resolvePackFile } from './packSecurity';
 import { stagePackSource } from './packImporter';
 import type { StagedPackSource } from './packImporter';
 import { PlayerRelatedFileResolver } from './playerRelatedFiles';
+import { PlayerExportSources } from './playerExportSources';
 
 /** File name of the workspace metadata inside the workspace root. */
 export const PLAYER_WORKSPACE_FILE = 'workspace.json';
@@ -117,30 +119,6 @@ function sameDuplicateSelections(
     }
   }
   return true;
-}
-
-/** Drops extras that no longer match a candidate or a primary selected source. */
-function reconcileDuplicateSelections(
-  catalog: PlayerCatalog,
-  selections: Readonly<Record<string, string>>,
-  duplicates: Readonly<Record<string, readonly string[]>>,
-): Record<string, string[]> {
-  const groups = new Map(catalog.groups.map((group) => [group.group, group] as const));
-  const result: Record<string, string[]> = {};
-  for (const [groupKey, extras] of Object.entries(duplicates)) {
-    const primary = selections[groupKey];
-    const group = groups.get(groupKey);
-    if (!primary || !group) continue;
-    const available = new Set(group.candidates.map((candidate) => candidate.packId));
-    const unique: string[] = [];
-    for (const id of extras) {
-      if (typeof id !== 'string' || id.length === 0 || id === primary) continue;
-      if (!available.has(id) || unique.includes(id)) continue;
-      unique.push(id);
-    }
-    if (unique.length > 0) result[groupKey] = unique;
-  }
-  return result;
 }
 
 function playerImportName(sourcePath: string, folder: boolean): string {
@@ -413,7 +391,7 @@ export class PlayerWorkspaceService {
    * reconciles stale selections. Selection patches never call this, so they
    * never re-read pack files.
    */
-  private async refreshBlockAnalysis(): Promise<void> {
+  private async refreshBlockAnalysis(previous?: PlayerCatalog): Promise<void> {
     let analysis: PlayerBlockAnalysis;
     try {
       analysis = await this.computeBlockAnalysis();
@@ -423,25 +401,17 @@ export class PlayerWorkspaceService {
     }
     this.blockAnalysis = analysis;
     this.invalidateCatalog();
-    // Old flat selections whose group no longer exists are remapped to the
-    // unambiguous consumed block group when the selected pack still owns that
-    // content; otherwise they are cleared, so an export never silently targets
-    // the wrong block or crashes on a stale key.
-    const reconciled = reconcilePlayerBlockSelections(this.getCatalog(), analysis.aliases, this.selections);
-    if (!sameSelectionRecord(reconciled, this.selections)) {
-      this.selections = reconciled;
-      this.invalidateCatalog();
-    }
-    // Extras are only meaningful while their primary source still exists and
-    // both pack versions are real candidates. Reconcile them after the primary
-    // remap so an unresolved conflict never leaks into export state.
-    const reconciledExtras = reconcileDuplicateSelections(
+    const { selections, duplicateSelections } = reconcilePlayerSelections(
       this.getCatalog(),
+      analysis.aliases,
       this.selections,
       this.duplicateSelections,
+      previous,
     );
-    if (!sameDuplicateSelections(reconciledExtras, this.duplicateSelections)) {
-      this.duplicateSelections = reconciledExtras;
+    if (!sameSelectionRecord(selections, this.selections) ||
+        !sameDuplicateSelections(duplicateSelections, this.duplicateSelections)) {
+      this.selections = selections;
+      this.duplicateSelections = duplicateSelections;
       this.invalidateCatalog();
     }
   }
@@ -660,6 +630,7 @@ export class PlayerWorkspaceService {
     return this.enqueue(async () => {
       const imported: PlayerPackInfo[] = [];
       const failures: PlayerImportFailure[] = [];
+      const previous = this.getCatalog();
       const sourcePaths = Array.isArray(request?.sourcePaths) ? request.sourcePaths : [];
       const total = sourcePaths.length;
       // Remember the latest update so the final "done" event can inherit its source.
@@ -692,7 +663,7 @@ export class PlayerWorkspaceService {
         }
       }
       if (imported.length > 0) {
-        await this.refreshBlockAnalysis();
+        await this.refreshBlockAnalysis(previous);
         await this.persist();
       }
       if (total > 0) {
@@ -792,27 +763,9 @@ export class PlayerWorkspaceService {
         }
         await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
       }
+      const previous = this.getCatalog();
       this.packs.splice(index, 1);
-      for (const [groupKey, selectedPackId] of Object.entries(this.selections)) {
-        if (selectedPackId !== pack.id) continue;
-        const extras = (this.duplicateSelections[groupKey] ?? []).filter((id) => id !== pack.id);
-        delete this.selections[groupKey];
-        const promoted = extras[0];
-        if (promoted !== undefined) {
-          this.selections[groupKey] = promoted;
-          if (extras.length > 1) this.duplicateSelections[groupKey] = extras.slice(1);
-          else delete this.duplicateSelections[groupKey];
-        } else {
-          delete this.duplicateSelections[groupKey];
-        }
-      }
-      for (const [groupKey, extras] of Object.entries(this.duplicateSelections)) {
-        if (!extras.includes(pack.id)) continue;
-        const next = extras.filter((id) => id !== pack.id);
-        if (next.length > 0) this.duplicateSelections[groupKey] = next;
-        else delete this.duplicateSelections[groupKey];
-      }
-      await this.refreshBlockAnalysis();
+      await this.refreshBlockAnalysis(previous);
       await this.persist();
       return this.state();
     });
@@ -1001,11 +954,11 @@ export class PlayerWorkspaceService {
     // Every selected group resolves its own related-file closure inside its
     // chosen pack: catalog files, same-identity variants, forward references
     // (JSON/OBJ/MTL), OptiFine metadata and texture metadata pairs.
-    const picked = new Map<string, { packId: string; group: string }>();
+    const sources = new PlayerExportSources(filesByPack);
     const selectedGroups = catalog.groups
       .filter((group) => group.selectedPackId !== null)
       .sort((a, b) => comparePlainStrings(a.group, b.group));
-    const items: PlayerExportPlan["items"] = [];
+    const items: PlayerExportPlanItem[] = [];
     for (const group of selectedGroups) {
       const candidate = group.candidates.find((item) => item.packId === group.selectedPackId);
       if (!candidate) {
@@ -1018,30 +971,24 @@ export class PlayerWorkspaceService {
         kind: group.kind,
         files: candidate.files.map((file) => file.path),
       });
-      for (const filePath of related) {
-        picked.set(filePath, { packId: candidate.packId, group: group.group });
-      }
-      items.push({
+      const item = {
         group: group.group,
         label: group.label,
         packId: candidate.packId,
         packName: candidate.packName,
         fileCount: 0,
-      });
+      };
+      items.push(item);
+      const direct = new Set(candidate.files
+        .map(file => file.path)
+        .filter(file => group.kind !== 'block' || isDirectPlayerBlockFile(group.group, file)));
+      sources.add(item, related, direct);
     }
 
-    const files: PlayerExportPlanFile[] = [];
+    const files = sources.files();
     const usedPackIds = new Set<string>();
     const fileCounts = new Map<string, number>();
-    for (const [filePath, owner] of picked) {
-      const record = records.get(owner.packId);
-      if (!record) throw new Error(`已选择的材质包不存在：${owner.packId}`);
-      files.push({
-        path: filePath,
-        packId: owner.packId,
-        packName: record.name,
-        group: owner.group,
-      });
+    for (const owner of files) {
       usedPackIds.add(owner.packId);
       fileCounts.set(owner.group, (fileCounts.get(owner.group) ?? 0) + 1);
     }
