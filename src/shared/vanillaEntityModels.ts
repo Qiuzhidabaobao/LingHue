@@ -189,6 +189,7 @@ const OVERLAY_DIRECTORIES = new Set([
   'markings',
   'collar',
   'armor',
+  'equipment',
   'layer',
   'layers',
   // Auxiliary entity textures whose file names can collide with mob ids.
@@ -223,6 +224,7 @@ const OVERLAY_STEM_SUBSTRINGS = [
   '_heart',
   '_pulsating_spots',
   '_bioluminescent',
+  '_crackiness',
   '_wind',
 ] as const;
 

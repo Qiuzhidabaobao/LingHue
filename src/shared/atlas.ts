@@ -1,4 +1,5 @@
 import { readings } from './pinyin';
+import { entityTextureLabel } from './atlasNames';
 import type { FileEntry } from './types';
 import { parseJsonText } from './jsonText';
 
@@ -54,10 +55,13 @@ export function atlasIndex(project: FileEntry[],reference: FileEntry[], names:Re
       const id = base.replace(/_(?:top|bottom|side|front|back|end|inner|outer|inventory|open|closed|left|right|upper|lower|on|off|lit|powered|stage_?\d+|overlay|snow|[0-9]+)(?:_(?:overlay|snow|top|bottom))?$/,'');
       const category=atlasCategoryForPath(path);
       const title=names[path];
-      const label=title && !title.includes('未找到') && /[\u3400-\u9fff]/.test(title) ? title : fallback(id);
+      const label=title && !title.includes('未找到') && (/[\u3400-\u9fff]/.test(title) || title === 'TNT') ? title : entityTextureLabel(path) ?? fallback(id);
       const search=searchable(label)+' '+(title??'').toLowerCase()+' '+namespace+':'+id+' '+path.toLowerCase()+' '+namespace+':'+path.replace(/^.*?assets\/[^/]+\/(?:textures|models)\//,'').replace(/\.(?:json|png)$/, '');
       const kind=path.includes('/item/') || path.includes('/items/')?'item':path.match(/\/(?:blocks?|blockstates)\//)?'block':path.slice(0,path.lastIndexOf('/'));
-      const group=namespace+':'+kind+':'+id;
+      // A subfolder is part of a Java resource ID. Unreferenced files must not
+      // join an unrelated block just because their last path segment matches.
+      const directory=kind==='block' ? path.match(/(?:^|\/)assets\/[^/]+\/(?:(?:textures|models)\/blocks?|blockstates)\/(.+\/)[^/]+$/)?.[1] ?? '' : '';
+      const group=namespace+':'+kind+':'+directory+id;
       map.set(path,{...file,label,search,group,id:namespace+':'+id,category,project:owned,reference:ref.has(path)});
     }
   }

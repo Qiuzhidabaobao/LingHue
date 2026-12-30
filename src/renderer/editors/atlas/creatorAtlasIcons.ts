@@ -47,7 +47,8 @@ export function creatorBlockIconSpec(group: readonly AtlasEntry[]): BlockIconSpe
   if (!first || !isBlockAtlasGroup(first.group) || !hasBlockAssets(group)) return null;
   const files = group.map(entry => entry.path);
   const blockStatePath = files.find(path => BLOCKSTATE_PATH.test(path)) ?? null;
-  const modelPath = files.find(path => BLOCK_MODEL_PATH.test(path)) ?? null;
+  const expected = resolveBlockIconPaths(first.group).modelPath;
+  const modelPath = files.find(path => path === expected || (expected && path.endsWith('/' + expected))) ?? files.find(path => BLOCK_MODEL_PATH.test(path)) ?? null;
   const paths = resolveBlockIconPaths(first.group, blockStatePath, modelPath);
   return {
     groupId: first.group,

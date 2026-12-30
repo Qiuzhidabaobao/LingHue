@@ -3,6 +3,7 @@ import type { AtlasEntry } from '@shared/atlas';
 import { api } from '../../api';
 import { decodePng } from '../../utils/image';
 import {
+  blockIconAssetPath,
   renderBlockModelIcon,
   type BlockIconSource,
 } from '../../components/atlas/blockModelIcons';
@@ -22,7 +23,7 @@ import {
   type CreatorAtlasIconIdentity,
 } from './creatorAtlasIcons';
 
-type AtlasFileIndex = ReadonlyMap<string, Pick<AtlasEntry, 'hash'>>;
+type AtlasFileIndex = ReadonlyMap<string, Pick<AtlasEntry, 'hash' | 'path' | 'project'>>;
 
 interface CachedRead<T> {
   /** Content hash the promise was read for; a changed hash forces a fresh read. */
@@ -74,7 +75,8 @@ function readCached<T>(
 }
 
 /** Project text wins; a missing project file falls back to the reference pack. */
-async function readAssetBytes(path: string): Promise<Uint8Array | null> {
+async function readAssetBytes(path: string, project?: boolean): Promise<Uint8Array | null> {
+  if (project === false) return api.reference.readFile(path).catch(() => null);
   try {
     return await api.project.readFile(path);
   } catch {
@@ -91,10 +93,12 @@ function creatorReadText(
   atlas: AtlasFileIndex | undefined,
   path: string,
 ): Promise<string | null> {
-  const version = atlas?.get(path)?.hash ?? '';
-  return readCached(textReads, TEXT_CACHE_LIMIT, identity, path, version, async () => {
+  const entry = atlas?.get(blockIconAssetPath(path) ?? path);
+  const version = entry?.hash ?? '';
+  const physical = entry?.path ?? path;
+  return readCached(textReads, TEXT_CACHE_LIMIT, identity, physical, version, async () => {
     try {
-      const bytes = await readAssetBytes(path);
+      const bytes = await readAssetBytes(physical, entry?.project);
       if (!bytes) return null;
       return utf8.decode(bytes).replace(/^\uFEFF/, '');
     } catch {
@@ -108,10 +112,12 @@ function creatorReadImage(
   atlas: AtlasFileIndex | undefined,
   path: string,
 ): Promise<ImageBitmap | null> {
-  const version = atlas?.get(path)?.hash ?? '';
-  return readCached(imageReads, IMAGE_CACHE_LIMIT, identity, path, version, async () => {
+  const entry = atlas?.get(blockIconAssetPath(path) ?? path);
+  const version = entry?.hash ?? '';
+  const physical = entry?.path ?? path;
+  return readCached(imageReads, IMAGE_CACHE_LIMIT, identity, physical, version, async () => {
     try {
-      const bytes = await readAssetBytes(path);
+      const bytes = await readAssetBytes(physical, entry?.project);
       if (!bytes) return null;
       return await decodePng(bytes);
     } catch {

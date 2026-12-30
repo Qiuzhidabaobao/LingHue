@@ -113,7 +113,7 @@ export async function writePreviewCache(scope: string, entry: CachedPreviewIndex
 
 export function previewAssetKey(info: ProjectSessionInfo): string {
   return JSON.stringify([
-    3, info.filePath, info.packFormat, info.packMeta.overlays, info.reference?.sourcePath, info.reference?.importedAt, info.reference?.fileCount, info.reference?.readable,
+    4, info.filePath, info.packFormat, info.packMeta.overlays, info.reference?.sourcePath, info.reference?.importedAt, info.reference?.fileCount, info.reference?.readable,
     info.files.filter((file) => /\/(models|blockstates)\/.+\.json$/i.test(file.path)).map(({ path, hash }) => [path, hash]),
     info.files.filter((file) => /\/textures\/.+\.png$/i.test(file.path)).map(({ path }) => path),
   ]);

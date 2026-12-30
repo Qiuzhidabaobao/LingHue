@@ -1,6 +1,6 @@
 import { shapeParent, approximateShape } from './sceneShapes';
 import { javaAsset } from '@shared/resourceTools';
-import { builtinPreviewModel, collectBlockstateVariants, flattenModelChain, modelPathFromRef, resolveFaceTexture, textureRefToPath, type BlockstateFile, type BlockstateVariant, type FlatModel, type JavaModel } from '@shared/model/modelFormat';
+import { builtinPreviewModel, collectBlockstateVariants, flattenModelChain, modelPathFromRef, resolveFaceTexture, textureRefToPath, type BlockstateCondition, type BlockstateFile, type BlockstateVariant, type FlatModel, type JavaModel } from '@shared/model/modelFormat';
 
 export interface PreviewModelPart {
   path: string;
@@ -145,6 +145,36 @@ function relations(index: PreviewIndex): Relations {
   return result;
 }
 
+// Preserve nested logical predicates. Treating them as empty conditions
+// attaches mutually exclusive parts (notably wires, walls and panes).
+export function matchesState(condition: BlockstateCondition = {}, values: Record<string,string>): boolean {
+  return Object.entries(condition).every(([key,raw]) => {
+    if (Array.isArray(raw) && (key === 'OR' || key === 'AND')) {
+      const test = (v: string | BlockstateCondition) => typeof v === 'object' && matchesState(v,values);
+      return key === 'OR' ? raw.some(test) : raw.every(test);
+    }
+    if (!Object.hasOwn(values,key)) return false;
+    const rule = Array.isArray(raw) ? raw.join('|') : raw;
+    const negative = rule.startsWith('!');
+    return rule.replace(/^!/, '').split('|').includes(values[key]) !== negative;
+  });
+}
+
+function sampleState(condition: BlockstateCondition = {}, values: Record<string,string> = Object.create(null)) {
+  for (const [key,raw] of Object.entries(condition)) {
+    if (Array.isArray(raw) && (key === 'OR' || key === 'AND')) {
+      for (const child of raw) {
+        if (typeof child === 'object') sampleState(child,values);
+        if (key === 'OR') break;
+      }
+    } else {
+      const value = String(Array.isArray(raw) ? raw[0] : raw).split('|')[0];
+      values[key] = value.startsWith('!') ? (value === '!true' ? 'false' : 'true') : value;
+    }
+  }
+  return values;
+}
+
 function variantPreference(id: string): number {
   // Pick an upright, closed, straight block by default, regardless of JSON insertion order.
   const props = stateProperties(id.split(':')[1] ?? '');
@@ -205,21 +235,27 @@ export function findPreviewModels(
     const state = index.states.get(path)!;
     const stateId = javaAsset(path)?.id ?? path;
     const multipart = state.multipart ?? [];
-    const applies = multipart.map((entry) => Array.isArray(entry.apply) ? entry.apply[0] : entry.apply);
+    const applies = multipart.map((entry) => Array.isArray(entry.apply)
+      ? [...entry.apply].sort((a,b)=>(b.weight ?? 1)-(a.weight ?? 1))[0] : entry.apply);
     const variants = Object.entries(state.variants ?? {}).map(([key, value]) => ({
       key, props: stateProperties(key), values: Array.isArray(value) ? value : [value],
     }));
-    for (const location of collectBlockstateVariants(state)) {
+    const locations = collectBlockstateVariants(state);
+    // Keep the original index in each choice ID, but prefer the common
+    // variant within an array when the pack supplies explicit weights.
+    const order = new Map<string, number>();
+    const bucket = (loc: typeof locations[number]) => loc.key ?? '#' + loc.multipartIndex;
+    for (const loc of locations) if (!order.has(bucket(loc))) order.set(bucket(loc),order.size);
+    locations.sort((a,b)=>order.get(bucket(a))! - order.get(bucket(b))! || (b.variant.weight ?? 1) - (a.variant.weight ?? 1));
+    for (const location of locations) {
       const { variant, key, arrayIndex, multipartIndex, applyIndex } = location;
       const modelLabel = variant.model;
       if (multipartIndex !== undefined) {
         const entry = multipart[multipartIndex];
-        const values = Object.fromEntries(Object.entries(entry.when ?? {}).map(([name, raw]) =>
-          [name, (Array.isArray(raw) ? raw[0] ?? '' : raw).split('|')[0]]));
+        const values = sampleState(entry.when);
         const parts = multipart.flatMap((other, index) => {
           if (index === multipartIndex) return [variant];
-          const matches = Object.entries(other.when ?? {}).every(([name, raw]) =>
-            (Array.isArray(raw) ? raw : raw.split('|')).includes(values[name]));
+          const matches = matchesState(other.when,values);
           return matches && applies[index] ? [applies[index]] : [];
         });
         addState(path + ':' + multipartIndex + ':' + (applyIndex ?? 0), stateId + ' · ' + modelLabel, parts);

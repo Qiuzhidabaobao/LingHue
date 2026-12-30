@@ -11,6 +11,8 @@
  */
 
 import * as THREE from 'three';
+import type { LayerMesh } from './javaModelLayers';
+import { parseJsonText as parseModelJson } from '@shared/jsonText';
 import {
   cemEntityNameFromPath,
   discoverEntityModel,
@@ -38,6 +40,9 @@ export interface EntityIconSpec {
   /** Optional explicit model file (a .geo.json, .jem or .jpm) and kind. */
   modelPath?: string | null;
   modelKind?: 'cem' | 'geckolib' | null;
+  geometryName?: string;
+  baked?: LayerMesh;
+  companion?: { path: string; mesh: LayerMesh };
   /** Optional texture file(s) to map onto the model; prefer the first usable one. */
   texturePaths?: readonly string[];
   coverPath?: string | null;
@@ -122,6 +127,12 @@ export async function renderEntityModelIcon(
 
 async function buildIconSafely(source: EntityIconSource, spec: EntityIconSpec): Promise<string | null> {
   try {
+    if (spec.baked) {
+      const path = spec.texturePaths?.[0];
+      const image = path && await readImageSafe(source, path);
+      const other = spec.companion && await readImageSafe(source, spec.companion.path);
+      return image ? renderParsedModel(spec.baked,image,other && spec.companion ? {image:other,mesh:spec.companion.mesh,offset:spec.companion.path.endsWith('_eyes.png') ? -1 : 1} : undefined) : null;
+    }
     return await buildIcon(source, spec);
   } catch {
     return null;
@@ -148,7 +159,7 @@ async function readImageSafe(source: EntityIconSource, path: string): Promise<Im
 
 function parseJsonText(text: string): unknown | null {
   try {
-    return JSON.parse(text) as unknown;
+    return parseModelJson(text);
   } catch {
     return null;
   }
@@ -204,6 +215,10 @@ function collectTextures(
     seen.add(key);
     out.push(path);
   };
+  // A model's explicit texture is more specific than the group's cover.
+  for (const hint of parsed.textureHints) {
+    for (const path of resolveCemAssetReference(hint, modelPath, '.png')) add(path);
+  }
   if (Array.isArray(spec.texturePaths)) for (const path of spec.texturePaths) add(path);
   // Name-matched textures (chest variants first for chest CEM models).
   for (const path of inferEntityTextures(files, {
@@ -213,9 +228,6 @@ function collectTextures(
     hint: spec.groupId,
   })) {
     add(path);
-  }
-  for (const hint of parsed.textureHints) {
-    for (const path of resolveCemAssetReference(hint, modelPath, '.png')) add(path);
   }
   if (spec.coverPath) add(spec.coverPath);
   for (const path of files) if (IMAGE_RE.test(path)) add(path);
@@ -255,7 +267,7 @@ async function buildIcon(source: EntityIconSource, spec: EntityIconSpec): Promis
   if (json === null) return null;
   let parsed: ParsedEntityModel | null = null;
   if (kind === 'geckolib') {
-    const preferred = geckoEntityNameFromPath(modelPath) || hintTokensFallback(spec.groupId);
+    const preferred = spec.geometryName || geckoEntityNameFromPath(modelPath) || hintTokensFallback(spec.groupId);
     parsed = parseGeckoLibModel(json, { preferredName: preferred, textureSize: spec.textureSize ?? null });
   } else {
     const parts = await readCemParts(source, files, modelPath, json);
@@ -277,7 +289,7 @@ async function buildIcon(source: EntityIconSource, spec: EntityIconSpec): Promis
     bitmap = await readImageSafe(source, path);
     if (bitmap) break;
   }
-  return renderParsedModel(parsed, bitmap);
+  return bitmap ? renderParsedModel(parsed, bitmap) : null;
 }
 
 function hintTokensFallback(groupId: string): string {
@@ -361,11 +373,8 @@ function createCheckerTexture(): THREE.DataTexture {
   return texture;
 }
 
-function renderParsedModel(parsed: ParsedEntityModel, bitmap: ImageBitmap | null): string | null {
-  const renderer = ensureRenderer();
-  if (!renderer) return null;
+export function entityGeometry(parsed: LayerMesh, flipV = false): THREE.BufferGeometry {
   const quads = parsed.quads;
-  if (quads.length === 0) return null;
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(quads.length * 12);
   const uvs = new Float32Array(quads.length * 8);
@@ -374,6 +383,7 @@ function renderParsedModel(parsed: ParsedEntityModel, bitmap: ImageBitmap | null
     const quad = quads[i];
     positions.set(quad.positions, i * 12);
     uvs.set(quad.uvs, i * 8);
+    if (flipV) for (let n = i * 8 + 1; n < i * 8 + 8; n += 2) uvs[n] = 1 - uvs[n];
     const base = i * 4;
     indices[i * 6] = base;
     indices[i * 6 + 1] = base + 1;
@@ -387,17 +397,36 @@ function renderParsedModel(parsed: ParsedEntityModel, bitmap: ImageBitmap | null
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function renderParsedModel(parsed: LayerMesh, bitmap: ImageBitmap | null,
+  companion?: {image:ImageBitmap; mesh:LayerMesh; offset:number}): string | null {
+  const renderer = ensureRenderer();
+  if (!renderer || !parsed.quads.length) return null;
+  const geometry = entityGeometry(parsed);
   let sourceTexture = bitmap ? createSourceTexture(bitmap) : null;
   let fallbackTexture: THREE.DataTexture | null = null;
   if (!sourceTexture) fallbackTexture = createCheckerTexture();
   const material = new THREE.MeshLambertMaterial({
     map: sourceTexture ?? fallbackTexture,
-    alphaTest: 0.5,
+    transparent: !!parsed.translucent,
+    alphaTest: parsed.translucent ? 0.01 : 0.5,
     side: THREE.FrontSide,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
 
+  const extraTexture = companion && createSourceTexture(companion.image);
+  const extra = companion && extraTexture ? new THREE.Mesh(entityGeometry(companion.mesh),
+    new THREE.MeshLambertMaterial({map:extraTexture,alphaTest:.1,polygonOffset:true,polygonOffsetFactor:companion.offset,polygonOffsetUnits:companion.offset})) : null;
+  if (extra) {
+    geometry.computeBoundingBox();
+    extra.geometry.computeBoundingBox();
+    const box = geometry.boundingBox!.clone().union(extra.geometry.boundingBox!);
+    const { min,max } = box;
+    parsed = { ...parsed,bounds:{minX:min.x,minY:min.y,minZ:min.z,maxX:max.x,maxY:max.y,maxZ:max.z} };
+  }
   const bounds = parsed.bounds;
   const center = new THREE.Vector3(
     (bounds.minX + bounds.maxX) / 2,
@@ -435,6 +464,7 @@ function renderParsedModel(parsed: ParsedEntityModel, bitmap: ImageBitmap | null
     .addScaledVector(worldUp, -radius * 0.1);
   fill.target.position.copy(center);
   scene.add(hemi, key, key.target, fill, fill.target, mesh);
+  if (extra) scene.add(extra);
 
   try {
     renderer.setSize(ICON_SIZE, ICON_SIZE, false);
@@ -445,6 +475,9 @@ function renderParsedModel(parsed: ParsedEntityModel, bitmap: ImageBitmap | null
   } catch {
     return null;
   } finally {
+    extra?.geometry.dispose();
+    extra?.material.dispose();
+    extraTexture?.dispose();
     mesh.removeFromParent();
     geometry.dispose();
     material.dispose();

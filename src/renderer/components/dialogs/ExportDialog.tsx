@@ -1,5 +1,6 @@
 import { formatBytes as formatSize } from '../../utils/image';
 import { useExportReturn } from './ExportReturn';
+import { versionedPackName } from '@shared/packVersion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BatchExportResult,
@@ -452,14 +453,13 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
         ? `导出 ${multiTargets.length} 个版本`
         : '导出');
 
-  const projectName = info?.config.name?.trim() || '项目名';
-  const packVersion = info?.config.packVersion ?? 'v1.0';
+  const packName = versionedPackName(info?.config.name?.trim() || '项目名', info?.config.packVersion ?? 'v1.0');
   const multiJavaTarget = isBedrock ? undefined : multiTargets.find((target) => target.edition === 'java');
   const multiBedrockTarget = multiTargets.find((target) => target.edition === 'bedrock');
   const selectedExamples = [
-    multiJavaTarget ? `${projectName}-${packVersion}-java-${multiJavaTarget.version}.zip` : null,
+    multiJavaTarget ? `${packName}-java-${multiJavaTarget.version}.zip` : null,
     multiBedrockTarget
-      ? `${projectName}-${packVersion}-bedrock-${multiBedrockTarget.version}.mcpack`
+      ? `${packName}-bedrock-${multiBedrockTarget.version}.mcpack`
       : null,
   ].filter((value): value is string => Boolean(value));
   // Before anything is selected, preview both output kinds with the default
@@ -468,10 +468,10 @@ export function ExportDialog({ onClose }: { onClose(): void }): React.ReactEleme
     selectedExamples.length > 0
       ? selectedExamples
       : isBedrock
-        ? [`${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`]
+        ? [`${packName}-bedrock-${bedrockVersion}.mcpack`]
         : [
-            `${projectName}-${packVersion}-java-${javaVersion}.zip`,
-            `${projectName}-${packVersion}-bedrock-${bedrockVersion}.mcpack`,
+            `${packName}-java-${javaVersion}.zip`,
+            `${packName}-bedrock-${bedrockVersion}.mcpack`,
           ];
 
   const javaSelected = multiTargets.filter((target) => target.edition === 'java').length;

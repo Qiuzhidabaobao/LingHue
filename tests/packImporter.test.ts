@@ -35,6 +35,37 @@ function resourcePackZipExtras(): Array<{ path: string; data: Uint8Array }> {
 }
 
 describe('packImporter（导入已有材质包 / 目录即包）', () => {
+  it.each([
+    ['普通包', { description: { text: '§a作者版 v', extra: [{ text: '§b3.2.1' }] } }, 'v3.2.1'],
+    ['内部目录V2.5.2', { description: 'Minecraft 1.21.4' }, 'v2.5.2'],
+    ['内部目录v2.5.2', { version: 'v2.5.3' }, 'v2.5.3'],
+    ['内部目录', { description: 'Minecraft 1.21.4' }, 'v1.0'],
+  ] as const)('从 ZIP 内部目录或介绍识别版本 %s → %s', async (folder, pack, expected) => {
+    const sourcePath = path.join(tempRoot, '下载.zip');
+    await fs.writeFile(sourcePath, packZip([{
+      path: folder + '/pack.mcmeta',
+      data: encoder.encode(JSON.stringify({ pack: { pack_format: 46, ...pack } })),
+    }]));
+    const store = await importPack({ kind: 'zip', sourcePath });
+    stores.push(store);
+    expect(store.config.packVersion).toBe(expected);
+    expect(store.packMeta.pack.version).toBe(expected);
+  });
+
+  it('读取基岩清单标题里的材质包版本，不使用引擎版本', async () => {
+    const sourcePath = path.join(tempRoot, '下载.mcpack');
+    await fs.writeFile(sourcePath, packZip([
+      { path: 'manifest.json', data: encoder.encode(JSON.stringify({
+        header: { name: 'Packv3.4.5', min_engine_version: [1, 21, 0] },
+        modules: [{ type: 'resources' }],
+      })) },
+      { path: 'ui/test.json', data: encoder.encode('{}') },
+    ]));
+    const store = await importPack({ kind: 'drop', sourcePath });
+    stores.push(store);
+    expect(store.config.packVersion).toBe('v3.4.5');
+  });
+
   it('拖入文件夹时复制到文档目录，保留源包，不复用旧项目设置或覆盖同名目录', async () => {
     const sourcePath = path.join(tempRoot, '方块卡通 v2.5.2');
     const destination = path.join(tempRoot, '文档');

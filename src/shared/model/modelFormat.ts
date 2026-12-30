@@ -114,8 +114,26 @@ export interface BlockstateVariant {
 
 export type BlockstateVariantValue = BlockstateVariant | BlockstateVariant[];
 
+export interface BlockstateCondition {
+  [key: string]: string | string[] | BlockstateCondition[];
+}
+
+function parseCondition(raw: Record<string,unknown>, depth = 0): BlockstateCondition {
+  if (depth > 32) throw new ModelParseError('方块条件嵌套过深');
+  const when: BlockstateCondition = Object.create(null);
+  for (const [key,value] of Object.entries(raw)) {
+    if (typeof value === 'string') when[key] = value;
+    else if (Array.isArray(value)) {
+      if ((key === 'OR' || key === 'AND') && value.every(isPlainObject)) {
+        when[key] = value.map(child => parseCondition(child, depth + 1));
+      } else if (value.every(v => typeof v === 'string')) when[key] = value;
+    }
+  }
+  return when;
+}
+
 export interface BlockstateCase {
-  when?: Record<string, string | string[]>;
+  when?: BlockstateCondition;
   apply: BlockstateVariantValue;
   /** Unknown multipart-level JSON fields kept for round-trip. */
   extra?: Record<string, unknown>;
@@ -465,14 +483,7 @@ export function parseBlockstateJson(raw: unknown): BlockstateFile {
       };
       if (item.when !== undefined) {
         if (!isPlainObject(item.when)) throw new ModelParseError(`multipart[${index}].when 必须是对象`);
-        const when: Record<string, string | string[]> = {};
-        for (const [key, value] of Object.entries(item.when)) {
-          if (typeof value === 'string') when[key] = value;
-          else if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
-            when[key] = [...value] as string[];
-          }
-        }
-        parsed.when = when;
+        parsed.when = parseCondition(item.when);
       }
       const extra = collectExtra(item, MULTIPART_KEYS);
       if (extra) parsed.extra = extra;

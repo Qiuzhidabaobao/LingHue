@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { IPC, type IpcChannel } from '@shared/ipcChannels';
+import { versionedPackName } from '@shared/packVersion';
 import { QQ_GROUP } from '@shared/appMeta';
 import type { MaintenanceRequest } from '@shared/maintenance';
 import { listMaintenanceHistory, undoMaintenance } from './services/maintenanceBackup';
@@ -13,6 +14,7 @@ import { analyzePackSize } from './services/maintenanceSize';
 import { textureSource } from './services/textureSources';
 import { ProjectMonitor } from './services/projectMonitor';
 import { GameLogTail } from './services/gameLogTail';
+import { readJavaModelLayer } from './services/javaModelLayers';
 import { resolveChangeReportNames } from './services/changeReportNames';
 import { readVanillaUi } from './services/vanillaUi';
 import { APP_VERSION } from '@shared/appVersion';
@@ -1326,7 +1328,8 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
     const win = getWindow();
     let outputPath = request.outputPath;
     if (!outputPath) {
-      const suffix = `${current.config.name}-${current.config.packVersion}-${request.target.edition}-${request.target.version}`;
+      const prefix = versionedPackName(current.config.name, current.config.packVersion);
+      const suffix = `${prefix}-${request.target.edition}-${request.target.version}`;
       const extension = exportEngine.exportArchiveExtension(request.target.edition);
       const filter =
         request.target.edition === 'bedrock'
@@ -1588,6 +1591,7 @@ export function registerIpc(windowGetter: () => BrowserWindow | null): void {
 
   // 原版实体模型回退只依赖官方源与磁盘缓存，无需加载玩家工作区，创作者模式同样可用。
   handle(IPC.playerVanillaEntityModel, async (name: string) =>
+    typeof name === 'string' && name.startsWith('minecraft:') ? readJavaModelLayer(app.getPath('userData'), name) :
     getVanillaEntityModelProvider({
       cacheDir: vanillaEntityModelsCacheDir(app.getPath('userData')),
       fetchImpl: (input, init) => net.fetch(input, init),

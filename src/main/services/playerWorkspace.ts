@@ -5,6 +5,8 @@
 import { promises as fs, type Dirent, type Stats } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { localChineseNames } from './localChineseNames';
+import { entityTextureLabel, itemVariantLabel } from '@shared/atlasNames';
 import {
   buildPlayerCatalog,
   defaultPlayerCompatibleVersionIds,
@@ -33,6 +35,7 @@ import { parsePackMeta, type PackMeta } from '@shared/packmeta';
 import type { VersionData } from '@shared/types';
 import {
   analyzePlayerBlocks,
+  parsePlayerLangFile,
   isDirectPlayerBlockFile,
   reconcilePlayerSelections,
 } from '@shared/playerBlocks';
@@ -301,6 +304,7 @@ export class PlayerWorkspaceService {
   private catalogCache: PlayerCatalog | null = null;
   /** Cached block grouping; recomputed only when the pack set changes. */
   private blockAnalysis: PlayerBlockAnalysis | null = null;
+  private chineseNames = new Map<string, string>();
 
   constructor(workspaceDir: string) {
     this.workspaceDir = path.resolve(workspaceDir);
@@ -361,6 +365,7 @@ export class PlayerWorkspaceService {
    */
   private async computeBlockAnalysis(): Promise<PlayerBlockAnalysis> {
     const packs = this.packs;
+    this.chineseNames = await localChineseNames(packs.map(pack => pack.sourcePath));
     const roots = new Map<string, string>();
     const fileSets = new Map<string, Set<string>>();
     for (const pack of packs) {
@@ -378,7 +383,11 @@ export class PlayerWorkspaceService {
         if (!root || !fileSets.get(packId)?.has(filePath)) return null;
         try {
           const bytes = await readRelativeFile(root, filePath);
-          return Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, '');
+          const text = Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, '');
+          if (/\/lang\/zh_cn\.(?:json|lang)$/i.test(filePath)) {
+            for (const [key, value] of Object.entries(parsePlayerLangFile(filePath, text))) this.chineseNames.set(key, value);
+          }
+          return text;
         } catch {
           return null;
         }
@@ -424,6 +433,16 @@ export class PlayerWorkspaceService {
         this.blockAnalysis,
         this.duplicateSelections,
       );
+      for (const group of this.catalogCache.groups) {
+        const [namespace, id] = group.id.split(':');
+        const path = group.candidates[0]?.coverPath ?? '';
+        const type = group.group.includes(':item:') ? 'item' : group.group.includes(':block:') ? 'block' : '';
+        const label = type ? this.chineseNames.get([type, namespace, id].join('.'))
+          ?? this.chineseNames.get([type === 'item' ? 'block' : 'item', namespace, id].join('.'))
+          ?? (type === 'item' && namespace === 'minecraft' ? itemVariantLabel(id, this.chineseNames) : undefined)
+          : entityTextureLabel(path, this.chineseNames);
+        if (label && !/[\u3400-\u9fff]/.test(group.label)) group.label = label.replace(/§[0-9a-fk-or]/gi, '');
+      }
     }
     return this.catalogCache;
   }

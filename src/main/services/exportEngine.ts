@@ -1,4 +1,5 @@
 import { compareVersionIds } from '@shared/export/versionOrder';
+import { versionedPackName } from '@shared/packVersion';
 import type {
   BatchExportRequest,
   BatchExportResult,
@@ -2483,7 +2484,8 @@ async function uniqueOutputPath(
   packVersion: string,
   target: ExportTarget,
 ): Promise<string> {
-  const base = `${safeFileName(prefix) || 'LingHue'}-${safeFileName(packVersion) || 'v1.0'}-${target.edition}-${safeFileName(target.version) || 'version'}`;
+  const name = versionedPackName(safeFileName(prefix) || 'LingHue', safeFileName(packVersion) || 'v1.0');
+  const base = `${name}-${target.edition}-${safeFileName(target.version) || 'version'}`;
   const extension = exportArchiveExtension(target.edition);
   for (let index = 0; index < 1000; index++) {
     const suffix = index === 0 ? '' : `-${index + 1}`;

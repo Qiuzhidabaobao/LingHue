@@ -1171,9 +1171,9 @@ function countCubes(bones: readonly unknown[]): number {
 
 function normalizeGeoName(value: string): string {
   let name = value.trim().toLowerCase();
-  const colon = name.lastIndexOf(':');
-  if (colon >= 0) name = name.slice(colon + 1);
-  return name.replace(/^geometry\./, '');
+  if (name.startsWith('geometry.')) name = name.split(':')[0];
+  else name = name.slice(name.lastIndexOf(':') + 1);
+  return name.replace(/^geometry\./, '').replace(/\.v\d+(?:\.\d+)*$/, '');
 }
 
 function geoNameMatches(identifier: string, preferred: string): boolean {
@@ -1269,8 +1269,10 @@ export function parseGeckoLibModel(input: string | unknown, options: GeckoLibPar
   let bestScore = -Infinity;
   let bestCubes = -1;
   for (const candidate of candidates) {
-    const score = preferred && geoNameMatches(candidate.identifier, preferred) ? 1 : 0;
     const cubes = countCubes(candidate.bones);
+    if (!cubes) continue;
+    const score = preferred && normalizeGeoName(candidate.identifier) === normalizeGeoName(preferred) ? 2
+      : preferred && geoNameMatches(candidate.identifier, preferred) ? 1 : 0;
     if (score > bestScore || (score === bestScore && cubes > bestCubes)) {
       best = candidate;
       bestScore = score;
@@ -1292,7 +1294,7 @@ export function parseGeckoLibModel(input: string | unknown, options: GeckoLibPar
       bindPoseRotation: tuple3(vectorOf(rawBone.bind_pose_rotation, 3)),
       mirror: rawBone.mirror === true,
       inflate: numberOr(rawBone.inflate, 0),
-      cubes: Array.isArray(rawBone.cubes) ? rawBone.cubes : [],
+      cubes: rawBone.neverRender !== true && rawBone.never_render !== true && Array.isArray(rawBone.cubes) ? rawBone.cubes : [],
     });
   }
   if (bones.length === 0) return null;
@@ -1351,7 +1353,7 @@ export function parseGeckoLibModel(input: string | unknown, options: GeckoLibPar
       const x1 = origin[0] + extent[0] + inflate;
       const y1 = origin[1] + extent[1] + inflate;
       const z1 = origin[2] + extent[2] + inflate;
-      const mirror = bone.mirror || rawCube.mirror === true;
+      const mirror = typeof rawCube.mirror === 'boolean' ? rawCube.mirror : bone.mirror;
       const rects = geckoUvRects(rawCube, extent[0], extent[1], extent[2], mirror);
       if (Object.keys(rects).length === 0) continue;
       const cubePivot = vectorOf(rawCube.pivot, 3) ?? [origin[0] + extent[0] / 2, origin[1] + extent[1] / 2, origin[2] + extent[2] / 2];

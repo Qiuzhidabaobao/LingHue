@@ -4,7 +4,10 @@
 // model stem per session and wraps the pack/project source for the engine.
 
 import { api } from '../../api';
-import { vanillaEntityModelTextureSize } from '@shared/vanillaEntityModels';
+import { bakeJavaLayers, companionSheet, type LayerMesh, javaLayerIds } from './javaModelLayers';
+import { specialPreviewGeometry, specialPreviewKind } from './specialEntityPreview';
+import { vanillaEntityModelCandidates, vanillaEntityModelTextureSize } from '@shared/vanillaEntityModels';
+import { vanillaPose } from './vanillaPose';
 import {
   renderEntityModelIcon,
   type EntityIconSource,
@@ -38,13 +41,16 @@ const failedAt = new Map<string, number>();
 const pendingModels = new Map<string, Promise<VanillaEntityModel | null>>();
 
 async function fetchVanillaEntityModel(name: string): Promise<VanillaEntityModel | null> {
+  const preview = specialPreviewGeometry(name);
+  if (preview) return { name, version: 'local-1', text: preview };
   try {
     const result = await api.player.vanillaEntityModel(name);
     if (!result || typeof result.text !== 'string' || result.text.trim().length === 0) return null;
     return {
       name,
       version: typeof result.version === 'string' ? result.version : '',
-      text: result.text,
+      text: vanillaPose(name, result.text, name === 'witch' && result.text.includes(':geometry.villager')
+        ? (await resolveVanillaEntityModel('villager'))?.text : undefined),
     };
   } catch {
     return null;
@@ -123,13 +129,36 @@ export async function renderVanillaEntityIcon(
   request: VanillaEntityIconRenderRequest,
 ): Promise<string | null> {
   if (request.candidates.length === 0) return null;
-  const model = await resolveVanillaEntityModelCandidates(request.candidates);
+  const paths = request.spec.texturePaths ?? [];
+  const primaryId = request.candidates[0];
+  const sheet = paths.find(path => specialPreviewKind(path) === primaryId ||
+    vanillaEntityModelCandidates([path]).includes(primaryId)) ?? paths[0];
+  if (sheet) {
+    const baked = await javaEntityMesh(sheet, request.spec.groupId);
+    if (baked) {
+      const key = vanillaEntityIconCacheKey(request.scope, request.identityKey,
+        javaLayerIds(sheet, request.spec.groupId).join('+') + ':' + sheet, 'java-1.21.4');
+      const companion = companionSheet(sheet);
+      const other = companion && await javaEntityMesh(companion, request.spec.groupId);
+      return renderEntityModelIcon(source, { ...request.spec, baked, texturePaths: [sheet],
+        companion: other && companion ? {path: companion, mesh: other} : undefined }, key);
+    }
+  }
+  const model = await resolveVanillaEntityModelCandidates(request.candidates.filter(name => !name.startsWith('java:')));
   if (!model) return null;
+  const matching = paths.filter(path => specialPreviewKind(path) === model.name ||
+    vanillaEntityModelCandidates([path]).includes(model.name));
+  const primary = matching[0] ?? paths[0] ?? '';
+  const variant = model.name === 'tropical_fish' ? (/tropical_b\.png$/i.test(primary) ? 'tropicalfish_b' : 'tropicalfish_a')
+    : model.name === 'sheep' && !/_fur\.png$/i.test(primary) ? 'sheep.sheared'
+    : model.name;
   const modelPath = vanillaEntityModelPath(model.name);
   const spec: EntityIconSpec = {
     ...request.spec,
     modelPath,
     modelKind: 'geckolib',
+    geometryName: variant,
+    texturePaths: matching.length ? matching : paths,
     textureSize: vanillaEntityModelTextureSize(model.name),
   };
   const cacheKey = vanillaEntityIconCacheKey(
@@ -143,4 +172,25 @@ export async function renderVanillaEntityIcon(
     spec,
     cacheKey,
   );
+}
+
+const layerCache = new Map<string,Promise<string | null>>();
+export async function javaEntityMesh(path: string, group = ''): Promise<LayerMesh | null> {
+  const layers = javaLayerIds(path,group);
+  if (!layers.length) return null;
+  try {
+
+    const sources: [string,string][] = [];
+    for (const id of layers) {
+      if (!layerCache.has(id)) {
+        const name = 'minecraft:' + id + (id.includes('#') ? '' : '#main');
+        const read = api.player.vanillaEntityModel(name).then(result => result?.version === 'java-1.21.4' ? result.text : null);
+        layerCache.set(id,read);
+      }
+      const text = await layerCache.get(id);
+      if (!text) return null;
+      sources.push([id,text]);
+    }
+    return bakeJavaLayers(sources);
+  } catch { return null; }
 }

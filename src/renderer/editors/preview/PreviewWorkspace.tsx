@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import * as THREE from 'three';
 import { overlayDirectories } from '@shared/packmeta';
 import { javaAsset } from '@shared/resourceTools';
-import { errorMessage } from '../../api';
+import { api, errorMessage, toBytes } from '../../api';
+import { decodePng } from '../../utils/image';
 import { useProjectStore } from '../../store/projectStore';
 import { arrangeScene, type SceneLayout } from './sceneLayouts';
 import { enableSceneWalk } from './sceneWalk';
@@ -22,9 +23,15 @@ import type { Point } from '../texture/core/types';
 import { SceneStudio, loadSceneTexture } from './SceneStudio';
 import { ItemStudio } from './ItemStudio';
 import { BIOMES, RIGS, PARTS, buildAtlasRig, recommendedRig, type Rig, type Part, type Biome } from './atlasRig';
+import { javaEntityMesh } from '../../components/atlas/vanillaEntityIcons';
+import { companionSheet, javaLayerIds, type LayerMesh } from '../../components/atlas/javaModelLayers';
+import { entityGeometry } from '../../components/atlas/entityModelIcons';
+import { blockGroupIconHints } from '../../components/atlas/blockIconPaths';
+import { selectBlockIconChoice, blockIconMaterial } from '../../components/atlas/blockModelIconData';
 import './preview.css';
 
 type PaneId = 'texture' | 'model' | 'original' | 'seams';
+interface CompanionEntity { mesh: LayerMesh; image: ImageBitmap; offset: number }
 
 
 const SCENE_LAYOUTS: Array<{ id: SceneLayout | 'studio'; label: string }> = [
@@ -41,7 +48,7 @@ type PreviewPreferences = {
   context: string;
   texture: string;
   model: string;
-  subject: ReturnType<typeof recommendedRig>;
+  subject: ReturnType<typeof recommendedRig> | 'entity';
 };
 
 function preferences(key: string, texture: string): PreviewPreferences {
@@ -94,7 +101,7 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
   const [saved] = useState(()=>preferences(storageKey,doc.path));
   const [randomDirections, setRandomDirections] = useState(saved.random);
   const [layout, setLayout] = useState(saved.layout);
-  const [subject, setSubject] = useState(saved.subject);
+  const [manualSubject, setSubject] = useState<PreviewPreferences['subject']>();
   const [contextPath, setContextPath] = useState(saved.context);
   const assetPath = info ? javaAsset(doc.path, overlayDirectories(info.packMeta))?.inner : undefined;
   const indexKey = useMemo(() => info?.workMode === 'java' && assetPath && !info.partialIndex ? previewAssetKey(info) : '',
@@ -103,20 +110,61 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
   const [cachedModels, setModels] = useState<{ scope:string; key:string; forPath:string; choices:PreviewModelChoice[]; index:PreviewAssetIndex } | null>(null);
   const models = cachedModels?.scope === scope && cachedModels.forPath === assetPath ? cachedModels : undefined;
   const preference = useUiStore((state) => state.previewModelPreference);
-  const modelId = preference?.projectPath === info?.filePath && preference?.texturePath === doc.path ? preference.id : saved.model;
+  const currentPreference = preference?.projectPath === info?.filePath && preference?.texturePath === doc.path ? preference : undefined;
+  const modelId = currentPreference?.id ?? saved.model;
+  const atlasGroup = currentPreference?.atlasGroup ?? '';
+  const entityKey = info?.workMode === 'java' && javaLayerIds(doc.path, atlasGroup).length ? doc.path + '|' + atlasGroup : '';
+  const [entityResult, setEntityResult] = useState<{key: string; mesh: LayerMesh | null}>();
+  useEffect(() => {
+    if (!entityKey) return;
+    let live = true;
+    void javaEntityMesh(doc.path,atlasGroup).then(mesh => { if(live) setEntityResult({key:entityKey, mesh}); });
+    return () => { live=false; };
+  }, [doc.path, atlasGroup, entityKey]);
+  const entity = entityKey && entityResult?.key === entityKey ? entityResult.mesh : null;
+  const [paired,setPaired] = useState<{key:string; value:CompanionEntity}>();
+  const pairPath = entity ? companionSheet(doc.path) : undefined;
+  const pairFile = pairPath && (models?.index.paths.get(pairPath) ?? pairPath);
+  const pairHash = pairFile && info?.files.find(f => f.path === pairFile)?.hash;
+  useEffect(() => {
+    if (!pairPath || !pairFile) return;
+    let live = true;
+    let image: ImageBitmap | undefined;
+    void (async () => {
+      const mesh = await javaEntityMesh(pairPath);
+      if (!mesh || !live) return;
+      const bytes = await (pairHash ? api.project : api.reference).readFile(pairFile);
+      image = await decodePng(toBytes(bytes));
+      if (live) setPaired({key:entityKey,value:{mesh,image,offset:pairPath.endsWith('_eyes.png') ? -1 : 1}});
+      else image.close();
+    })().catch(()=>undefined);
+    return () => { live=false; image?.close(); setPaired(undefined); };
+  },[entityKey,pairPath,pairFile,pairHash]);
+  const subject = manualSubject ?? (entity ? 'entity' : atlasGroup.includes(':block:') ? 'block' : saved.subject);
+  const rearView = subject === 'entity' && !!entity && layout === 'seams';
   const [expanded, setExpanded] = useState<PaneId | null>(saved.expanded);
   const toggleExpanded = (id: PaneId): void => setExpanded((current) => current === id ? null : id);
   const paneOptions = { expanded, onExpand: toggleExpanded };
-  const choices = models?.choices ?? [];
+  const choices = useMemo(() => {
+    if (!models) return [];
+    const hints = blockGroupIconHints(atlasGroup);
+    if (!hints) return models.choices;
+    const preferred = selectBlockIconChoice(models.index, { groupId: atlasGroup, coverPath: assetPath, ...hints });
+    if (!preferred) return models.choices;
+    return [preferred, ...models.choices.filter(choice => choice.id !== preferred.id)];
+  },[models,atlasGroup,assetPath]);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const selectedModel = choices.find((choice) => choice.id === modelId) ?? choices[0];
   const indexError = useProjectStore(s=>s.indexStatus==='error');
   const resolving = !!scope && !models && failedKey !== indexKey && !indexError;
   useEffect(()=>{
+    if (!modelId && atlasGroup.includes(':block:') && !entityKey && selectedModel && info && models?.key === indexKey && subject === 'block') {
+      useUiStore.getState().setPreviewModelPreference({id:selectedModel.id,texturePath:doc.path,projectPath:info.filePath,atlasGroup});
+    }
     if (modelId && selectedModel?.id===modelId && (!preference || preference.texturePath!==doc.path || preference.projectPath!==info?.filePath) && info) {
       useUiStore.getState().setPreviewModelPreference({id:modelId,texturePath:doc.path,projectPath:info.filePath});
     }
-  },[modelId,selectedModel,preference,doc.path,info?.filePath]);
+  },[modelId,selectedModel,preference,doc.path,info?.filePath,atlasGroup,subject,entityKey,models?.key,indexKey]);
   useEffect(()=>{
     try {
       localStorage.setItem(storageKey,JSON.stringify({expanded,layout,random:randomDirections,context:contextPath,
@@ -220,9 +268,16 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
   const frameCanvas = useMemo(() => document.createElement('canvas'), [doc]);
   const [paint, setPaint] = useState(false);
   const [part, setPart] = useState<Part>('all');
+  useEffect(() => {
+    if (!currentPreference?.focusEntity || !entity) return;
+    setSubject('entity');
+    setPaint(false);
+    setExpanded('model');
+    useUiStore.getState().setPreviewModelPreference({ ...currentPreference, focusEntity: false });
+  }, [currentPreference, entity]);
   const [outer, setOuter] = useState(true);
   const [biome, setBiome] = useState<Biome>('plain');
-  const rig = subject==='block' || subject==='item' ? undefined : subject;
+  const rig = subject==='block' || subject==='item' || subject==='entity' ? undefined : subject;
 
   useLayoutEffect(() => {
     const frame = activeFrameBounds(doc);
@@ -247,6 +302,7 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
         <div className="lh-preview-quadrant-actions">
           <select className="lh-ws-select lh-preview-subject" aria-label="预览对象" value={subject}
             onChange={e=>{setSubject(e.target.value as typeof subject);setPart('all');setPaint(false);}}>
+            {entity && <option value="entity">Java 原版实体 · 1.21.4</option>}
             <option value="block">方块模型</option><option value="item">物品展示</option>
             {Object.entries(RIGS).map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select>
@@ -254,7 +310,7 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
             <select className="lh-ws-select lh-preview-model-select" aria-label="选择预览模型"
               title={selectedModel?.label} value={selectedModel?.id ?? ''} onChange={(event) => {
                 if (info) useUiStore.getState().setPreviewModelPreference({
-                  id: event.target.value, projectPath: info.filePath, texturePath: doc.path,
+                  id: event.target.value, projectPath: info.filePath, texturePath: doc.path, atlasGroup,
                 });
               }}>
               {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
@@ -272,7 +328,8 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
           project={info.filePath} java={info.workMode==='java'} assetPath={assetPath}
           matched={selectedModel && models?.index.paths.get(selectedModel.parts[0]?.path)} paths={models?.index.paths}/> :
         <div className="lh-studio">
-          {rig ? <div className="lh-studio-tools">
+          {subject==='entity' ? <div className="lh-studio-tools"><small>Java 1.21.4 · {javaLayerIds(doc.path,atlasGroup).join(' + ')}</small></div> :
+          rig ? <div className="lh-studio-tools">
             <select aria-label="显示部位" className="lh-ws-select" value={part} onChange={e=>setPart(e.target.value as Part)}>
               {Object.entries(PARTS).filter(([id])=>rig!=='legs'||(id!=='head'&&id!=='arms')).map(([id,label])=>
                 <option key={id} value={id}>{rig==='animal' ? ({arms:'前足',legs:'后足'} as Record<string,string>)[id]??label : label}</option>)}
@@ -290,8 +347,8 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
               {resolving ? '识别中…' : selectedModel ? '编辑对应模型' : '贴图转模型'}
             </button>}
           </div>}
-          {(!resolving || rig) && <PreviewBlocks doc={doc} canvas={frameCanvas} tick={tick} revision={revision} paint={paint}
-            model={model} textures={rig ? undefined : modelTextures} bindings={bindings}
+          {(!resolving || rig || subject==='entity') && <PreviewBlocks entity={subject==='entity' ? entity : null} paired={paired?.key===entityKey ? paired.value : undefined} atlasGroup={atlasGroup} doc={doc} canvas={frameCanvas} tick={tick} revision={revision} paint={paint}
+            model={model} textures={rig || subject==='entity' ? undefined : modelTextures} bindings={bindings}
             assetPath={active} rig={rig} part={part} outer={outer} biome={rig ? 'plain' : biome} />}
         </div>}
         {subject==='block' && <>
@@ -319,13 +376,13 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
           ) : <span className="lh-hint">无原版参考</span>}
         </div>
       </PreviewPane>
-      <PreviewPane id="seams" title={layout === 'seams' ? '无缝纹理测试' : '场景预览'} {...paneOptions} actions={
+      <PreviewPane id="seams" title={rearView ? '实体背面' : layout === 'seams' ? '无缝纹理测试' : '场景预览'} {...paneOptions} actions={
         <div className="lh-preview-quadrant-actions">
           <select className="lh-ws-select" aria-label="预览场景" value={layout}
             onChange={(event) => setLayout(event.target.value as typeof layout)}>
-            {SCENE_LAYOUTS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            {SCENE_LAYOUTS.map(({ id, label }) => <option key={id} value={id}>{id==='seams' && subject==='entity' ? '实体背面' : label}</option>)}
           </select>
-          {layout==='studio' ? null : layout !== 'seams' ? (
+          {layout==='studio' || rearView ? null : layout !== 'seams' ? (
             <select className="lh-ws-select lh-preview-model-select" aria-label="搭配贴图" value={contextFile?.path ?? ''}
               title={contextFile?.path ?? '选择搭配方块贴图'}
               onChange={(event) => setContextPath(event.target.value)}>
@@ -340,14 +397,16 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
           </div>}
         </div>
       }>
-        {resolving ? <span className="lh-hint lh-preview-grid-message">匹配场景资源…</span> :
+        {rearView ? <PreviewBlocks doc={doc} canvas={frameCanvas} tick={tick} revision={revision} entity={entity}
+          paired={paired?.key===entityKey ? paired.value : undefined} rear model={model} bindings={bindings} assetPath={active}/> :
+        resolving ? <span className="lh-hint lh-preview-grid-message">匹配场景资源…</span> :
         layout==='studio' ? <SceneStudio key={info?.filePath} project={info?.filePath ?? ''} path={doc.path}
           index={index} assetPath={active} selectedModel={selectedModel}
           canvas={frameCanvas} tick={tick} revision={revision}/> :
         <PreviewBlocks doc={doc} canvas={frameCanvas} tick={tick} revision={revision}
           directions={layout === 'seams' ? (randomDirections ? 'random' : 'fixed') : undefined}
           layout={layout === 'seams' ? undefined : layout} companion={companion} companionModel={companionModel}
-          model={model} textures={modelTextures} bindings={bindings} assetPath={active}
+          model={model} textures={modelTextures} bindings={bindings} assetPath={active} atlasGroup={atlasGroup}
           biome={biome}/>}
       </PreviewPane>
     </div>
@@ -357,7 +416,11 @@ export function PreviewWorkspace({ doc, drawingCanvas }: { doc: TextureDoc; draw
 type SurfacePixel = Point & { face: string };
 
 function PreviewBlocks({ doc, canvas, tick, revision, paint = false, directions, model, textures, assetPath, layout, bindings, companion, companionModel,
-  rig,part='all',outer=true,biome='plain' }: {
+  entity,paired,rear,atlasGroup,rig,part='all',outer=true,biome='plain' }: {
+  entity?: LayerMesh | null;
+  paired?: CompanionEntity;
+  rear?: boolean;
+  atlasGroup?: string;
   doc: TextureDoc;
   canvas: HTMLCanvasElement;
   tick: number;
@@ -417,9 +480,23 @@ function PreviewBlocks({ doc, canvas, tick, revision, paint = false, directions,
     map.minFilter = THREE.NearestFilter;
     map.generateMipmaps = false;
     texture.current = map;
+    let pairedTexture: THREE.Texture | undefined;
     let size: THREE.Vector3;
-    if (rig) {
-      const body = buildAtlasRig(map,rig,part,outer,doc.frameHeight===doc.width);
+    if (rig || entity) {
+      const body = entity ? new THREE.Group() : buildAtlasRig(map,rig!,part,outer,doc.frameHeight===doc.width);
+      if (entity) {
+        body.add(new THREE.Mesh(entityGeometry(entity,true), new THREE.MeshLambertMaterial({ map, transparent: !!entity.translucent, alphaTest: entity.translucent ? .01 : .1 })));
+        if (paired) {
+          const other = new THREE.Texture(paired.image);
+          pairedTexture = other;
+          other.flipY = false;
+          other.colorSpace = THREE.SRGBColorSpace;
+          other.minFilter = other.magFilter = THREE.NearestFilter;
+          other.needsUpdate = true;
+          body.add(new THREE.Mesh(entityGeometry(paired.mesh),
+            new THREE.MeshLambertMaterial({ map: other, alphaTest:.1, polygonOffset:true,polygonOffsetFactor:paired.offset,polygonOffsetUnits:paired.offset })));
+        }
+      }
       const bounds = new THREE.Box3().setFromObject(body);
       body.position.sub(bounds.getCenter(new THREE.Vector3()));
       size = bounds.getSize(new THREE.Vector3());
@@ -431,7 +508,7 @@ function PreviewBlocks({ doc, canvas, tick, revision, paint = false, directions,
         return file === '' ? map : file ? textures?.get(file) ?? null : null;
       };
       const arrangement = arrangeScene(layout ?? (tiled ? 'seams' : undefined),
-        {choice:model, material:assetPath, map:bind('main/')},
+        {choice:model, material:atlasGroup?.includes(':block:') ? blockIconMaterial(atlasGroup) : assetPath, map:bind('main/')},
         companion && companionModel ? {choice:companionModel, material:companion, map:bind('context/')} : undefined);
       scene.scene.add(arrangement.root);
       meshes.current = arrangement.tiles;
@@ -440,10 +517,18 @@ function PreviewBlocks({ doc, canvas, tick, revision, paint = false, directions,
     if (wide) { scene.camera.near=.025; scene.camera.updateProjectionMatrix(); }
     const disableWalk = wide ? enableSceneWalk(scene,setWalking) : undefined;
     const fitScale = Math.max(1,Math.max(size.x,size.y,size.z)/(wide ? 3 : 1));
-    if (rig) {
+    if (entity) {
+      const aspect = Math.min(1,host.current.clientWidth / Math.max(1,host.current.clientHeight));
+      const distance = size.length() * .55 / (Math.sin(THREE.MathUtils.degToRad(scene.camera.fov / 2)) * Math.max(.35, aspect));
+      scene.camera.position.set(rear ? -.8 : .8,.6,rear ? 1 : -1).normalize().multiplyScalar(distance);
+      scene.controls.minDistance=.1;
+    } else if (rig) {
       scene.camera.position.set(.35,.25,1.65).multiplyScalar(fitScale);
       scene.controls.minDistance=.28;
-    } else scene.camera.position.setScalar((layout ? 3.8 : tiled ? 4 : 1.8) * fitScale);
+    } else {
+      scene.camera.position.setScalar((layout ? 3.8 : tiled ? 4 : 1.8) * fitScale);
+      if (!wide) scene.camera.position.z *= -1;
+    }
     scene.controls.maxDistance = 18 * fitScale;
     scene.controls.update();
     scene.resize();
@@ -454,23 +539,27 @@ function PreviewBlocks({ doc, canvas, tick, revision, paint = false, directions,
       stopAnimation();
       if (drag.current) useTextureEditorStore.getState().endStroke('模型表面绘制');
       drag.current = null;
+      pairedTexture?.dispose();
       map.dispose();
       scene.dispose();
       meshes.current = [];
       viewport.current = null;
       texture.current = null;
     };
-  }, [canvas, tiled, model, textures, assetPath, layout, bindings, companion, companionModel,rig,part,outer,doc.frameHeight,doc.width]);
+  }, [canvas, tiled, model, textures, assetPath, layout, bindings, companion, companionModel,entity,paired,rear,atlasGroup,rig,part,outer,doc.frameHeight,doc.width]);
 
   useEffect(()=>{
     const scene=viewport.current;
     if (!scene) return;
     scene.scene.traverse(obj=>{
       const mat=(obj as THREE.Mesh).material;
-      if (mat instanceof THREE.MeshLambertMaterial && mat.map===texture.current) mat.color.set(BIOMES[biome][1]);
+      if (mat instanceof THREE.MeshLambertMaterial && mat.map===texture.current && !entity) {
+        mat.userData.baseTint ??= mat.color.getHex();
+        mat.color.set(biome==='plain' ? mat.userData.baseTint : BIOMES[biome][1]);
+      }
     });
     scene.invalidate();
-  },[biome,canvas,tiled,model,textures,assetPath,layout,bindings,companion,companionModel,rig,part,outer,doc.frameHeight,doc.width]);
+  },[biome,canvas,tiled,model,textures,assetPath,layout,bindings,companion,companionModel,entity,paired,rear,atlasGroup,rig,part,outer,doc.frameHeight,doc.width]);
 
   useEffect(() => {
     if (texture.current) texture.current.needsUpdate = true;

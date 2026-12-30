@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { isRecord, parseJsonText } from '@shared/jsonText';
 import { isBlockAssetBase } from '@shared/playerBlocks';
+import { blockEntityTexture } from '@shared/atlasNames';
 
 export type PlayerRelatedFileDomain = 'block' | 'entity' | 'item' | 'other';
 
@@ -286,6 +287,8 @@ export class PlayerRelatedFileResolver {
 
     if (domain === 'block' && request.kind === 'block') {
       const blockId = this.blockIdentityFor(request, rootId);
+      const entity = blockEntityTexture(request.group);
+      if (entity && this.files.has(entity)) result.add(entity);
       for (const info of this.assets) {
         if (info.namespace !== namespace || info.owner !== blockId) continue;
         if (!this.isBlockFamilyAsset(info, blockId)) continue;
@@ -349,7 +352,9 @@ export class PlayerRelatedFileResolver {
     // implicit; closeReferences still collects arbitrarily named dependencies.
     if (info.category === 'blockstate' || info.category === 'itemdef') return relative === blockId;
     if (/^items?\//.test(relative)) return relative.slice(relative.indexOf('/') + 1) === blockId;
-    return /^blocks?\//.test(relative) && isBlockFamilyStem(info.stem, blockId);
+    const local = relative.replace(/^blocks?\//, '');
+    return local !== relative && local.slice(0, local.lastIndexOf('/') + 1) === blockId.slice(0, blockId.lastIndexOf('/') + 1)
+      && isBlockFamilyStem(local, blockId);
   }
 
   private ownerFor(namespace: string, stem: string): string | null {

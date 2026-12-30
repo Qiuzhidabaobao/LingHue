@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { analyzePlayerBlocks, type PlayerBlockGroupDraft } from '@shared/playerBlocks';
 import type { FileEntry } from '@shared/types';
+import type { AtlasEntry } from '@shared/atlas';
 import { api, toBytes } from '../../api';
 import { projectBlockAnalysisKey } from './creatorAtlasGroups';
 
@@ -9,7 +10,7 @@ const PROJECT_PACK_ID = 'project';
 const PROJECT_PACK_NAME = '项目';
 const EMPTY_FILES: readonly FileEntry[] = [];
 const EMPTY_DRAFTS: readonly PlayerBlockGroupDraft[] = [];
-const TEXT_CACHE_LIMIT = 2048;
+const TEXT_CACHE_LIMIT = 6144;
 const decoder = new TextDecoder('utf-8');
 
 interface AnalysisSnapshot {
@@ -24,8 +25,8 @@ let lastAnalysis: { key: string; promise: Promise<PlayerBlockGroupDraft[]> } | u
 /** Project text reads keyed by root+path+hash; failures are cached as null. */
 const textReads = new Map<string, Promise<string | null>>();
 
-function readProjectText(root: string, path: string, hash: string): Promise<string | null> {
-  const cacheKey = `${root}\u0000${path}\u0000${hash}`;
+function readProjectText(root: string, path: string, hash: string, reference: boolean): Promise<string | null> {
+  const cacheKey = `${root}\u0000${path}\u0000${hash}\u0000${reference}`;
   const cached = textReads.get(cacheKey);
   if (cached) {
     // Refresh recency for the bounded LRU.
@@ -33,7 +34,7 @@ function readProjectText(root: string, path: string, hash: string): Promise<stri
     textReads.set(cacheKey, cached);
     return cached;
   }
-  const pending = api.project
+  const pending = (reference ? api.reference : api.project)
     .readFile(path)
     .then((value) => decoder.decode(toBytes(value)))
     .catch(() => null);
@@ -46,16 +47,20 @@ function readProjectText(root: string, path: string, hash: string): Promise<stri
 }
 
 /**
- * Analyzes the project's own files for block/entity groups. Reference files are
- * deliberately never analyzed: the reference import can be huge, and its
- * content stays on the flat grouping.
+ * Analyze the effective Java resources together so a texture-only override can
+ * inherit the original blockstate and its parent models.
  */
 export function useCreatorBlockAnalysis(
   root: string | undefined,
   files: readonly FileEntry[] | undefined,
+  active?: ReadonlyMap<string, AtlasEntry>,
 ): readonly PlayerBlockGroupDraft[] {
   const list = files ?? EMPTY_FILES;
-  const key = useMemo(() => projectBlockAnalysisKey(root, list), [root, list]);
+  const key = useMemo(() => projectBlockAnalysisKey(root, list) + (active && list.length
+    ? JSON.stringify(list.map(file => {
+      const entry = active.get(file.path);
+      return entry?.project ? entry.path : null;
+    })) : ''), [root, list, active]);
   const [snapshot, setSnapshot] = useState<AnalysisSnapshot | null>(null);
 
   useEffect(() => {
@@ -70,18 +75,32 @@ export function useCreatorBlockAnalysis(
     let live = true;
     if (lastAnalysis?.key !== key) {
       const hashes = new Map(list.map((file) => [file.path, file.hash] as const));
+      const load = (filePath: string) => {
+        const hash = hashes.get(filePath);
+        if (hash === undefined) return Promise.resolve(null);
+        const entry = active?.get(filePath);
+        return readProjectText(root, entry?.path ?? filePath, hash, entry?.project === false);
+      };
+      // Warm reference JSON in small batches. The analyzer can use the same
+      // promises immediately and still controls which project files it reads.
+      const warm = async () => {
+        const paths = list.filter(f => active?.get(f.path)?.project === false
+          && /\/(?:blockstates|models\/block)\/.+\.json$/i.test(f.path));
+        for (let i = 0; i < paths.length && lastAnalysis?.key === key; i += 8) {
+          await Promise.all(paths.slice(i, i + 8).map(f => load(f.path)));
+        }
+      };
       lastAnalysis = {
         key,
         promise: analyzePlayerBlocks(
           [{ info: { id: PROJECT_PACK_ID, name: PROJECT_PACK_NAME }, files: list }],
           (packId, filePath) => {
             if (packId !== PROJECT_PACK_ID) return Promise.resolve(null);
-            const hash = hashes.get(filePath);
-            if (hash === undefined) return Promise.resolve(null);
-            return readProjectText(root, filePath, hash);
+            return load(filePath);
           },
         ).then((analysis) => analysis.groups),
       };
+      void warm().catch(() => undefined);
     }
     const pending = lastAnalysis.promise;
     pending.then(
@@ -107,7 +126,7 @@ export function useCreatorBlockAnalysis(
     return () => {
       live = false;
     };
-  }, [key, root, list]);
+  }, [key, root, list, active]);
 
   // Before the first result arrives (or while a changed project is being
   // re-analyzed), keep showing the previous result for this same project.

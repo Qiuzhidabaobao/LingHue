@@ -14,6 +14,24 @@ const textSource = (files: Record<string, string>) => ({
 });
 
 describe('block icon index building', () => {
+  it('shows the mature crop when the first stage has only a tiny sprout', async () => {
+    const state = ROOT + '/blockstates/melon_stem.json';
+    const model = JSON.stringify({ parent: 'minecraft:block/cube_all', textures: { all: 'block/melon_stem' } });
+    const source = textSource({
+      [state]: JSON.stringify({ variants: {
+        'age=0': { model: 'block/melon_stem_stage0' },
+        'age=7': { model: 'block/melon_stem_stage7' },
+        'age=3': { model: 'block/melon_stem_stage3' },
+      } }),
+      [ROOT + '/models/block/melon_stem_stage0.json']: model,
+      [ROOT + '/models/block/melon_stem_stage7.json']: model,
+      [ROOT + '/models/block/melon_stem_stage3.json']: model,
+    });
+    const index = await buildBlockIconIndex(source, [state], { blockStatePath: state });
+    const choice = selectBlockIconChoice(index, { groupId: 'minecraft:block:melon_stem', blockStatePath: state });
+    expect(choice?.id).toContain('age=7');
+  });
+
   it('assembles both door halves and reads blockstate-referenced models through the source', async () => {
     const state = ROOT + '/blockstates/oak_door.json';
     const bottom = ROOT + '/models/block/oak_door_bottom.json';

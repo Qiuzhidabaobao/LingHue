@@ -102,7 +102,7 @@ export interface TextureReturnView {
 interface UiState {
   textureReturnView: TextureReturnView | null;
   setTextureReturnView(view: TextureReturnView | null): void;
-  previewModelPreference: { projectPath: string; texturePath: string; id: string } | null;
+  previewModelPreference: { projectPath: string; texturePath: string; id: string; atlasGroup?: string; focusEntity?: boolean } | null;
   setPreviewModelPreference(preference: UiState['previewModelPreference']): void;
   notifications: Notification[];
   notify(kind: NotificationKind, text: string, detail?: string): void;

@@ -156,8 +156,9 @@ export async function importPack(
       target = resolveWithin(destinationParent, staged.baseName + '-' + n);
     }
     if (await pathExists(target)) throw new Error('目标项目文件夹已存在');
+    const wrapperName = staged.root === staged.staging ? undefined : path.basename(staged.root);
     await fs.rename(staged.root, target);
-    return await ProjectStore.open(target);
+    return await ProjectStore.open(target, { wrapperName });
   } finally {
     await staged.cleanup();
   }

@@ -213,7 +213,7 @@ function modelInfo(filePath: string): (BlockAssetPath & { id: string; isBlockDir
   const name = match[2]!;
   return {
     namespace,
-    baseId: basename(name),
+    baseId: name.replace(/^blocks?\//i, ''),
     id: `${namespace}:${name}`,
     isBlockDir: /^blocks?\//i.test(name),
   };
@@ -224,7 +224,7 @@ function textureInfo(filePath: string): (BlockAssetPath & { isBlockDir: boolean 
   if (!match) return null;
   const namespace = match[1]!;
   const subPath = match[2]!;
-  return { namespace, baseId: basename(subPath), isBlockDir: /^blocks?\//i.test(subPath) };
+  return { namespace, baseId: subPath.replace(/^blocks?\//i, ''), isBlockDir: /^blocks?\//i.test(subPath) };
 }
 
 function parseBlockGroupKey(key: string): { namespace: string; blockId: string } | null {
@@ -348,6 +348,9 @@ function isInferVariantToken(token: string): boolean {
 }
 
 function isBlockVariantPart(token: string, blockId: string): boolean {
+  if (blockId.endsWith('rail') && /^(raised|ne|nw|se|sw|corner)$/.test(token)) return true;
+  if (blockId.endsWith('_slab') && token === 'double') return true;
+  if (blockId.endsWith('_wall') && token === 'tall') return true;
   // `_wall` is a fence-gate model variant, but it is also part of wall block ids
   // themselves (stone_wall). Only accept it for gate blocks so stone_wall.png
   // is not swallowed by a plain stone group.
@@ -385,6 +388,8 @@ export function isDirectPlayerBlockFile(group: string, filePath: string): boolea
 
 /** Normalises a texture/model basename to a block id by dropping state suffixes. */
 function inferBlockId(baseId: string): string {
+  const rail = /^(.*rail)(?:_on)?_(?:raised_(?:ne|nw|se|sw)|corner)$/.exec(baseId);
+  if (rail) return rail[1];
   let current = baseId;
   for (let guard = 0; guard < 8; guard += 1) {
     const directDigits = /^(.*[^\d_])(\d+)$/.exec(current);
@@ -469,7 +474,8 @@ function blockstateModelRefs(text: string | null): string[] {
 
 interface ParsedModelData {
   parent: string | null;
-  texturePaths: string[];
+  textures: Record<string, string>;
+  faces: string[] | null;
 }
 
 function parseModelData(text: string | null): ParsedModelData | null {
@@ -487,28 +493,21 @@ function parseModelData(text: string | null): ParsedModelData | null {
       if (typeof value === 'string') textures[slot] = value;
     }
   }
-  const texturePaths = new Set<string>();
-  const addTexture = (ref: string | null): void => {
-    if (!ref) return;
-    const resolved = resolveFaceTexture(ref, textures);
-    if (!resolved) return;
-    const path = texturePathFromRef(resolved);
-    if (path) texturePaths.add(path);
-  };
-  for (const slot of Object.keys(textures)) addTexture(`#${slot}`);
+  const faces = new Set<string>();
   // Face textures may be direct paths or `#slot` references resolved through the
   // shared modelFormat helper (including chains like all -> side -> block/x).
   if (Array.isArray(json.elements)) {
     for (const element of json.elements) {
       if (!isRecord(element) || !isRecord(element.faces)) continue;
       for (const face of Object.values(element.faces)) {
-        if (isRecord(face) && typeof face.texture === 'string') addTexture(face.texture);
+        if (isRecord(face) && typeof face.texture === 'string') faces.add(face.texture);
       }
     }
   }
   return {
     parent: typeof json.parent === 'string' ? modelKeyFromRef(json.parent) : null,
-    texturePaths: [...texturePaths],
+    textures,
+    faces: Array.isArray(json.elements) ? [...faces] : null,
   };
 }
 
@@ -586,21 +585,36 @@ async function collectPackBlocks(
   }
 
   const models = new Map<string, ParsedModelData | null>();
+  const roots = new Map<Set<string>, Set<string>>();
   const addModel = async (files: Set<string>, id: string): Promise<void> => {
+    let visited = roots.get(files);
+    if (!visited) roots.set(files, visited = new Set());
+    if (visited.has(id)) return;
+    visited.add(id);
+    // Each child gets its own effective bindings, even when siblings share a parent.
+    const chain = new Set<string>();
+    const textures: Record<string, string> = Object.create(null);
+    let faces: string[] | null = null;
     let current: string | null = id;
-    while (current) {
+    while (current && !chain.has(current) && chain.size < 64) {
+      chain.add(current);
       const filePath = modelPaths.get(current);
-      // The per-block set also stops parent cycles and repeated variants.
-      if (!filePath || files.has(filePath)) return;
+      if (!filePath) break;
       files.add(filePath);
       let data = models.get(current);
       if (data === undefined) {
         data = parseModelData(await readText(info.id, filePath));
         models.set(current, data);
       }
-      if (!data) return;
-      for (const texture of data.texturePaths) addPackTexture(summary, files, texture);
+      if (!data) break;
+      for (const [slot, value] of Object.entries(data.textures)) textures[slot] ??= value;
+      faces ??= data.faces;
       current = data.parent;
+    }
+    const refs = faces?.length ? [...faces, '#particle'] : Object.keys(textures).map(key => '#' + key);
+    for (const ref of refs) {
+      const texture = texturePathFromRef(resolveFaceTexture(ref, textures));
+      if (texture) addPackTexture(summary, files, texture);
     }
   };
 
@@ -623,7 +637,7 @@ async function collectPackBlocks(
   blockModels.sort((a, b) => a.baseId < b.baseId ? -1 : a.baseId > b.baseId ? 1 : 0);
   for (const asset of blockModels) {
     // The cache contains exactly the models visited through this pack's groups.
-    if (models.has(asset.assetId)) continue;
+    if (models.has(asset.assetId) || asset.baseId.includes('/')) continue;
     const key = matchBlockKey(asset.namespace, asset.baseId, keys)
       ?? playerBlockGroupKey(asset.namespace, inferBlockId(asset.baseId));
     if (!blocks.has(key)) {

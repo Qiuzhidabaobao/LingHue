@@ -14,12 +14,15 @@ import { EMPTY_GRID_SELECTION, applyGridClickSelection, selectAllGridSelection }
 import { pruneRangeSelection } from '../../utils/rangeSelection';
 import { useGridMarquee } from '../../components/selection/useGridMarquee';
 import { GridMarqueeOverlay } from '../../components/selection/GridMarqueeOverlay';
-import { buildCreatorAtlasGroups } from './creatorAtlasGroups';
+import { buildCreatorAtlasGroups, effectiveCreatorAtlas } from './creatorAtlasGroups';
 import { useCreatorBlockAnalysis } from './useCreatorBlockGroups';
 import './atlas.css';
 
 export default function Atlas(){
-  const atlas=useAtlas(true);
+  const allFiles=useAtlas(true);
+  const meta=useProjectStore(s=>s.info?.packMeta);
+  const format=useProjectStore(s=>s.info?.packFormat);
+  const atlas=useMemo(()=>meta ? effectiveCreatorAtlas(allFiles,meta,format??0) : allFiles,[allFiles,meta,format]);
   const [category,choose]=useState('全部');
   const [query,search]=useState('');
   const [source,setSource]=useState('全部');
@@ -28,13 +31,12 @@ export default function Atlas(){
   const [warning,warn]=useState('');
   const [gridSelection,setGridSelection]=useState(EMPTY_GRID_SELECTION);
   const project=useProjectStore(s=>s.info?.filePath);
-  const projectFiles=useProjectStore(s=>s.info?.files);
+  const assets=useMemo(()=>[...atlas].map(([path,file])=>({path,hash:file.hash,size:file.size})),[atlas]);
   const referenceId=useProjectStore(s=>{const ref=s.info?.reference;return ref?`${ref.sourcePath??''}@${ref.importedAt??''}`:'';});
   const [busy,setBusy]=useState(false);
   const notify=useUiStore(s=>s.notify);
-  // Project blocks/entities group by blockstate identity; reference content stays flat.
-  const projectAnalysis=useCreatorBlockAnalysis(project,projectFiles);
-  const groups=useMemo(()=>buildCreatorAtlasGroups(atlas,projectAnalysis),[atlas,projectAnalysis]);
+  const projectAnalysis=useCreatorBlockAnalysis(project,assets,atlas);
+  const groups=useMemo(()=>buildCreatorAtlasGroups(atlas,projectAnalysis,true),[atlas,projectAnalysis]);
   const result=useMemo(()=>groups.filter(group=>group.some(f=>
     (category==='全部'||category===f.category) && (source==='全部'||(source==='项目'?f.project:f.reference)) &&
     query.trim().toLowerCase().split(/\s+/).every(q=>f.search.includes(q))
@@ -69,25 +71,28 @@ export default function Atlas(){
     let alive=true;
     link([]);warn('');
     if(!selected)return;
+    // The analyzer already followed all variants and applied child texture overrides.
+    if(projectAnalysis.some(draft=>draft.group===selected[0].group && draft.kind!=='entity'))return;
     const todo=new Set(selected.map(f=>f.path));
     void (async()=>{
       let failed=0;
       for(const path of todo){
         if(!alive)return;
-        const file=atlas.get(path);
+        const file=allFiles.get(path);
         if(!file||!path.endsWith('.json')||file.size>2_000_000)continue;
         try {
           const data=await (file.project?api.project:api.reference).readFile(path);
           for(const dep of linkedAssets(new TextDecoder().decode(data))){
-            if(todo.size<128 && atlas.has(dep))todo.add(dep);
+            const target=atlas.get(dep);
+            if(todo.size<128 && target)todo.add(target.path);
           }
         } catch {failed++;}
       }
       if(alive){link([...todo]);warn(failed?'部分模型解析失败，仍可查看同名文件。':todo.size>=128?'仅展开前 128 项。':'');}
     })();
     return ()=>{alive=false};
-  },[selected,atlas]);
-  const connected=[...new Set([...(selected??[]).map(f=>f.path),...links])].flatMap(p=>atlas.get(p)??[]);
+  },[selected,atlas,allFiles,projectAnalysis]);
+  const connected=[...new Set([...(selected??[]).map(f=>f.path),...links])].flatMap(p=>allFiles.get(p)??[]);
   const textures=connected.filter(f=>f.path.endsWith('.png'));
   async function action(fn:()=>Promise<void>){
     setBusy(true);
@@ -101,7 +106,12 @@ export default function Atlas(){
     if(useProjectStore.getState().info?.filePath!==project)return;
     useUiStore.getState().setFileView('project');
     useProjectStore.getState().setActivePath(file.path,'project');
-    if(view)useUiStore.getState().openEditor('preview');else openEditorForPath(file.path);
+    if (view && project && cover) {
+      useUiStore.getState().setPreviewModelPreference({
+        projectPath: project, texturePath: file.path, id: '', atlasGroup: cover.group,
+      });
+      useUiStore.getState().openEditor('preview');
+    } else openEditorForPath(file.path);
   }
   async function enqueue(){
     const q=useQueueStore.getState();

@@ -85,7 +85,7 @@ export function sceneMeshes(
         if (!face || faceQuadArea(name,element)<=1e-9) continue;
         const ref = resolveFaceTexture(face.texture,part.model.textures);
         const map = ref ? getTexture(ref) : null;
-        const tint = !map ? color : face.tintindex != null && face.tintindex>=0 && (key==='moss' || key==='leaves')
+        const tint = !map ? color : cells[0].material === 'minecraft:block:water' ? '#3f76e4' : face.tintindex != null && face.tintindex>=0 && (key==='moss' || key==='leaves')
           ? (key==='moss'?'#91bd59':'#709c55') : '#ffffff';
         const id = [map?.uuid,tint,emission,offset.join(',')].join('/');
         let bucket = groups.get(id);

@@ -57,9 +57,6 @@ export function createSnapshot(store: ProjectStore, note?: string): Promise<Snap
 export function createSnapshot(store: ProjectStore, note: string, onlyIfChanged: boolean): Promise<SnapshotMeta | null>;
 export async function createSnapshot(store: ProjectStore, note = '', onlyIfChanged = false): Promise<SnapshotMeta | null> {
   return withSnapshotAccess(store, async () => {
-    // A snapshot is also a version release: bump first so the captured
-    // pack.mcmeta and the new version stay consistent (the project is not
-    // immediately "dirty" against its own baseline).
     const manifest = await store.loadSnapshotManifest();
     if (onlyIfChanged) {
       const files = await store.scanSnapshotFiles();
@@ -70,7 +67,10 @@ export async function createSnapshot(store: ProjectStore, note = '', onlyIfChang
         if (files.every((file) => hashes.get(file.path) === file.hash)) return null;
       }
     }
-    const nextVersion = await store.bumpPackVersion();
+    // Export backups must not silently change a version supplied by the author.
+    const nextVersion = onlyIfChanged && store.config.packVersionExplicit
+      ? store.config.packVersion
+      : await store.bumpPackVersion();
     const currentFiles = store.listFiles();
     const files: FileEntry[] = [];
     let totalBytes = 0;

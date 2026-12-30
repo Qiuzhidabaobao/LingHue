@@ -21,6 +21,20 @@ function entry(path: string, project: boolean, group: string, hash = 'h1'): Atla
   };
 }
 
+it('uses the vanilla bed skin for its particle-only item template and keeps custom items separate', () => {
+  const block = entry('assets/minecraft/blockstates/red_bed.json', false, 'minecraft:block:red_bed');
+  const item = entry('assets/minecraft/models/item/red_bed.json', false, 'minecraft:item:red_bed');
+  const skin = entry('assets/minecraft/textures/entity/bed/red.png', true, 'minecraft:entity/bed:red');
+  const atlas = new Map([block,item,skin].map(file => [file.path,file]));
+  const groups = buildCreatorAtlasGroups(atlas, [], true);
+  expect(groups.some(group => group[0].group === item.group)).toBe(false);
+  const bed = groups.find(group => group[0].group === block.group)!;
+  expect(bed[0].path).toBe(skin.path);
+  expect(bed.map(file => file.path)).toContain(item.path);
+  atlas.set(item.path, {...item,project:true});
+  expect(buildCreatorAtlasGroups(atlas, [], true).some(group => group[0].group === item.group)).toBe(true);
+});
+
 function draft(group: string, files: string[]): PlayerBlockGroupDraft {
   return { group, namespace: 'demo', blockId: 'ruby', label: '红宝石', category: '建筑方块', packs: [{ packId: 'project', files }] };
 }

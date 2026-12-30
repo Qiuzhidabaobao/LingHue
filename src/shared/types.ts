@@ -213,7 +213,7 @@ export interface ProjectConfig {
   modePairPath?: string;
   /** Resource-pack semantic version, e.g. `v1.0`; incremented by snapshots. */
   packVersion: string;
-  /** Records that a version was explicitly set, even when it equals the default. */
+  /** Imported or user-specified version. Automatic export snapshots preserve it. */
   packVersionExplicit?: boolean;
   createdAt: ISODate;
   updatedAt: ISODate;

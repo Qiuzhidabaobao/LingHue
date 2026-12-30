@@ -33,6 +33,36 @@ afterEach(async () => {
 });
 
 describe('ProjectStore — 目录即材质包（M1）', () => {
+  it('旧项目描述中的三段版本优先于过期的目录标记和自动版本', async () => {
+    const root = path.join(tempRoot, 'Cartoon v2.5.2');
+    await fs.mkdir(path.join(root, '.linghue'), { recursive: true });
+    const config = { ...defaultProjectConfig('Cartoon v2.5.2'), packVersion: 'v1.6' };
+    await fs.writeFile(path.join(root, '.linghue/project.json'), JSON.stringify(config));
+    await fs.writeFile(path.join(root, 'pack.mcmeta'), JSON.stringify({
+      pack: { pack_format: 46, version: 'v1.6', description: '§a卡通 v2.5.3\n§3Cartoon V2.5.3' },
+    }));
+    store = await ProjectStore.open(root);
+    expect(store.config.packVersion).toBe('v2.5.3');
+    expect((await readMcmeta(root)).pack.version).toBe('v2.5.3');
+  });
+
+  it('旧项目自动生成的 v1.x 恢复为原包版本，手动设置的版本保持不变', async () => {
+    const root = path.join(tempRoot, 'Cartoonv2.5.2');
+    await fs.mkdir(path.join(root, '.linghue'), { recursive: true });
+    const config = { ...defaultProjectConfig('Cartoonv2.5.2'), packVersion: 'v1.6' };
+    await fs.writeFile(path.join(root, '.linghue/project.json'), JSON.stringify(config));
+    await fs.writeFile(path.join(root, 'pack.mcmeta'), JSON.stringify({
+      pack: { pack_format: 46, version: 'v1.6', description: '卡通' },
+    }));
+    store = await ProjectStore.open(root);
+    expect(store.config.packVersion).toBe('v2.5.2');
+    expect((await readMcmeta(root)).pack.version).toBe('v2.5.2');
+    await store.updateConfig({ packVersion: 'v1.0' });
+    await store.close();
+    store = await ProjectStore.open(root);
+    expect(store.config.packVersion).toBe('v1.0');
+  });
+
   it('打开已有材质包时识别名称里的版本，并让新版格式和表单修改在重开后生效', async () => {
     const root = path.join(tempRoot, '方块卡通 v2.5.2');
     await fs.mkdir(root);

@@ -6,9 +6,11 @@ import { strFromU8 } from 'fflate';
 import { langTextToJson } from './langFile';
 import { readReferenceFile } from './referenceService';
 import type { ProjectStore } from './projectStore';
+import { localChineseNames } from './localChineseNames';
+import { entityTextureLabel, itemVariantLabel } from '@shared/atlasNames';
 
 const LANGUAGE = /(?:^|\/)(?:lang|texts)\/(zh_cn|en_us)\.(?:json|lang)$/i;
-const PART_SUFFIX = /_(?:top|bottom|side|front|back|end|inner|outer|inventory|open|closed|left|right|upper|lower|on|off|lit|powered|stage_?\d+|\d+)$/;
+const PART_SUFFIX = /(?:_(?:top|bottom|sides?|front|back|end|inner|outer|inventory|open|closed|left|right|upper|lower|on|off|lit|powered|stage|base|frustum|tip|merge|middle|down|up|empty|honey|cast|pulling|occupied|angle|light|north|south|west|east|crafting|still|flow)|_?\d+)$/;
 const clean = (value: string): string => value.replace(/§[0-9a-fk-or]/gi, '').replace(/[\r\n\t]+/g, ' ').trim();
 const resourceId = (value: string): string => value.includes(':') ? value : 'minecraft:' + value;
 
@@ -51,7 +53,7 @@ export async function resolveChangeReportNames(store: ProjectStore, changed: rea
   const overlays = overlayDirectories(store.packMeta);
   const files = store.listFiles();
   const reference = (await store.loadReferenceManifest())?.files ?? [];
-  const zh = new Map<string, string>();
+  const zh = await localChineseNames([store.root]);
   const en = new Map<string, string>();
   const localized = new Map<string, Map<string, string>>();
   for (const [entries, original] of [[reference, true], [files, false]] as const) {
@@ -107,6 +109,11 @@ export async function resolveChangeReportNames(store: ProjectStore, changed: rea
 
   const names = new Map<string, string>();
   for (const path of changed) {
+    const entity = entityTextureLabel(path, zh);
+    if (entity) {
+      names.set(path, entity);
+      continue;
+    }
     const identity = reportAsset(path, overlays);
     const overlay = splitOverlayPath(path, overlays).overlay;
     const maps = [overlay ? localized.get(overlay + ':zh_cn') : undefined, zh,
@@ -122,6 +129,10 @@ export async function resolveChangeReportNames(store: ProjectStore, changed: rea
     }
     const { namespace, type, id } = identity;
     const direct = keys(namespace, type, id);
+    if (namespace === 'minecraft' && type === 'item' && !maps.slice(0, 2).some(map => map?.has(direct[0]))) {
+      const variant = itemVariantLabel(id, zh);
+      if (variant) { names.set(path, variant); continue; }
+    }
     const asset = javaAsset(path.replace(/\.png\.mcmeta$/i, '.png'), overlays);
     const models = [...(asset?.kind === 'texture' ? textureToModels.get(asset.id) ?? [] : asset?.kind === 'model' ? [asset.id] : [])];
     const visited = new Set<string>();
@@ -133,7 +144,16 @@ export async function resolveChangeReportNames(store: ProjectStore, changed: rea
       for (const child of parentToModels.get(model) ?? []) if (!visited.has(child)) models.push(child);
     }
     const inferred = new Set<string>();
+    const base = id.split('/').at(-1)!;
+    if (base !== id) for (const key of keys(namespace, type, base)) inferred.add(key);
+    inferred.add((type === 'block' ? 'item' : 'block') + '.' + namespace + '.' + base);
+    if (base.endsWith('_wall_banner')) inferred.add('block.' + namespace + '.' + base.replace('_wall_banner', '_banner'));
+    if (base === 'grass_path') inferred.add('block.' + namespace + '.dirt_path');
     let shorter = id.replace(PART_SUFFIX, '');
+    if (base !== id) {
+      const stripped = base.replace(PART_SUFFIX, '');
+      if (stripped !== base) inferred.add(type + '.' + namespace + '.' + stripped);
+    }
     while (shorter !== id) {
       for (const key of keys(namespace, type, shorter)) inferred.add(key);
       const next = shorter.replace(PART_SUFFIX, '');

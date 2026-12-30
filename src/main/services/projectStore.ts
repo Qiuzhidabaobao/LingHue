@@ -18,8 +18,11 @@ import type {
   SnapshotRecord,
 } from '@shared/types';
 import { PROJECT_FORMAT_VERSION } from '@shared/types';
-import { DEFAULT_PACK_VERSION, nextPackVersion, normalizePackVersion, packVersionFromName, resolvePackVersion } from '@shared/packVersion';
+import {
+  DEFAULT_PACK_VERSION, nextPackVersion, normalizePackVersion, packVersionFromName, packVersionFromText, resolvePackVersion,
+} from '@shared/packVersion';
 import { normalizeDrawQueue } from '@shared/drawQueue';
+import { isRecord, parseJsonText } from '@shared/jsonText';
 import type { PackMeta } from '@shared/packmeta';
 import {
   overlayFormatRange,
@@ -207,6 +210,8 @@ function normalizeModelGroups(raw: unknown): Record<string, ModelElementGroup[]>
 }
 
 export interface ProjectStoreOptions {
+  /** An archive's original enclosing folder, before extraction renamed it. */
+  wrapperName?: string;
   /** Interactive open only. Complete the disk check before any whole-project operation. */
   deferIndexCheck?: boolean;
   onPackWarning?: PackSecurityWarning;
@@ -548,24 +553,18 @@ export class ProjectStore {
       store.cacheDirty = initial.dirty;
     }
     await ensureDir(store.internalRoot);
-    if (store.workMode === 'bedrock') {
-      // 基岩项目没有 pack.mcmeta；packMeta 用空对象占位，避免调用方判空出错。
-      store.packMetaValue = { pack: {} };
-      if (!known || configNeedsPersist) await store.persistConfig();
-    } else {
-      await store.loadPackMeta();
-      if (!config.packVersionExplicit && (!(await pathExists(configPath)) || config.packVersion === DEFAULT_PACK_VERSION)) {
-        const fileVersion = normalizePackVersion(store.packMeta.pack.version);
-        const detected = fileVersion && fileVersion !== DEFAULT_PACK_VERSION ? fileVersion
-          : packVersionFromName(config.name) ?? packVersionFromName(path.basename(resolved)) ?? fileVersion;
-        if (detected && detected !== config.packVersion) {
-          config.packVersion = detected;
-          configNeedsPersist = true;
-        }
+    if (store.workMode === 'java') await store.loadPackMeta();
+    else store.packMetaValue = { pack: {} };
+    if (!config.packVersionExplicit) {
+      const detected = await store.detectPackVersion(options.wrapperName, known);
+      if (detected) {
+        config.packVersion = detected;
+        config.packVersionExplicit = true;
+        configNeedsPersist = true;
       }
-      if (!(await pathExists(configPath)) || configNeedsPersist) await store.persistConfig();
-      await store.ensurePackMcmeta();
     }
+    if (!known || configNeedsPersist) await store.persistConfig();
+    if (store.workMode === 'java') await store.ensurePackMcmeta();
     if (!deferred) await store.flushIndexCache();
     store.dirtyFlag = false;
     return store;
@@ -672,10 +671,45 @@ export class ProjectStore {
 
   // -- pack.mcmeta ----------------------------------------------------------
 
+  private async detectPackVersion(wrapperName: string | undefined, known: boolean): Promise<string | null> {
+    const { name, packVersion } = this.config;
+    const pack = this.packMeta.pack;
+    const field = normalizePackVersion(pack.version);
+    const markers = [
+      packVersionFromText(pack.description),
+      packVersionFromName(name),
+      packVersionFromName(path.basename(this.root)),
+      packVersionFromName(wrapperName ?? ''),
+    ];
+    if (this.workMode === 'bedrock' && !markers.some(Boolean)) {
+      const file = await resolvePackFile(this.root, 'manifest.json');
+      try {
+        const manifest = parseJsonText(await fs.readFile(file, 'utf8'));
+        if (isRecord(manifest) && isRecord(manifest.header)) {
+          markers.push(packVersionFromText(manifest.header.name), packVersionFromText(manifest.header.description));
+        }
+      } catch {
+        // An absent or malformed manifest has no usable version marker.
+      }
+    }
+    const threePart = markers.find(value => value?.split('.').length === 3);
+    const marker = threePart ?? markers.find(Boolean) ?? null;
+    // Older exports could append an auto-generated v1.x to a real vX.Y.Z.
+    // Once an author has set or advanced a three-part version, keep it.
+    const current = known && packVersion !== DEFAULT_PACK_VERSION ? packVersion : field;
+    if (threePart && (!current || /^v1\.\d+$/.test(current))) return threePart;
+    if (known && packVersion !== DEFAULT_PACK_VERSION) {
+      const authored = marker !== null || packVersion.split('.').length === 3;
+      return authored ? packVersion : null;
+    }
+    if (field && field !== DEFAULT_PACK_VERSION) return field;
+    return marker ?? (known ? null : field);
+  }
+
   private async loadPackMeta(): Promise<void> {
     const file = await resolvePackFile(this.root, 'pack.mcmeta');
     try {
-      const raw: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
+      const raw = parseJsonText(await fs.readFile(file, 'utf8'));
       this.packMetaValue = parsePackMeta(raw);
     } catch {
       this.packMetaValue = { pack: {} };
@@ -1400,6 +1434,7 @@ export class ProjectStore {
     const next: ProjectConfig = {
       ...this.configValue,
       ...patch,
+      ...(normalizePackVersion(patch.packVersion) ? { packVersionExplicit: true } : {}),
       java: { ...this.configValue.java, ...(patch.java ?? {}) },
       bedrock: { ...this.configValue.bedrock, ...(patch.bedrock ?? {}) },
       settings: { ...this.configValue.settings, ...(patch.settings ?? {}) },

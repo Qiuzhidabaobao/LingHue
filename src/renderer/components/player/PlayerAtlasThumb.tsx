@@ -196,7 +196,9 @@ function blockIconCacheKey(
 }
 
 function blockIconSpec(candidate: PlayerCatalogCandidate, groupKey: string): BlockIconSpec {
-  const paths = resolveBlockIconPaths(groupKey, blockStatePathOf(candidate), blockModelPathOf(candidate));
+  const expected = resolveBlockIconPaths(groupKey).modelPath;
+  const ownModel = candidate.files.find(file => file.path === expected || (expected && file.path.endsWith('/' + expected)))?.path;
+  const paths = resolveBlockIconPaths(groupKey, blockStatePathOf(candidate), ownModel ?? blockModelPathOf(candidate));
   return {
     groupId: groupKey,
     files: candidate.files.map((file) => file.path),
@@ -371,7 +373,7 @@ export function PlayerAtlasThumb({
         cancelled = true;
       };
     }
-    const source = playerIconSource(candidate.packId);
+    const source = playerBlockIconSource(candidate.packId, referenceVersion);
     const run = async () => {
       let icon: string | null = null;
       // The pack's own CEM/GeckoLib model wins over the official fallback.

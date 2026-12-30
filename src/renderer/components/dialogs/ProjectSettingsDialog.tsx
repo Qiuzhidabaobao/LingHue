@@ -114,7 +114,9 @@ export function ProjectSettingsDialog({ onClose }: { onClose(): void }): React.R
             />
             文件有变化时，导出前自动创建快照
           </label>
-          <div className="lh-hint">创建快照会自动递增材质包版本号。</div>
+          <div className="lh-hint">{info.config.packVersionExplicit
+            ? '导出时沿用当前材质包版本号。手动创建快照时才会递增版本号。'
+            : '创建快照会自动递增材质包版本号。'}</div>
         </>
       )}
 

@@ -89,6 +89,14 @@ describe('change report helpers', () => {
     });
   });
 
+  it('包名中的版本在报告标题和文件名中只出现一次', () => {
+    const projectName = '方块卡通 v2.5.2';
+    const updatedAt = new Date(2026, 11, 5, 15, 4);
+    const text = buildChangeReport({ projectName, packVersion: 'v2.5.2', updatedAt, added: [], modified: [] });
+    expect(text.split('\r\n')[0]).toBe('方块卡通 v2.5.2-2026-12-05 15:04');
+    expect(buildChangeReportFileName(projectName, 'v2.5.2', updatedAt)).toBe('方块卡通 v2.5.2-2026-12-05 15-04.txt');
+  });
+
   it('renders the documented TXT structure', () => {
     const text = buildChangeReport({
       projectName: '灵织绘梦',

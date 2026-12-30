@@ -3,6 +3,8 @@
 // and unit tests can exercise it without a renderer environment.
 
 import { vanillaEntityModelCandidates } from '@shared/vanillaEntityModels';
+import { javaLayerIds } from './javaModelLayers';
+import { specialPreviewKind } from './specialEntityPreview';
 
 /** Virtual prefix that can never collide with a real pack/project asset path. */
 export const VANILLA_ENTITY_MODEL_PREFIX = 'linghue-vanilla/';
@@ -12,7 +14,19 @@ export type VanillaEntityIconScope = 'player' | 'creator';
 
 /** Official model candidates for one group's PNG paths, best first. */
 export function vanillaEntityIconCandidates(texturePaths: readonly string[]): string[] {
-  return vanillaEntityModelCandidates(texturePaths);
+  if (texturePaths.some(path => specialPreviewKind(path) === 'chest')) return ['chest'];
+  for (const texture of texturePaths) {
+    const kind = specialPreviewKind(texture);
+    if (kind) return [kind];
+    if (/\/illager\/illusioner\.png$/i.test(texture) && /(?:^|\/)assets\/minecraft\/textures\/entity\//i.test(texture)) return ['evoker'];
+  }
+  const stems = vanillaEntityModelCandidates(texturePaths);
+  if (stems.length) return stems;
+  for (const texture of texturePaths) {
+    const layer = javaLayerIds(texture)[0];
+    if (layer && !/_eyes\.png$/i.test(texture)) return ['java:' + layer];
+  }
+  return [];
 }
 
 /**

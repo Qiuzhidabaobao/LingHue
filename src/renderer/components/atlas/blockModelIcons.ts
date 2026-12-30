@@ -7,6 +7,9 @@
 // shared with the interactive preview so icons stay consistent with it.
 
 import * as THREE from 'three';
+import { blockEntityTexture } from '@shared/atlasNames';
+import { vanillaEntityIconCandidates } from './vanillaEntityIconKeys';
+import { renderVanillaEntityIcon } from './vanillaEntityIcons';
 import { textureRefToPath } from '@shared/model/modelFormat';
 import type { PreviewAssetIndex } from '../../editors/preview/previewModelChoices';
 import { sceneMeshes } from '../../editors/preview/sceneMeshes';
@@ -67,8 +70,8 @@ const ICON_FOV = 30;
 /** Extra distance so the projected bounds leave a quiet margin on every side. */
 const FRAME_MARGIN = 1.22;
 const ICON_CACHE_LIMIT = 1024;
-/** Isometric-like view from the +X/+Y/+Z octant (elevation ~30, azimuth 45). */
-const VIEW_DIRECTION: readonly [number, number, number] = [1, 0.82, 1];
+/** Isometric-like view from the +X/+Y/-Z octant (elevation ~30, azimuth 45). */
+const VIEW_DIRECTION: readonly [number, number, number] = [1, 0.82, -1];
 const UP: readonly [number, number, number] = [0, 1, 0];
 
 interface IconRenderer {
@@ -114,7 +117,7 @@ export function renderBlockModelIcon(
   }
   const pending = enqueueIconJob(async () => {
     try {
-      return await drawBlockModelIcon(source, spec);
+      return await drawBlockModelIcon(source, spec, key);
     } catch {
       return null;
     }
@@ -437,7 +440,7 @@ async function encodeCanvas(canvas: HTMLCanvasElement | OffscreenCanvas): Promis
 // Render job
 // ---------------------------------------------------------------------------
 
-async function drawBlockModelIcon(source: BlockIconSource, spec: BlockIconSpec): Promise<string | null> {
+async function drawBlockModelIcon(source: BlockIconSource, spec: BlockIconSpec, key: string): Promise<string | null> {
   if (!source || typeof source.readText !== 'function' || typeof source.readImage !== 'function') return null;
   if (!spec || typeof spec !== 'object') return null;
   // Fail fast when WebGL is unavailable, before reading the group's assets.
@@ -448,6 +451,16 @@ async function drawBlockModelIcon(source: BlockIconSource, spec: BlockIconSpec):
     blockStatePath: spec.blockStatePath,
     modelPath: spec.modelPath,
   });
+  const entity = blockEntityTexture(spec.groupId);
+  if (entity && ![...index.models.values()].some(model => model.elements.length > 0)) {
+    const icon = await renderVanillaEntityIcon(source, {
+      scope: key.includes('player-atlas') ? 'player' : 'creator',
+      identityKey: key,
+      candidates: vanillaEntityIconCandidates([entity]),
+      spec: { groupId: spec.groupId, files: [entity], texturePaths: [entity] },
+    });
+    if (icon) return icon;
+  }
   const choice = selectBlockIconChoice(index, spec);
   if (!choice || !hasBlockIconGeometry(choice)) return null;
 

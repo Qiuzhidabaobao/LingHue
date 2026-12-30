@@ -5,6 +5,7 @@
 // this module is deterministic so the exact text format can be unit tested.
 
 import type { FileEntry } from '../types';
+import { versionedPackName } from '../packVersion';
 
 export type ChangeCategory = 'texture' | 'model' | 'blockstate' | 'other';
 
@@ -164,7 +165,7 @@ export function buildChangeReport(data: ChangeReportData): string {
   if (modified.length > 0) blocks.push(buildKindBlock('修改', modified, data.displayNames));
   if (others.length > 0) blocks.push(['其他：', ...nameLines(others, data.displayNames)]);
 
-  const lines = [`${projectName}-${packVersion}-${formatReportTimestamp(data.updatedAt)}`];
+  const lines = [`${versionedPackName(projectName, packVersion)}-${formatReportTimestamp(data.updatedAt)}`];
   for (const block of blocks) {
     if (lines.length > 1) lines.push('');
     lines.push(...block);
@@ -195,7 +196,7 @@ export function buildChangeReportFileName(
   const version = sanitizeReportFileNameSegment(packVersion, 'v1.0');
   // `HH:mm` contains `:`, which Windows forbids in a file name.
   const stamp = formatReportTimestamp(updatedAt).replace(/:/g, '-');
-  return `${name}-${version}-${stamp}.txt`;
+  return `${versionedPackName(name, version)}-${stamp}.txt`;
 }
 
 /** Prepends `-2`, `-3`, … before `.txt` (used when the name is taken). */

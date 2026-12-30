@@ -1,3 +1,4 @@
+import { javaEntityMesh } from '../atlas/vanillaEntityIcons';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTextureEditorStore } from '../../editors/texture/state/editorStore';
 import { saveTexture } from '../../editors/texture/state/loadSave';
@@ -157,6 +158,17 @@ export function WorkspaceTabs(): React.ReactElement {
         : !reselect && canReturn && returnPath ? { path: returnPath }
         : await prepareTextureModel(useProjectStore.getState().info!, activePath, preferredId);
       if (!stillCurrent()) return;
+      // Built-in renderers have no editable block JSON. Keep explicit matches and existing drafts.
+      if (target.draft && target.source === 'shape' && await javaEntityMesh(activePath, preferredId !== undefined ? preference?.atlasGroup : undefined)) {
+        if (!stillCurrent()) return;
+        ui.setPreviewModelPreference({
+          projectPath: ready.filePath, texturePath: activePath, id: '',
+          atlasGroup: preferredId !== undefined ? preference?.atlasGroup : undefined, focusEntity: true,
+        });
+        ui.openEditor('preview');
+        ui.notify('info', 'Java 内置实体模型', '几何由游戏代码定义，可在预览中旋转模型和绘制贴图。');
+        return;
+      }
       const project = useProjectStore.getState();
       const current = useModelSession.getState();
       const texture = useTextureEditorStore.getState();

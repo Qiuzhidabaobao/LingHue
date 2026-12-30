@@ -283,14 +283,17 @@ export function hasBlockIconGeometry(choice: PreviewModelChoice | null | undefin
   return !!choice && Array.isArray(choice.parts) && choice.parts.some((part) => flatModelHasGeometry(part.model));
 }
 
-/** Most complete choice: the most parts with real geometry; ties keep findPreviewModels order. */
+/** Prefer complete assemblies. For crops show a mature stage instead of a nearly invisible sprout. */
 function bestBlockIconChoice(choices: readonly PreviewModelChoice[]): PreviewModelChoice | null {
   let best: PreviewModelChoice | null = null;
   let bestParts = 0;
+  let bestAge = -1;
   for (const choice of choices) {
     let parts = 0;
     for (const part of choice.parts) if (flatModelHasGeometry(part.model)) parts += 1;
-    if (parts > bestParts) {
+    const age = Number(/[:,]age=(\d+)(?:[:,]|$)/.exec(choice.id)?.[1] ?? -1);
+    if (parts > bestParts || (parts > 0 && parts === bestParts && age > bestAge)) {
+      bestAge = age;
       best = choice;
       bestParts = parts;
     }

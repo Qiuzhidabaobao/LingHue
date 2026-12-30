@@ -1492,6 +1492,34 @@ describe('exportEngine — incremental mode', () => {
 });
 
 describe('exportEngine — 多版本批量导出', () => {
+  it('旧包重新打开、自动快照和导出都沿用包名里的一个版本，手动快照才升版', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'linghue-version-'));
+    tempDirs.push(dir);
+    const root = path.join(dir, 'CartoonBlocksv2.5.2-v1.6-java-1.21.4');
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, 'pack.mcmeta'), JSON.stringify({
+      pack: { pack_format: 46, description: '方块卡通', version: 'v1.6' },
+    }));
+    const imported = await ProjectStore.open(root);
+    expect(imported.config.packVersion).toBe('v2.5.2');
+    await imported.close();
+    const store = await ProjectStore.open(root);
+    stores.push(store);
+    await seedProject(store);
+    expect((await createSnapshot(store, '自动导出', true))?.packVersion).toBe('v2.5.2');
+    expect(await createSnapshot(store, '再次导出', true)).toBeNull();
+    await put(store, 'assets/minecraft/textures/block/new.png', PNG_1X1);
+    expect((await createSnapshot(store, '修改后自动导出', true))?.packVersion).toBe('v2.5.2');
+    const batch = await runBatchExport(store, {
+      targets: [{ edition: 'java', version: '1.21.4' }], mode: 'full', outputDir: path.join(dir, 'out'),
+    }, BUILTIN_VERSION_DATA);
+    expect(batch.failures).toEqual([]);
+    const output = batch.results[0]!.outputPath;
+    expect(path.basename(output)).toBe('CartoonBlocksv2.5.2-java-1.21.4.zip');
+    expect(readJson(await readZip(output), 'pack.mcmeta').pack.version).toBe('v2.5.2');
+    expect((await createSnapshot(store, '手动升版')).packVersion).toBe('v2.5.3');
+  });
+
   it('一次写出多个 Java / 基岩导出包，已存在时自动追加序号', async () => {
     const { store, dir } = await newProject();
     await seedProject(store);
